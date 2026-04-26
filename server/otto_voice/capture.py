@@ -16,7 +16,7 @@ from .silence import SilenceDetector
 class CaptureParams:
     sample_rate_hz: int = 16000
     min_speech_ms: int = 300
-    max_utterance_seconds: int = 20
+    max_utterance_seconds: int = 10
 
 
 class CaptureResult:

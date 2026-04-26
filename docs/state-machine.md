@@ -77,6 +77,11 @@ ERROR ──unrecoverable_config_error──▶ UNCONFIGURED
 | `COOLDOWN → IDLE`                | clear cooldown; resume wake processing. |
 | `* → ERROR`                      | log structured error; increment error counter; preserve cause for `/state.last_error`. |
 
+In ESPHome bridge mode, any return to `IDLE` also triggers a bridge-side
+"hard turn close": emit the remaining end events (`STT_VAD_END`,
+`INTENT_END`, `TTS_END`, `RUN_END`) as needed, pause briefly, then
+re-arm ambient streaming.
+
 ## Mute handling rule
 
 - `muted = true` does NOT change the active state. It only blocks the

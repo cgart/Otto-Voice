@@ -41,10 +41,12 @@ log = logging.getLogger(__name__)
 
 
 class TurnSignalSink:
+    async def notify_capture_started(self, *, wake_triggered: bool) -> None: ...
     async def notify_processing_started(self) -> None: ...
     async def notify_tts_started(self, text: str) -> None: ...
     async def notify_turn_finished(self) -> None: ...
     async def notify_turn_error(self, detail: str) -> None: ...
+    async def force_idle_reset(self) -> None: ...
 
 
 class Orchestrator:
@@ -85,6 +87,7 @@ class Orchestrator:
         self._cooldown: CooldownGate = CooldownGate(config.playback.cooldown_seconds)
         self._capture: CaptureSession | None = None
         self._capture_satellite: str | None = None
+        self._capture_wake_triggered: bool = False
 
         # In-process events.
         self._wake_q: asyncio.Queue[WakeEvent] = asyncio.Queue(maxsize=8)
@@ -138,7 +141,7 @@ class Orchestrator:
             return False
         rb = self._ring.get(satellite_id)
         prebuffer = rb.extract_last(self._config.audio.prebuffer_seconds) if rb else b""
-        await self._begin_capture(satellite_id, prebuffer)
+        await self._begin_capture(satellite_id, prebuffer, wake_triggered=False)
         return True
 
     # --- main loop ------------------------------------------------------
@@ -152,6 +155,7 @@ class Orchestrator:
                 log.exception("wake handling failed: %s", e)
                 self._state.transition(RuntimeState.ERROR, reason=str(e))
                 self._state.transition(RuntimeState.IDLE)
+                await self._force_idle_reset()
 
     # --- handlers -------------------------------------------------------
 
@@ -160,7 +164,7 @@ class Orchestrator:
             return
         rb = self._ring.get(evt.satellite_id)
         prebuffer = rb.extract_last(self._config.audio.prebuffer_seconds) if rb else b""
-        await self._begin_capture(evt.satellite_id, prebuffer, timestamp=evt.timestamp)
+        await self._begin_capture(evt.satellite_id, prebuffer, timestamp=evt.timestamp, wake_triggered=True)
 
     async def _begin_capture(
         self,
@@ -168,7 +172,9 @@ class Orchestrator:
         prebuffer: bytes,
         *,
         timestamp=None,
+        wake_triggered: bool = False,
     ) -> None:
+        self._capture_wake_triggered = wake_triggered
         self._state.record_wake(timestamp or datetime.now(timezone.utc))
         self._state.transition(RuntimeState.WAKE_HIT)
 
@@ -194,6 +200,8 @@ class Orchestrator:
         )
         self._capture_satellite = satellite_id
         self._state.transition(RuntimeState.CAPTURING)
+        if self._signals is not None:
+            await self._signals.notify_capture_started(wake_triggered=wake_triggered)
 
     async def _finalize_capture(self) -> None:
         if self._capture is None:
@@ -202,10 +210,12 @@ class Orchestrator:
         self._capture = None
         sat = self._capture_satellite
         self._capture_satellite = None
+        self._capture_wake_triggered = False
         if status == CaptureResult.TOO_SHORT or clip is None:
             await self._notify_error("capture_too_short")
             self._state.transition(RuntimeState.ERROR, reason="capture_too_short")
             self._state.transition(RuntimeState.IDLE)
+            await self._force_idle_reset()
             return
         await self._notify_processing_started()
         self._state.transition(RuntimeState.PROCESSING)
@@ -214,6 +224,7 @@ class Orchestrator:
     def _fail_capture(self, reason: str) -> None:
         self._capture = None
         self._capture_satellite = None
+        self._capture_wake_triggered = False
         self._state.transition(RuntimeState.ERROR, reason=reason)
         self._state.transition(RuntimeState.IDLE)
 
@@ -233,6 +244,10 @@ class Orchestrator:
         if self._signals is not None:
             await self._signals.notify_turn_error(detail)
 
+    async def _force_idle_reset(self) -> None:
+        if self._signals is not None:
+            await self._signals.force_idle_reset()
+
     async def _process_clip(self, clip: CaptureClip) -> None:
         try:
             au_clip = AudioClip(
@@ -244,11 +259,13 @@ class Orchestrator:
                 room_id=clip.room_id,
             )
             au = await self._au.understand(au_clip)
+            log.info("Gemini AU parsed=%s", au.model_dump_json())
         except BackendError as e:
             log.warning("AU backend error: %s", e)
             await self._notify_error(f"au_error:{e.code}")
             self._state.transition(RuntimeState.ERROR, reason=f"au_error:{e.code}")
             self._state.transition(RuntimeState.IDLE)
+            await self._force_idle_reset()
             return
 
         if not au.is_intelligible_speech or not au.is_directed_at_assistant:
@@ -261,6 +278,7 @@ class Orchestrator:
             await self._notify_turn_finished()
             self._state.transition(RuntimeState.ERROR, reason="not_directed_or_unintelligible")
             self._state.transition(RuntimeState.IDLE)
+            await self._force_idle_reset()
             return
 
         self._state.record_understanding(au.heard, au.speaker, au.scene)
@@ -279,6 +297,7 @@ class Orchestrator:
             await self._notify_error(f"openclaw_error:{e.code}")
             self._state.transition(RuntimeState.ERROR, reason=f"openclaw_error:{e.code}")
             self._state.transition(RuntimeState.IDLE)
+            await self._force_idle_reset()
             return
 
         await self._respond(reply, au)
@@ -287,8 +306,10 @@ class Orchestrator:
         if not reply_text or "NO_REPLY" in reply_text:
             await self._notify_turn_finished()
             self._state.transition(RuntimeState.IDLE)
+            await self._force_idle_reset()
             return
         self._state.transition(RuntimeState.RESPONDING)
+        log.info("TTS emit text=%r", reply_text)
         await self._notify_tts_started(reply_text)
         try:
             tts = await self._tts.synthesize(TtsRequest(text=reply_text))
@@ -297,6 +318,7 @@ class Orchestrator:
             await self._notify_error(f"tts_error:{e.code}")
             self._state.transition(RuntimeState.ERROR, reason=f"tts_error:{e.code}")
             self._state.transition(RuntimeState.IDLE)
+            await self._force_idle_reset()
             return
 
         url = self._media.publish(tts.audio, tts.mime)
@@ -305,6 +327,7 @@ class Orchestrator:
             await self._notify_error("no_output_device")
             self._state.transition(RuntimeState.ERROR, reason="no_output_device")
             self._state.transition(RuntimeState.IDLE)
+            await self._force_idle_reset()
             return
 
         profile_name = await self._profiles.select(
@@ -322,6 +345,7 @@ class Orchestrator:
             await self._notify_error(f"playback_failed:{result.detail}")
             self._state.transition(RuntimeState.ERROR, reason=f"playback_failed:{result.detail}")
             self._state.transition(RuntimeState.IDLE)
+            await self._force_idle_reset()
             return
 
         await self._notify_turn_finished()
@@ -329,6 +353,7 @@ class Orchestrator:
         await asyncio.sleep(self._config.playback.cooldown_seconds)
         self._cooldown.force_block()
         self._state.transition(RuntimeState.IDLE)
+        await self._force_idle_reset()
 
     # --- helpers --------------------------------------------------------
 

@@ -26,9 +26,14 @@ If you already have a Voice PE working with the legacy local
    - `OTTO_ESPHOME_PASSWORD` (if any)
    - `OTTO_ESPHOME_NOISE_PSK`
    - `OTTO_ESPHOME_SATELLITE_ID`
-3. Keep using the existing Home Assistant button *Start Voice Assistant*.
-4. The Voice PE will stream audio into Otto Voice through the bridge,
-   while Otto Voice still performs AU, OpenClaw routing, TTS, and cast playback.
+3. Otto Voice will discover the Voice PE's ambient-recording switch (or
+   fall back to the voice-assistant button) and keep the device in
+   ambient-streaming mode.
+4. Otto Voice ignores device-side wake-triggered starts and performs wake
+   detection on the server instead.
+5. The Voice PE streams audio into Otto Voice through the bridge, while
+   Otto Voice performs AU, OpenClaw routing, TTS, cast playback, and LED
+   phase control.
 
 ## Verifying state
 
@@ -49,6 +54,7 @@ push didn't land — re-run the integration setup.
 | `state.degraded == true` | a backend is missing its API key | re-run the integration's *Reconfigure* and add the missing key |
 | Cast device not in dropdown | mDNS not propagating | switch to host networking (default), or set `cast.advertise_address` |
 | Wake never triggers | wrong model file or threshold too high | check log line `wakeword loaded`, lower `confidence_threshold` |
+| Voice PE LEDs stay stuck in processing/TTS | bridge and device lifecycle got out of sync | check for `idle_reset`, `turn_finished`, or `stop_abort_True` in the log; Otto Voice should emit `RUN_END` and then re-arm ambient streaming |
 | TTS plays nothing | ffmpeg missing (Gemini/Piper) | `docker compose exec otto-voice ffmpeg -version` |
 | Long silence after speaker stops | EMA smoothing dampens silence | increase `silence.silence_ratio` or decrease `silence_duration_ms` |
 
@@ -85,3 +91,5 @@ want restart survival without re-running the HA integration flow.
    `…speaking` turn on.
 3. Hear the synthesized reply on the configured cast device.
 4. `sensor.otto_voice_last_transcript` updates.
+5. For bridge mode, also test a sentence not directed at Otto and verify
+   the Voice PE LEDs go dark again after Otto returns to `IDLE`.

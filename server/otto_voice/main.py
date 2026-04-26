@@ -29,7 +29,7 @@ def _build_au_backend(cfg: RuntimeConfig):
         gem = cfg.audio_understanding.gemini
         if not gem:
             raise ValueError("gemini config missing")
-        return GeminiAudioUnderstandingBackend(api_key=gem.api_key, model=gem.model)
+        return GeminiAudioUnderstandingBackend(api_key=gem.api_key, model=gem.model, timeout_ms=20000)
     raise ValueError(f"unknown AU backend {cfg.audio_understanding.backend}")
 
 

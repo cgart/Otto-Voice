@@ -3,6 +3,10 @@
 The voice server expects an ONNX wake-word model at the path configured
 under `wakeword.model_path` (default `/models/wakeword/ok_nabu.onnx`).
 
+Important: ESPHome / micro-wake-word `.tflite` models are not drop-in
+replacements for Otto Voice's server-side openWakeWord path. Otto Voice
+expects openWakeWord-compatible models for the server wake detector.
+
 ## Quick start with the openWakeWord placeholders
 
 The `openwakeword` Python package ships with a number of pre-trained

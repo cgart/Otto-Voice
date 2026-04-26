@@ -72,7 +72,7 @@ class AudioConfig(BaseModel):
     ring_buffer_seconds: float = Field(8.0, ge=5.0, le=15.0)
     prebuffer_seconds: float = Field(2.5, ge=0.0, le=10.0)
     min_speech_ms: int = 300
-    max_utterance_seconds: int = Field(20, ge=5, le=60)
+    max_utterance_seconds: int = Field(10, ge=5, le=60)
     max_frame_ms: int = 200
     silence: SilenceConfig = Field(default_factory=SilenceConfig)
 

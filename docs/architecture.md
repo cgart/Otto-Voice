@@ -1,12 +1,13 @@
 # Otto Voice Server — Architecture
 
-Status: design for v1 implementation
-Companion to: `otto_voice_server_v3_spec` (the requirements spec)
+Status: v1 implementation design, updated to match the current ESPHome
+Voice PE migration path
+Companion to: `docs/spec-traceability.md` (requirements traceability)
 Audience: implementer / reviewer
 
-This document describes the *how*. The spec describes the *what*.
-Every architectural decision below is traceable back to a spec section in
-`docs/spec-traceability.md`.
+This document describes the *how*. The traceability document describes
+the *what* and where it lands in code. Every architectural decision
+below is traceable back to `docs/spec-traceability.md`.
 
 ---
 
@@ -85,6 +86,7 @@ introduced later without breaking any of the contracts in §4.
 | 16 | Cooldown | (in `orchestrator.py`) | Timer reset on playback end. Wake detector consults it. |
 | 17 | Local control API | `otto_voice/api.py` | aiohttp REST + WebSocket. Endpoints in §4.2. |
 | 18 | Config / secrets | `otto_voice/config.py` | Pydantic models. Loaded from `/config/runtime.json` if present, else starts `UNCONFIGURED`. |
+| 19 | ESPHome Voice PE bridge | `otto_voice/esphome_bridge.py` | Compatibility bridge for the existing Home Assistant Voice PE deployment. Subscribes to the ESPHome voice-assistant API, discovers the ambient-recording switch / voice-assistant button, re-arms ambient streaming after turn completion, mirrors LED lifecycle events back to the device, and intentionally ignores device-side wake-starts so server-side wake detection remains authoritative. |
 
 ---
 
@@ -201,6 +203,14 @@ The voice server starts in `UNCONFIGURED` if step 2 is missing or fails
 schema validation. In `UNCONFIGURED`, only `/healthz`, `/state`,
 `/bootstrap` are functional — every other endpoint returns 409.
 
+Current implementation defaults that materially affect live behavior:
+
+- `audio.max_utterance_seconds = 10`
+- `audio.prebuffer_seconds = 2.5`
+- `playback.cooldown_seconds = 2.0`
+- ESPHome bridge mode re-arms ambient streaming after connect, turn
+  finish, turn error, abort, and forced idle reset.
+
 ---
 
 ## 7. Error and degraded-mode handling
@@ -214,6 +224,20 @@ schema validation. In `UNCONFIGURED`, only `/healthz`, `/state`,
 | Cast device unreachable | `pychromecast` connection error | log, keep state `ERROR → IDLE`, surface in HA. No retries on the same turn. |
 | WebSocket satellite disconnect | WS close event | revert to `IDLE` if mid-capture; otherwise no-op. `binary_sensor.connected` flips. |
 | Configuration push during in-flight turn | bootstrap/reload check | reject with 409 unless `force=true`; default to apply on next idle. |
+
+### ESPHome bridge-specific lifecycle notes
+
+- In bridge mode, the Voice PE continuously streams ambient audio to a
+  UDP port opened by Otto Voice.
+- Otto Voice ignores device-side `wake_word_phrase` starts from ESPHome
+  so the authoritative wake decision stays on the server, where pre-roll
+  and a consistent state machine are available.
+- LED/listening animations are only started for turns that Otto itself
+  classifies as wake-triggered.
+- When a turn closes or the orchestrator returns to `IDLE`, the bridge
+  explicitly emits the voice-assistant end events and `RUN_END`, then
+  re-arms ambient streaming. This is required because the Voice PE can
+  otherwise remain visually stuck in a processing/TTS phase.
 
 ---
 

@@ -1,7 +1,8 @@
 # Otto Voice
 
 Home voice server for an omnipresent assistant ("Otto"). Implements the
-v1 specification in `docs/architecture.md` plus `otto_voice_server_v3_spec.md`.
+v1 specification described in `docs/architecture.md` and traced in
+`docs/spec-traceability.md`.
 
 End-to-end pipeline:
 
@@ -32,8 +33,11 @@ Important implementation note:
   OpenClaw instance.
 - For migration/testing, the server can also attach to an existing
   ESPHome Voice PE via `OTTO_ESPHOME_*` env vars and reuse the current
-  Home Assistant "Start Voice Assistant" button / voice-assistant
-  pipeline as a compatibility bridge.
+  Home Assistant Voice PE audio path as a compatibility bridge.
+- In that bridge mode, Otto keeps the Voice PE in ambient-streaming
+  mode, ignores device-side wake-triggered starts, runs wake detection
+  on the server, caps post-wake capture at 10 seconds by default, and
+  explicitly resets Voice PE LED phases when a turn returns to idle.
 
 ## Quick links
 
@@ -68,5 +72,8 @@ pytest -q
 
 ## Status
 
-v1 in development. See `docs/spec-traceability.md` §C for design
-decisions awaiting confirmation.
+v1 is in active implementation. The current branch reflects the live
+migration path to an existing Home Assistant Voice PE setup: OpenClaw
+Gateway integration is wired, Gemini AU timeout logging is present, and
+the ESPHome bridge now re-arms ambient streaming and closes LED phases
+explicitly after each turn.

@@ -69,19 +69,31 @@ def pcm16_to_wav(pcm16: bytes, sample_rate_hz: int = 16000, channels: int = 1) -
 class GeminiAudioUnderstandingBackend:
     name = "gemini"
 
-    def __init__(self, *, api_key: str, model: str = "gemini-2.5-pro") -> None:
+    def __init__(self, *, api_key: str, model: str = "gemini-2.5-pro", timeout_ms: int = 20000) -> None:
         self._api_key = api_key
         self._model = model
+        self._timeout_ms = timeout_ms
 
     async def understand(
         self,
         clip: AudioClip,
         *,
-        budget_ms: int = 8000,
+        budget_ms: int | None = None,
     ) -> AudioUnderstanding:
+        timeout_ms = budget_ms if budget_ms is not None else self._timeout_ms
+        log.info(
+            "Gemini AU request start model=%s duration_ms=%s timeout_ms=%s bytes=%s",
+            self._model,
+            clip.duration_ms,
+            timeout_ms,
+            len(clip.pcm16),
+        )
         try:
-            return await asyncio.wait_for(self._understand(clip), timeout=budget_ms / 1000.0)
+            result = await asyncio.wait_for(self._understand(clip), timeout=timeout_ms / 1000.0)
+            log.info("Gemini AU request ok model=%s duration_ms=%s", self._model, clip.duration_ms)
+            return result
         except asyncio.TimeoutError as e:
+            log.warning("Gemini AU timeout model=%s duration_ms=%s timeout_ms=%s", self._model, clip.duration_ms, timeout_ms)
             raise BackendTimeout("gemini timeout") from e
 
     async def _understand(self, clip: AudioClip) -> AudioUnderstanding:

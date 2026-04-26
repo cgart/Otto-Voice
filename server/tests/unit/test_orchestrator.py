@@ -21,6 +21,7 @@ from otto_voice.orchestrator import Orchestrator
 from otto_voice.playback import FakePlayer
 from otto_voice.state import RuntimeState, StateMachine
 from otto_voice.wakeword import FakeWakeEngine
+from otto_voice.esphome_bridge import ESPHomeVoiceBridge
 
 
 def _make_config() -> RuntimeConfig:
@@ -95,6 +96,7 @@ class FakeSignals:
         self.tts_texts: list[str] = []
         self.finished = 0
         self.errors: list[str] = []
+        self.idle_resets = 0
 
     async def notify_processing_started(self) -> None:
         self.processing_started += 1
@@ -107,6 +109,17 @@ class FakeSignals:
 
     async def notify_turn_error(self, detail: str) -> None:
         self.errors.append(detail)
+
+    async def force_idle_reset(self) -> None:
+        self.idle_resets += 1
+
+
+class _StubClient:
+    def __init__(self) -> None:
+        self.events: list[tuple[object, dict | None]] = []
+
+    def send_voice_assistant_event(self, event_type, data) -> None:
+        self.events.append((event_type, data))
 
 
 def _tone(duration_ms: int, freq: float = 440.0, sample_rate: int = 16000, amp: int = 8000) -> bytes:
@@ -199,6 +212,7 @@ async def test_full_flow_happy_path():
         assert signals.processing_started == 1
         assert signals.tts_texts == ["hello there"]
         assert signals.finished == 1
+        assert signals.idle_resets == 1
         runner.cancel()
     finally:
         await media.stop()
@@ -271,6 +285,7 @@ async def test_drops_when_not_directed():
         assert not tts.calls
         assert signals.processing_started == 1
         assert signals.finished == 1
+        assert signals.idle_resets == 1
         runner.cancel()
     finally:
         await media.stop()
@@ -329,6 +344,76 @@ async def test_mute_blocks_wake():
 
 
 @pytest.mark.asyncio
+async def test_esphome_ambient_start_does_not_start_capture():
+    started_calls: list[str] = []
+    connections: list[tuple[str, bool]] = []
+    frames: list[tuple[str, bytes]] = []
+
+    async def on_connection(sat_id: str, connected: bool) -> None:
+        connections.append((sat_id, connected))
+
+    async def on_frame(sat_id: str, pcm: bytes) -> None:
+        frames.append((sat_id, pcm))
+
+    async def on_start_capture(sat_id: str) -> bool:
+        started_calls.append(sat_id)
+        return True
+
+    bridge = ESPHomeVoiceBridge(
+        host="127.0.0.1",
+        port=6053,
+        password="",
+        noise_psk="",
+        satellite_id="sat1",
+        on_connection=on_connection,
+        on_frame=on_frame,
+        on_start_capture=on_start_capture,
+    )
+    bridge._client = _StubClient()  # type: ignore[attr-defined]
+
+    try:
+        port = await bridge._handle_start("conv1", 0, None, None)  # type: ignore[arg-type]
+        assert isinstance(port, int)
+        assert started_calls == []
+    finally:
+        await bridge.stop()
+
+
+@pytest.mark.asyncio
+async def test_esphome_wake_start_is_ignored_for_server_side_wake_detection():
+    started_calls: list[str] = []
+
+    async def on_connection(sat_id: str, connected: bool) -> None:
+        return None
+
+    async def on_frame(sat_id: str, pcm: bytes) -> None:
+        return None
+
+    async def on_start_capture(sat_id: str) -> bool:
+        started_calls.append(sat_id)
+        return True
+
+    bridge = ESPHomeVoiceBridge(
+        host="127.0.0.1",
+        port=6053,
+        password="",
+        noise_psk="",
+        satellite_id="sat1",
+        on_connection=on_connection,
+        on_frame=on_frame,
+        on_start_capture=on_start_capture,
+    )
+    bridge._client = _StubClient()  # type: ignore[attr-defined]
+
+    try:
+        port = await bridge._handle_start("conv1", 0, None, "ok nabu")  # type: ignore[arg-type]
+        assert isinstance(port, int)
+        assert started_calls == []
+    finally:
+        await bridge.stop()
+
+
+@pytest.mark.asyncio
 async def test_manual_start_capture_works_without_wake_engine():
     cfg = _make_config()
     sm = StateMachine()
@@ -381,6 +466,7 @@ async def test_manual_start_capture_works_without_wake_engine():
         assert signals.processing_started == 1
         assert signals.tts_texts == ["done"]
         assert signals.finished == 1
+        assert signals.idle_resets == 1
         runner.cancel()
     finally:
         await media.stop()

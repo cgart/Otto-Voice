@@ -74,6 +74,7 @@ architecture. Findings:
 | Wake-word engine (§25) | open | openWakeWord | only viable open-source + custom-trainable option per clarifications. |
 | Mic transport framing (§25) | open | binary frames, JSON `hello` once | matches §6.1 recommendation; minimal overhead. |
 | Gemini model (§25) | open | `gemini-2.5-pro` | strongest audio understanding; configurable via `/bootstrap`. |
+| Max post-wake capture (§25) | open | `10s` | lowers Gemini timeout pressure in the live Voice PE bridge while preserving enough room for short natural utterances. |
 | OpenClaw payload (§25) | open | `POST /v1/chat/completions` with `x-openclaw-session-key` | matches documented Gateway API and the already-working local voice-intercom integration style. |
 | Chromecast adapter (§25) | open | `pychromecast` | confirmed by user. |
 | Secret persistence (§25) | open | persist to `/config/runtime.json` mode 0600 | option B per clarifications. |
@@ -116,6 +117,13 @@ architecture. Findings:
    than the spec; documented in `contracts/tts-backend.md`. Removing
    this restriction in v2 means giving the cast adapter a list of
    acceptable mimes.
+
+7. **Current migration path uses an ESPHome compatibility bridge that is
+   intentionally not the final architecture.** The bridge exists to let
+   Otto Voice coexist with the current Home Assistant Voice PE device,
+   but it still preserves the intended long-term direction: wake
+   detection on the server, prebuffer on the server, and Home Assistant
+   as control plane rather than the audio-processing brain.
 
 If any of these (1)–(6) is wrong for your setup, say so before
 implementation begins; otherwise these become the contract.
