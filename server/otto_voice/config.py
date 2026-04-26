@@ -18,6 +18,9 @@ class OpenClawConfig(BaseModel):
     base_url: str
     gateway_token: str
     session_key: str
+    agent_target: str = "openclaw/default"
+    message_channel: str = "telegram"
+    backend_model_override: str | None = None
 
 
 class GeminiAuConfig(BaseModel):

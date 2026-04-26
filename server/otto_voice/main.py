@@ -104,6 +104,9 @@ class App:
             openclaw = OpenClawHttpConnector(
                 base_url=cfg.openclaw.base_url,
                 gateway_token=cfg.openclaw.gateway_token,
+                agent_target=cfg.openclaw.agent_target,
+                message_channel=cfg.openclaw.message_channel,
+                backend_model_override=cfg.openclaw.backend_model_override,
             )
         except Exception as e:
             self.state.set_configured(False, degraded=True)

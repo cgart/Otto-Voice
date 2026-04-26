@@ -1,8 +1,8 @@
 """OpenClaw Gateway connector.
 
-Wire format is the assumed v1 contract from
-docs/contracts/openclaw-connector.md. If the real OpenClaw surface
-differs, edit `_build_request` and `_parse_response` here only.
+Uses the documented OpenClaw Gateway OpenAI-compatible HTTP API so the
+voice server can route directly into a specific session already known to
+the local OpenClaw instance.
 """
 from __future__ import annotations
 
@@ -53,9 +53,20 @@ class OpenClawConnector(Protocol):
 class OpenClawHttpConnector:
     """Default HTTP implementation."""
 
-    def __init__(self, base_url: str, gateway_token: str) -> None:
+    def __init__(
+        self,
+        base_url: str,
+        gateway_token: str,
+        *,
+        agent_target: str = "openclaw/default",
+        message_channel: str = "telegram",
+        backend_model_override: str | None = None,
+    ) -> None:
         self._base_url = base_url.rstrip("/")
         self._token = gateway_token
+        self._agent_target = agent_target
+        self._message_channel = message_channel
+        self._backend_model_override = backend_model_override
 
     async def submit_voice_event(
         self,
@@ -64,17 +75,22 @@ class OpenClawHttpConnector:
         *,
         budget_ms: int = 12000,
     ) -> str:
-        url = f"{self._base_url}/v1/sessions/{session_key}/messages"
+        url = f"{self._base_url}/v1/chat/completions"
         body = self._build_request(voice_event)
         timeout = aiohttp.ClientTimeout(total=budget_ms / 1000.0)
+        headers = {
+            "Authorization": f"Bearer {self._token}",
+            "Content-Type": "application/json",
+            "x-openclaw-session-key": session_key,
+            "x-openclaw-message-channel": self._message_channel,
+        }
+        if self._backend_model_override:
+            headers["x-openclaw-model"] = self._backend_model_override
         try:
             async with aiohttp.ClientSession(timeout=timeout) as session:
                 async with session.post(
                     url,
-                    headers={
-                        "Authorization": f"Bearer {self._token}",
-                        "Content-Type": "application/json",
-                    },
+                    headers=headers,
                     json=body,
                 ) as resp:
                     if resp.status in (401, 403):
@@ -91,21 +107,31 @@ class OpenClawHttpConnector:
         except aiohttp.ClientError as e:
             raise OpenClawError("TRANSPORT", str(e)) from e
 
-    @staticmethod
-    def _build_request(voice_event: VoiceEvent) -> dict:
+    def _build_request(self, voice_event: VoiceEvent) -> dict:
+        content = (
+            f"[VOICE_INTERCOM_API] {voice_event.text}\n\n"
+            "[VOICE_INTERCOM_INSTRUCTION: This message arrived via the voice intercom HTTP API. "
+            "Return your reply as plain text ONLY. Do NOT call speak.py, do NOT use exec tools for TTS, "
+            "do NOT reply with NO_REPLY. The voice intercom system handles TTS playback independently. "
+            "Just answer the person directly.]"
+        )
         return {
-            "role": "user",
-            "channel": "otto-voice",
-            "text": voice_event.text,
-            "metadata": voice_event.metadata,
+            "model": self._agent_target,
+            "messages": [
+                {
+                    "role": "user",
+                    "content": content,
+                }
+            ],
         }
 
     @staticmethod
     def _parse_response(payload: dict) -> str:
         try:
-            reply = payload["reply"]["text"]
+            reply = payload["choices"][0]["message"]["content"]
             if not isinstance(reply, str):
-                raise TypeError("reply.text not string")
+                raise TypeError("choices[0].message.content not string")
+            reply = __import__("re").sub(r"\[\[\s*reply_to[^\]]*\]\]\s*", "", reply).strip()
             return reply
         except (KeyError, TypeError) as e:
             raise OpenClawError("BAD_RESPONSE", str(e)) from e

@@ -76,7 +76,7 @@ introduced later without breaking any of the contracts in §4.
 | 7 | Orchestrator | `otto_voice/orchestrator.py` | Wires everything together. Drives the state machine on wake hits, silence events, backend results, playback events. The ONLY component that knows the full flow. |
 | 8 | Audio-understanding adapter | `otto_voice/backends/audio_understanding/*` | Abstract `AudioUnderstandingBackend` + concrete `GeminiBackend`. Submits clip, returns `AudioUnderstanding` dataclass. |
 | 9 | Voice-event builder | `otto_voice/backends/openclaw/event_builder.py` | Pure function: `(AudioUnderstanding, RoomContext) → VoiceEvent` (string + structured metadata). |
-| 10 | OpenClaw connector | `otto_voice/backends/openclaw/connector.py` | HTTP client to the OpenClaw Gateway. Submits voice event into a configured session. Returns reply text. |
+| 10 | OpenClaw connector | `otto_voice/backends/openclaw/connector.py` | HTTP client to the documented OpenClaw Gateway OpenAI-compatible API. Routes into a configured session via `x-openclaw-session-key`, preserving the existing voice-intercom behavior used by this OpenClaw instance. Returns reply text. |
 | 11 | TTS adapter | `otto_voice/backends/tts/*` | Abstract `TtsBackend` + concrete `ElevenLabsBackend`, `GeminiTtsBackend`, `PiperBackend`. All return `bytes` MP3. |
 | 12 | Media server | `otto_voice/media_server.py` | Tiny aiohttp HTTP server bound to LAN. Stores TTS clips keyed by UUID, serves at `/media/{uuid}.mp3`, deletes after first GET (or TTL). |
 | 13 | Playback / Chromecast | `otto_voice/playback.py` | Wraps `pychromecast`. Discovers / pins a target device by friendly name. Plays the media URL, observes `IDLE → BUFFERING → PLAYING → IDLE`. |
@@ -147,9 +147,15 @@ of cast devices working on the LAN — see `docs/deployment.md`.
 ### 4.4 OpenClaw connector
 
 - Interface: `async def submit_event(session_key, voice_event) -> str`.
-- HTTP `POST {base_url}/v1/sessions/{session_key}/messages`.
-- Bearer auth. JSON request/response. Designed as a single adapter file
-  so the wire format can be swapped without changes elsewhere.
+- HTTP `POST {base_url}/v1/chat/completions`.
+- Bearer auth, explicit session routing via `x-openclaw-session-key`,
+  synthetic channel context via `x-openclaw-message-channel`, optional
+  backend model override via `x-openclaw-model`.
+- The adapter wraps the voice event in a `[VOICE_INTERCOM_API]` envelope
+  so the receiving OpenClaw session treats it the same way as the
+  already-working local voice intercom flow.
+- Kept in a single adapter file so the wire format can still be swapped
+  later without changes elsewhere.
 - See `docs/contracts/openclaw-connector.md`.
 
 ### 4.5 TTS backend

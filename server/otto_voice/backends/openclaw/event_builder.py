@@ -27,13 +27,20 @@ def build_voice_event(
     bg_detail = au.background.detail or ""
     actions = ", ".join(au.actions) if au.actions else "none"
 
-    text = (
-        f"[{room.name}, {when.strftime('%H:%M')}] "
-        f"{speaker} said: \"{spoken}\"\n"
-        f"Tone: {tone}. Scene: {scene}. "
-        f"Background: {bg_type} ({bg_detail}). "
-        f"Actions: {actions}."
-    )
+    meta_parts = [f"tone: {tone}"]
+    if bg_detail:
+        meta_parts.append(f"background: {bg_type} ({bg_detail})")
+    else:
+        meta_parts.append(f"background: {bg_type}")
+    if actions != "none":
+        meta_parts.append(f"actions: {actions}")
+    meta_parts.append(f"scene: {scene}")
+    meta_tag = ", ".join(meta_parts)
+
+    if speaker.lower() == "unknown":
+        text = f"[Voice user, {meta_tag}]: {spoken}"
+    else:
+        text = f"[{speaker} via voice, {meta_tag}]: {spoken}"
 
     metadata = {
         "speaker": speaker,

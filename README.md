@@ -12,7 +12,7 @@ satellite mic ─► WebSocket ─► ring buffer ─► openWakeWord
                                           capture + silence endpointing
                                               │
                                               ▼
-                                          Gemini multimodal AU ─► OpenClaw ─► reply text
+                                          Gemini multimodal AU ─► OpenClaw Gateway ─► reply text
                                                                                 │
                                                                                 ▼
                                                                           ElevenLabs/Gemini/Piper TTS
@@ -23,6 +23,13 @@ satellite mic ─► WebSocket ─► ring buffer ─► openWakeWord
 
 Configuration, secrets and runtime controls are owned by the
 **Otto Voice** Home Assistant custom integration (`custom_components/otto_voice/`).
+
+Important implementation note:
+
+- OpenClaw routing uses the documented Gateway OpenAI-compatible API
+  with explicit session routing headers, and wraps voice turns in the
+  same `[VOICE_INTERCOM_API]` style that already works with the local
+  OpenClaw instance.
 
 ## Quick links
 

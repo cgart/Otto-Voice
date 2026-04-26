@@ -74,7 +74,7 @@ architecture. Findings:
 | Wake-word engine (§25) | open | openWakeWord | only viable open-source + custom-trainable option per clarifications. |
 | Mic transport framing (§25) | open | binary frames, JSON `hello` once | matches §6.1 recommendation; minimal overhead. |
 | Gemini model (§25) | open | `gemini-2.5-pro` | strongest audio understanding; configurable via `/bootstrap`. |
-| OpenClaw payload (§25) | open | `POST /v1/sessions/{key}/messages` JSON | documented in `contracts/openclaw-connector.md`; isolated to one adapter file. |
+| OpenClaw payload (§25) | open | `POST /v1/chat/completions` with `x-openclaw-session-key` | matches documented Gateway API and the already-working local voice-intercom integration style. |
 | Chromecast adapter (§25) | open | `pychromecast` | confirmed by user. |
 | Secret persistence (§25) | open | persist to `/config/runtime.json` mode 0600 | option B per clarifications. |
 | HA push semantics (§25) | open | synchronous-acked, no version vector in v1 | simpler; revisit if multi-HA in v2. |
@@ -83,10 +83,11 @@ architecture. Findings:
 
 1. **Spec §10.4 says "transcript, speaker, tone, background, action,
    scene, room/device id, local timestamp" must be in the voice
-   event.** The architecture matches but I added free-form prose in
-   addition to structured metadata so that OpenClaw can use either
-   directly. Flag: if OpenClaw prefers strict-structured-only input,
-   the prose is harmless but redundant.
+   event.** The architecture matches, but the message is intentionally
+   shaped as a voice-style user turn plus `[VOICE_INTERCOM_API]`
+   envelope because that is the known-good pattern for this OpenClaw
+   instance. Structured metadata is still retained in-process and can be
+   added to a future richer connector if needed.
 
 2. **Spec §14: "active playback interruption is optional in v1".** I
    chose to **not** interrupt on mute toggle in v1 (turn-in-flight
