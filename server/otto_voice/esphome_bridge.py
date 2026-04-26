@@ -71,6 +71,8 @@ class ESPHomeVoiceBridge:
         self._udp_port: int | None = None
         self._animate_current_turn = False
         self._connected = False
+        self._listening_animation_active = False
+        self._tts_animation_active = False
 
     async def start(self) -> None:
         if self._client is not None:
@@ -132,6 +134,8 @@ class ESPHomeVoiceBridge:
     async def _on_disconnect(self, expected: bool) -> None:
         self._animate_current_turn = False
         self._connected = False
+        self._listening_animation_active = False
+        self._tts_animation_active = False
         await self._on_connection(self._satellite_id, False)
         log.warning("ESPHome bridge disconnected (expected=%s)", expected)
 
@@ -160,6 +164,8 @@ class ESPHomeVoiceBridge:
     ) -> int | None:
         await self._ensure_udp_listener()
         self._animate_current_turn = bool(wake_word_phrase)
+        self._listening_animation_active = False
+        self._tts_animation_active = False
         started = await self._on_start_capture(self._satellite_id)
         if not started:
             log.warning(
@@ -184,12 +190,15 @@ class ESPHomeVoiceBridge:
             self._send_event(VoiceAssistantEventType.VOICE_ASSISTANT_RUN_START, {})
             self._send_event(VoiceAssistantEventType.VOICE_ASSISTANT_STT_START, {})
             self._send_event(VoiceAssistantEventType.VOICE_ASSISTANT_STT_VAD_START, {})
+            self._listening_animation_active = True
         return self._udp_port
 
     async def _handle_stop(self, abort: bool) -> None:
         if abort:
             self._send_event(VoiceAssistantEventType.VOICE_ASSISTANT_RUN_END, {})
             self._animate_current_turn = False
+            self._listening_animation_active = False
+            self._tts_animation_active = False
         log.info("ESPHome stop for %s (abort=%s)", self._satellite_id, abort)
 
     async def _handle_audio(self, audio_data: bytes) -> None:
@@ -197,18 +206,26 @@ class ESPHomeVoiceBridge:
         await self._on_frame(self._satellite_id, audio_data)
 
     async def notify_processing_started(self) -> None:
-        self._send_event(VoiceAssistantEventType.VOICE_ASSISTANT_STT_VAD_END, {})
-        self._send_event(VoiceAssistantEventType.VOICE_ASSISTANT_STT_END, {"text": "processing..."})
-        self._send_event(VoiceAssistantEventType.VOICE_ASSISTANT_INTENT_START, {})
+        if self._listening_animation_active:
+            self._send_event(VoiceAssistantEventType.VOICE_ASSISTANT_STT_VAD_END, {})
+            self._listening_animation_active = False
 
     async def notify_tts_started(self, text: str) -> None:
-        self._send_event(VoiceAssistantEventType.VOICE_ASSISTANT_INTENT_END, {})
+        if self._listening_animation_active:
+            self._send_event(VoiceAssistantEventType.VOICE_ASSISTANT_STT_VAD_END, {})
+            self._listening_animation_active = False
+        if self._animate_current_turn:
+            self._send_event(VoiceAssistantEventType.VOICE_ASSISTANT_INTENT_END, {})
         self._send_event(VoiceAssistantEventType.VOICE_ASSISTANT_TTS_START, {"text": text})
+        self._tts_animation_active = True
 
     async def notify_turn_finished(self) -> None:
-        self._send_event(VoiceAssistantEventType.VOICE_ASSISTANT_TTS_END, {})
+        if self._tts_animation_active:
+            self._send_event(VoiceAssistantEventType.VOICE_ASSISTANT_TTS_END, {})
         self._send_event(VoiceAssistantEventType.VOICE_ASSISTANT_RUN_END, {})
         self._animate_current_turn = False
+        self._listening_animation_active = False
+        self._tts_animation_active = False
 
     async def notify_turn_error(self, detail: str) -> None:
         self._send_event(
@@ -217,3 +234,5 @@ class ESPHomeVoiceBridge:
         )
         self._send_event(VoiceAssistantEventType.VOICE_ASSISTANT_RUN_END, {})
         self._animate_current_turn = False
+        self._listening_animation_active = False
+        self._tts_animation_active = False
