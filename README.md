@@ -6,19 +6,7 @@ v1 specification described in `docs/architecture.md` and traced in
 
 ## System architecture
 
-![Otto Voice architecture](docs/images/architecture.svg)
-
-The diagram above is generated from
-[`docs/images/architecture.mmd`](docs/images/architecture.mmd) (Mermaid
-source). Regenerate with:
-
-```sh
-npx --yes @mermaid-js/mermaid-cli \
-  -i docs/images/architecture.mmd \
-  -o docs/images/architecture.svg \
-  -b white \
-  -p docs/images/.puppeteer.json
-```
+![Otto Voice architecture](docs/images/architecture.jpeg)
 
 What the diagram shows:
 
@@ -35,7 +23,7 @@ What the diagram shows:
   endpointing, capture, state machine and the signal sink that drives
   the bridged Voice PE LED phases.
 - **Home Assistant** — control plane only. The `otto_voice` custom
-  integration owns the config flow + secrets, exposes the 18 entities
+  integration owns the config flow + secrets, exposes the 20 entities
   required by the spec, and mirrors live state via the WS coordinator.
 - **Cast output** — the Orchestrator publishes a TTS clip to the
   internal media HTTP server, then `pychromecast` tells the
