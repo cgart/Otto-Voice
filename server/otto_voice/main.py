@@ -163,6 +163,8 @@ class App:
             self.state.transition(RuntimeState.IDLE)
         if self._orch_task is None or self._orch_task.done():
             self._orch_task = asyncio.create_task(self._orch.run())
+        if self._bridge is not None and self._bridge.is_connected:
+            await self._orch.on_satellite_connection(self._bridge.satellite_id, True)
 
     async def _on_restart(self) -> None:
         # Soft restart: re-apply persisted config if present.

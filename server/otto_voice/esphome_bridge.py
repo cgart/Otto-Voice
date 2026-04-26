@@ -70,6 +70,7 @@ class ESPHomeVoiceBridge:
         self._udp_transport: asyncio.DatagramTransport | None = None
         self._udp_port: int | None = None
         self._animate_current_turn = False
+        self._connected = False
 
     async def start(self) -> None:
         if self._client is not None:
@@ -119,6 +120,7 @@ class ESPHomeVoiceBridge:
 
     async def _on_connect(self) -> None:
         assert self._client is not None
+        self._connected = True
         await self._on_connection(self._satellite_id, True)
         self._client.subscribe_voice_assistant(
             handle_start=self._handle_start,
@@ -129,8 +131,17 @@ class ESPHomeVoiceBridge:
 
     async def _on_disconnect(self, expected: bool) -> None:
         self._animate_current_turn = False
+        self._connected = False
         await self._on_connection(self._satellite_id, False)
         log.warning("ESPHome bridge disconnected (expected=%s)", expected)
+
+    @property
+    def satellite_id(self) -> str:
+        return self._satellite_id
+
+    @property
+    def is_connected(self) -> bool:
+        return self._connected
 
     def _send_event(self, event_type: VoiceAssistantEventType, data: dict[str, str] | None = None) -> None:
         if self._client is None:
