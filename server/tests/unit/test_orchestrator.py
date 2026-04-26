@@ -1,0 +1,296 @@
+"""End-to-end orchestrator test using fakes for all backends."""
+from __future__ import annotations
+
+import asyncio
+import math
+import struct
+from datetime import datetime, timezone
+
+import pytest
+
+from otto_voice.backends.audio_understanding import (
+    AudioClip,
+    AudioUnderstanding,
+    Background,
+)
+from otto_voice.backends.openclaw import VoiceEvent
+from otto_voice.backends.tts import TtsRequest, TtsResult
+from otto_voice.config import RuntimeConfig
+from otto_voice.media_server import MediaConfig, MediaServer
+from otto_voice.orchestrator import Orchestrator
+from otto_voice.playback import FakePlayer
+from otto_voice.state import RuntimeState, StateMachine
+from otto_voice.wakeword import FakeWakeEngine
+
+
+def _make_config() -> RuntimeConfig:
+    return RuntimeConfig.model_validate(
+        {
+            "openclaw": {
+                "base_url": "http://x",
+                "gateway_token": "t",
+                "session_key": "s",
+            },
+            "audio_understanding": {"backend": "gemini", "gemini": {"api_key": "K"}},
+            "tts": {"backend": "elevenlabs", "elevenlabs": {"api_key": "K", "voice_id": "v"}},
+            "playback": {
+                "default_device": "Living Room speaker",
+                "default_profile": "normal",
+                "cooldown_seconds": 0.05,
+            },
+            "audio": {
+                "ring_buffer_seconds": 5.0,
+                "prebuffer_seconds": 0.5,
+                "min_speech_ms": 100,
+                "max_utterance_seconds": 5,
+                "silence": {"silence_duration_ms": 200},
+            },
+            "wakeword": {
+                "model_path": "n/a",
+                "phrase_id": "ok_otto",
+                "confidence_threshold": 0.5,
+                "cooldown_seconds": 0.05,
+            },
+            "room": {"id": "lr", "name": "Living Room"},
+        }
+    )
+
+
+class FakeAU:
+    name = "fake-au"
+
+    def __init__(self, output: AudioUnderstanding) -> None:
+        self.output = output
+        self.calls: list[AudioClip] = []
+
+    async def understand(self, clip: AudioClip, *, budget_ms: int = 8000) -> AudioUnderstanding:
+        self.calls.append(clip)
+        return self.output
+
+
+class FakeOpenClaw:
+    def __init__(self, reply: str = "Sure thing.") -> None:
+        self.reply = reply
+        self.events: list[VoiceEvent] = []
+
+    async def submit_voice_event(self, session_key, voice_event, *, budget_ms=12000):
+        self.events.append(voice_event)
+        return self.reply
+
+
+class FakeTts:
+    name = "fake-tts"
+
+    def __init__(self) -> None:
+        self.calls: list[TtsRequest] = []
+
+    async def synthesize(self, req: TtsRequest, *, budget_ms: int = 8000) -> TtsResult:
+        self.calls.append(req)
+        return TtsResult(audio=b"\xff\xfb\x90\x44", mime="audio/mpeg")
+
+
+def _tone(duration_ms: int, freq: float = 440.0, sample_rate: int = 16000, amp: int = 8000) -> bytes:
+    n = int(sample_rate * duration_ms / 1000)
+    out = bytearray()
+    for i in range(n):
+        v = int(amp * math.sin(2 * math.pi * freq * i / sample_rate))
+        out += struct.pack("<h", v)
+    return bytes(out)
+
+
+def _silence(ms: int, sr: int = 16000) -> bytes:
+    n = int(sr * ms / 1000)
+    return b"\x00\x00" * n
+
+
+@pytest.mark.asyncio
+async def test_full_flow_happy_path():
+    cfg = _make_config()
+    sm = StateMachine()
+    sm.transition(RuntimeState.IDLE)
+    sm.set_configured(True, degraded=False)
+    sm.set_output_device(cfg.playback.default_device)
+
+    au = FakeAU(
+        AudioUnderstanding(
+            speaker="Alex",
+            heard="hi otto",
+            tone="casual",
+            background=Background(type="quiet", detail=""),
+            actions=[],
+            scene="kitchen",
+            is_intelligible_speech=True,
+            is_directed_at_assistant=True,
+        )
+    )
+    oc = FakeOpenClaw(reply="hello there")
+    tts = FakeTts()
+    media = MediaServer(MediaConfig(port=0))
+    await media.start()
+    try:
+        player = FakePlayer(devices=["Living Room speaker"])
+        engines: dict[str, FakeWakeEngine] = {}
+
+        def factory(sat_id):
+            engines[sat_id] = FakeWakeEngine(satellite_id=sat_id)
+            return engines[sat_id]
+
+        orch = Orchestrator(
+            state=sm,
+            config=cfg,
+            wake_engine_factory=factory,
+            au_backend=au,
+            openclaw=oc,
+            tts=tts,
+            media=media,
+            player=player,
+        )
+        runner = asyncio.create_task(orch.run())
+
+        await orch.on_satellite_connection("sat1", True)
+        # Feed some idle audio
+        await orch.on_audio_frame("sat1", _tone(400))
+        # Trigger wake
+        engines["sat1"].trigger()
+        await orch.on_audio_frame("sat1", _tone(200))
+        # Wait for orchestrator to consume the wake event (state CAPTURING)
+        for _ in range(40):
+            if sm.state == RuntimeState.CAPTURING:
+                break
+            await asyncio.sleep(0.01)
+        assert sm.state == RuntimeState.CAPTURING, f"orch did not enter CAPTURING (state={sm.state})"
+        # Push speech then silence to end utterance
+        for _ in range(5):
+            await orch.on_audio_frame("sat1", _tone(100))
+        await orch.on_audio_frame("sat1", _silence(400))
+        # Wait for the orchestrator to complete the turn
+        for _ in range(60):
+            if sm.state == RuntimeState.IDLE and sm.snapshot().last_transcript == "hi otto":
+                break
+            await asyncio.sleep(0.05)
+        snap = sm.snapshot()
+        assert snap.last_transcript == "hi otto"
+        assert snap.last_speaker == "Alex"
+        assert oc.events, "OpenClaw should have been called"
+        assert tts.calls, "TTS should have been invoked"
+        assert player.calls, "Player should have been called"
+        runner.cancel()
+    finally:
+        await media.stop()
+
+
+@pytest.mark.asyncio
+async def test_drops_when_not_directed():
+    cfg = _make_config()
+    sm = StateMachine()
+    sm.transition(RuntimeState.IDLE)
+    sm.set_configured(True, degraded=False)
+    sm.set_output_device(cfg.playback.default_device)
+
+    au = FakeAU(
+        AudioUnderstanding(
+            speaker="Alex",
+            heard="not for you",
+            tone="casual",
+            background=Background(type="quiet"),
+            actions=[],
+            scene="kitchen",
+            is_intelligible_speech=True,
+            is_directed_at_assistant=False,
+        )
+    )
+    oc = FakeOpenClaw()
+    tts = FakeTts()
+    media = MediaServer(MediaConfig(port=0))
+    await media.start()
+    try:
+        player = FakePlayer(devices=["Living Room speaker"])
+
+        def factory(sat_id):
+            return FakeWakeEngine(satellite_id=sat_id)
+
+        orch = Orchestrator(
+            state=sm,
+            config=cfg,
+            wake_engine_factory=factory,
+            au_backend=au,
+            openclaw=oc,
+            tts=tts,
+            media=media,
+            player=player,
+        )
+        runner = asyncio.create_task(orch.run())
+
+        await orch.on_satellite_connection("sat1", True)
+        engine = next(iter(orch._wake.values()))
+        engine.trigger()
+        await orch.on_audio_frame("sat1", _tone(200))
+        for _ in range(40):
+            if sm.state == RuntimeState.CAPTURING:
+                break
+            await asyncio.sleep(0.01)
+        assert sm.state == RuntimeState.CAPTURING
+        for _ in range(8):
+            await orch.on_audio_frame("sat1", _tone(100))
+        await orch.on_audio_frame("sat1", _silence(400))
+
+        for _ in range(40):
+            if sm.state == RuntimeState.IDLE and sm.snapshot().last_transcript:
+                break
+            await asyncio.sleep(0.05)
+        # OpenClaw should NOT have been called
+        assert not oc.events
+        # TTS not called either
+        assert not tts.calls
+        runner.cancel()
+    finally:
+        await media.stop()
+
+
+@pytest.mark.asyncio
+async def test_mute_blocks_wake():
+    cfg = _make_config()
+    sm = StateMachine()
+    sm.transition(RuntimeState.IDLE)
+    sm.set_configured(True, degraded=False)
+    sm.set_muted(True)
+    sm.set_output_device(cfg.playback.default_device)
+
+    au = FakeAU(
+        AudioUnderstanding(
+            speaker="x",
+            heard="x",
+            tone="x",
+            background=Background(type="x"),
+            actions=[],
+            scene="x",
+            is_intelligible_speech=True,
+            is_directed_at_assistant=True,
+        )
+    )
+    media = MediaServer(MediaConfig(port=0))
+    await media.start()
+    try:
+        orch = Orchestrator(
+            state=sm,
+            config=cfg,
+            wake_engine_factory=lambda s: FakeWakeEngine(satellite_id=s),
+            au_backend=au,
+            openclaw=FakeOpenClaw(),
+            tts=FakeTts(),
+            media=media,
+            player=FakePlayer(devices=["Living Room speaker"]),
+        )
+        runner = asyncio.create_task(orch.run())
+        await orch.on_satellite_connection("sat1", True)
+        engine = next(iter(orch._wake.values()))
+        engine.trigger()
+        await orch.on_audio_frame("sat1", _tone(100))
+        await asyncio.sleep(0.2)
+        # State must remain IDLE
+        assert sm.state == RuntimeState.IDLE
+        # No AU calls
+        assert not au.calls
+        runner.cancel()
+    finally:
+        await media.stop()

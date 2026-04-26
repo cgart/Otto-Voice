@@ -1,0 +1,154 @@
+"""Effective runtime configuration model + persistence.
+
+The voice server starts in UNCONFIGURED. HA pushes the full config via
+POST /bootstrap. We persist it to /config/runtime.json (mode 0600) so
+restarts survive without HA being reachable.
+"""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from typing import Literal
+
+from pydantic import BaseModel, Field, ValidationError
+
+
+class OpenClawConfig(BaseModel):
+    base_url: str
+    gateway_token: str
+    session_key: str
+
+
+class GeminiAuConfig(BaseModel):
+    api_key: str
+    model: str = "gemini-2.5-pro"
+
+
+class AudioUnderstandingConfig(BaseModel):
+    backend: Literal["gemini"] = "gemini"
+    gemini: GeminiAuConfig | None = None
+
+
+class ElevenLabsTtsConfig(BaseModel):
+    api_key: str
+    voice_id: str
+
+
+class GeminiTtsConfig(BaseModel):
+    api_key: str
+    voice: str = "Aoede"
+
+
+class PiperTtsConfig(BaseModel):
+    voice_path: str = "/models/piper/en_US-amy-medium.onnx"
+
+
+class TtsConfig(BaseModel):
+    backend: Literal["elevenlabs", "gemini", "piper"] = "elevenlabs"
+    elevenlabs: ElevenLabsTtsConfig | None = None
+    gemini: GeminiTtsConfig | None = None
+    piper: PiperTtsConfig | None = None
+
+
+class PlaybackConfig(BaseModel):
+    default_device: str | None = None
+    default_profile: str = "normal"
+    cooldown_seconds: float = 2.0
+
+
+class SilenceConfig(BaseModel):
+    fixed_threshold: float = 520.0
+    speech_peak_threshold: float = 1500.0
+    silence_ratio: float = 0.20
+    silence_duration_ms: int = 1500
+    smoothing_alpha: float = 0.2
+
+
+class AudioConfig(BaseModel):
+    ring_buffer_seconds: float = Field(8.0, ge=5.0, le=15.0)
+    prebuffer_seconds: float = Field(2.5, ge=0.0, le=10.0)
+    min_speech_ms: int = 300
+    max_utterance_seconds: int = Field(20, ge=5, le=60)
+    max_frame_ms: int = 200
+    silence: SilenceConfig = Field(default_factory=SilenceConfig)
+
+
+class WakeWordConfig(BaseModel):
+    model_path: str = "/models/wakeword/ok_nabu.onnx"
+    phrase_id: str = "ok_nabu"
+    confidence_threshold: float = 0.5
+    cooldown_seconds: float = 2.0
+
+
+class RoomConfig(BaseModel):
+    id: str = "default"
+    name: str = "Default Room"
+
+
+class RuntimeConfig(BaseModel):
+    openclaw: OpenClawConfig
+    audio_understanding: AudioUnderstandingConfig
+    tts: TtsConfig
+    playback: PlaybackConfig = Field(default_factory=PlaybackConfig)
+    audio: AudioConfig = Field(default_factory=AudioConfig)
+    wakeword: WakeWordConfig = Field(default_factory=WakeWordConfig)
+    room: RoomConfig = Field(default_factory=RoomConfig)
+
+    def required_secrets(self) -> list[str]:
+        """Return the list of REQUIRED secret slot names for the
+        currently selected backends. Used by /state.degraded."""
+        missing: list[str] = []
+        if self.audio_understanding.backend == "gemini":
+            if not self.audio_understanding.gemini or not self.audio_understanding.gemini.api_key:
+                missing.append("audio_understanding.gemini.api_key")
+        match self.tts.backend:
+            case "elevenlabs":
+                if not self.tts.elevenlabs or not self.tts.elevenlabs.api_key:
+                    missing.append("tts.elevenlabs.api_key")
+            case "gemini":
+                if not self.tts.gemini or not self.tts.gemini.api_key:
+                    missing.append("tts.gemini.api_key")
+            case "piper":
+                pass
+        if not self.openclaw.gateway_token:
+            missing.append("openclaw.gateway_token")
+        if not self.openclaw.session_key:
+            missing.append("openclaw.session_key")
+        return missing
+
+
+class ConfigStore:
+    """Loads, validates, persists the runtime config JSON."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = Path(path)
+        self._config: RuntimeConfig | None = None
+
+    @property
+    def config(self) -> RuntimeConfig | None:
+        return self._config
+
+    def load(self) -> RuntimeConfig | None:
+        if not self.path.exists():
+            return None
+        try:
+            data = json.loads(self.path.read_text())
+            self._config = RuntimeConfig.model_validate(data)
+            return self._config
+        except (json.JSONDecodeError, ValidationError):
+            return None
+
+    def save(self, config: RuntimeConfig) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(config.model_dump(), indent=2))
+        os.chmod(tmp, 0o600)
+        tmp.replace(self.path)
+        os.chmod(self.path, 0o600)
+        self._config = config
+
+    def apply(self, payload: dict) -> RuntimeConfig:
+        config = RuntimeConfig.model_validate(payload)
+        self.save(config)
+        return config

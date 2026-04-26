@@ -1,0 +1,20 @@
+services:
+  otto-voice:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    image: otto-voice:0.1.0
+    container_name: otto-voice
+    restart: unless-stopped
+    network_mode: host
+    env_file:
+      - .env
+    environment:
+      - OTTO_CONFIG_DIR=/config
+      - OTTO_LOGS_DIR=/logs
+      - OTTO_MODELS_DIR=/models
+      - OTTO_LOG_LEVEL=${OTTO_LOG_LEVEL:-INFO}
+    volumes:
+      - ./config:/config
+      - ./logs:/logs
+      - ./models:/models:ro

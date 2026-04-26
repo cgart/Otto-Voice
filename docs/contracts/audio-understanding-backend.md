@@ -1,0 +1,80 @@
+# Contract: Audio-understanding backend
+
+Spec reference: §3.1, §9.
+
+## Interface (Python)
+
+```python
+class AudioClip(BaseModel):
+    pcm16: bytes             # raw PCM16-LE mono 16k
+    sample_rate_hz: int = 16000
+    channels: int = 1
+    captured_at: datetime
+    duration_ms: int
+    satellite_id: str
+    room_id: str
+
+class AudioUnderstanding(BaseModel):
+    speaker: str = "unknown"
+    heard: str = ""
+    tone: str = ""
+    background: Background           # type + detail
+    actions: list[str] = []
+    scene: str = ""
+    is_intelligible_speech: bool
+    is_directed_at_assistant: bool
+
+class AudioUnderstandingBackend(Protocol):
+    name: str  # e.g. "gemini"
+
+    async def understand(
+        self,
+        clip: AudioClip,
+        *,
+        budget_ms: int = 8000,
+    ) -> AudioUnderstanding: ...
+```
+
+## Required output fields (spec §9.2/§9.3)
+
+| Field | Notes |
+|-------|-------|
+| `speaker` | guessed identity or `"unknown"`. |
+| `heard` | verbatim transcript. Empty string if non-speech. |
+| `tone` | brief (≤ 30 chars). |
+| `background.type` | broad category (e.g. `quiet`, `tv`, `kitchen`). |
+| `background.detail` | short descriptive detail. |
+| `actions` | list of detected non-verbal actions; `[]` if none. |
+| `scene` | one-sentence acoustic situation. |
+| `is_intelligible_speech` | `false` only for clear non-speech / unusable speech. |
+| `is_directed_at_assistant` | `true` only if user appears to address the assistant. |
+
+## Decision rule (spec §9.4)
+
+The orchestrator drops the turn when either of:
+- `is_intelligible_speech == false`
+- `is_directed_at_assistant == false`
+
+## Gemini implementation notes
+
+- Use `google-genai` SDK.
+- Upload audio as inline `audio/pcm` part (base64) or as a temporary
+  Files API upload — adapter chooses based on clip duration.
+- Model selection is a config knob (`audio_understanding.gemini.model`),
+  default `gemini-2.5-pro`.
+- Prompt template enforces the JSON schema above; output is parsed with
+  Pydantic, with one auto-retry on parse failure.
+
+## Error handling
+
+- Timeout (`budget_ms`) → raise `BackendTimeout`.
+- HTTP/transport error → raise `BackendError(code, detail)`.
+- Schema parse failure after retry → raise `BackendParseError`.
+
+All raised as exceptions; orchestrator catches and goes to `ERROR`.
+
+## Testability
+
+- Unit tests use a `FakeAudioUnderstandingBackend` that returns a
+  scripted `AudioUnderstanding` per fixture name.
+- Contract tests exercise the JSON parser against fixture responses.
