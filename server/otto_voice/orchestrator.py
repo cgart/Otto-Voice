@@ -40,6 +40,13 @@ from .wakeword import CooldownGate, WakeWordEngine
 log = logging.getLogger(__name__)
 
 
+class TurnSignalSink:
+    async def notify_processing_started(self) -> None: ...
+    async def notify_tts_started(self, text: str) -> None: ...
+    async def notify_turn_finished(self) -> None: ...
+    async def notify_turn_error(self, detail: str) -> None: ...
+
+
 class Orchestrator:
     """Owns the per-satellite ring buffer, wake engine, capture session.
 
@@ -59,6 +66,7 @@ class Orchestrator:
         media: MediaServer,
         player: Player,
         profile_selector: ProfileSelector | None = None,
+        signal_sink: TurnSignalSink | None = None,
     ) -> None:
         self._state = state
         self._config = config
@@ -69,6 +77,7 @@ class Orchestrator:
         self._media = media
         self._player = player
         self._profiles = profile_selector or ManualProfileSelector()
+        self._signals = signal_sink
 
         # Per-satellite resources (v1: max one).
         self._ring: dict[str, RingBuffer] = {}
@@ -116,7 +125,7 @@ class Orchestrator:
             return
         if not self._cooldown.admit():
             return
-            await self._wake_q.put(evt)
+        await self._wake_q.put(evt)
 
     async def start_capture(self, satellite_id: str) -> bool:
         """Start a capture session without local wake-word detection.
@@ -194,9 +203,11 @@ class Orchestrator:
         sat = self._capture_satellite
         self._capture_satellite = None
         if status == CaptureResult.TOO_SHORT or clip is None:
+            await self._notify_error("capture_too_short")
             self._state.transition(RuntimeState.ERROR, reason="capture_too_short")
             self._state.transition(RuntimeState.IDLE)
             return
+        await self._notify_processing_started()
         self._state.transition(RuntimeState.PROCESSING)
         await self._process_clip(clip)
 
@@ -205,6 +216,22 @@ class Orchestrator:
         self._capture_satellite = None
         self._state.transition(RuntimeState.ERROR, reason=reason)
         self._state.transition(RuntimeState.IDLE)
+
+    async def _notify_processing_started(self) -> None:
+        if self._signals is not None:
+            await self._signals.notify_processing_started()
+
+    async def _notify_tts_started(self, text: str) -> None:
+        if self._signals is not None:
+            await self._signals.notify_tts_started(text)
+
+    async def _notify_turn_finished(self) -> None:
+        if self._signals is not None:
+            await self._signals.notify_turn_finished()
+
+    async def _notify_error(self, detail: str) -> None:
+        if self._signals is not None:
+            await self._signals.notify_turn_error(detail)
 
     async def _process_clip(self, clip: CaptureClip) -> None:
         try:
@@ -219,6 +246,7 @@ class Orchestrator:
             au = await self._au.understand(au_clip)
         except BackendError as e:
             log.warning("AU backend error: %s", e)
+            await self._notify_error(f"au_error:{e.code}")
             self._state.transition(RuntimeState.ERROR, reason=f"au_error:{e.code}")
             self._state.transition(RuntimeState.IDLE)
             return
@@ -230,6 +258,7 @@ class Orchestrator:
                 au.is_directed_at_assistant,
             )
             self._state.record_understanding(au.heard, au.speaker, au.scene)
+            await self._notify_turn_finished()
             self._state.transition(RuntimeState.ERROR, reason="not_directed_or_unintelligible")
             self._state.transition(RuntimeState.IDLE)
             return
@@ -247,6 +276,7 @@ class Orchestrator:
             )
         except OpenClawError as e:
             log.warning("OpenClaw error: %s", e)
+            await self._notify_error(f"openclaw_error:{e.code}")
             self._state.transition(RuntimeState.ERROR, reason=f"openclaw_error:{e.code}")
             self._state.transition(RuntimeState.IDLE)
             return
@@ -254,11 +284,17 @@ class Orchestrator:
         await self._respond(reply, au)
 
     async def _respond(self, reply_text: str, au: AudioUnderstanding) -> None:
+        if not reply_text or "NO_REPLY" in reply_text:
+            await self._notify_turn_finished()
+            self._state.transition(RuntimeState.IDLE)
+            return
         self._state.transition(RuntimeState.RESPONDING)
+        await self._notify_tts_started(reply_text)
         try:
             tts = await self._tts.synthesize(TtsRequest(text=reply_text))
         except TtsError as e:
             log.warning("TTS error: %s", e)
+            await self._notify_error(f"tts_error:{e.code}")
             self._state.transition(RuntimeState.ERROR, reason=f"tts_error:{e.code}")
             self._state.transition(RuntimeState.IDLE)
             return
@@ -266,6 +302,7 @@ class Orchestrator:
         url = self._media.publish(tts.audio, tts.mime)
         device = self._state.snapshot().output_device or self._config.playback.default_device
         if not device:
+            await self._notify_error("no_output_device")
             self._state.transition(RuntimeState.ERROR, reason="no_output_device")
             self._state.transition(RuntimeState.IDLE)
             return
@@ -282,10 +319,12 @@ class Orchestrator:
             device, url, content_type=tts.mime, volume=profile.volume
         )
         if not result.ok:
+            await self._notify_error(f"playback_failed:{result.detail}")
             self._state.transition(RuntimeState.ERROR, reason=f"playback_failed:{result.detail}")
             self._state.transition(RuntimeState.IDLE)
             return
 
+        await self._notify_turn_finished()
         self._state.transition(RuntimeState.COOLDOWN)
         await asyncio.sleep(self._config.playback.cooldown_seconds)
         self._cooldown.force_block()

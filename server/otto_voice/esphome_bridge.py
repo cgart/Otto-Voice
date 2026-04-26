@@ -12,7 +12,7 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 
-from aioesphomeapi import APIClient, ReconnectLogic
+from aioesphomeapi import APIClient, ReconnectLogic, VoiceAssistantEventType
 from aioesphomeapi.model import VoiceAssistantAudioSettings
 
 log = logging.getLogger(__name__)
@@ -69,6 +69,7 @@ class ESPHomeVoiceBridge:
         self._reconnect: ReconnectLogic | None = None
         self._udp_transport: asyncio.DatagramTransport | None = None
         self._udp_port: int | None = None
+        self._animate_current_turn = False
 
     async def start(self) -> None:
         if self._client is not None:
@@ -127,8 +128,17 @@ class ESPHomeVoiceBridge:
         log.info("ESPHome voice assistant subscribed for satellite %s", self._satellite_id)
 
     async def _on_disconnect(self, expected: bool) -> None:
+        self._animate_current_turn = False
         await self._on_connection(self._satellite_id, False)
         log.warning("ESPHome bridge disconnected (expected=%s)", expected)
+
+    def _send_event(self, event_type: VoiceAssistantEventType, data: dict[str, str] | None = None) -> None:
+        if self._client is None:
+            return
+        try:
+            self._client.send_voice_assistant_event(event_type, data)
+        except Exception as e:
+            log.warning("failed to send ESPHome voice-assistant event %s: %s", event_type, e)
 
     async def _handle_start(
         self,
@@ -138,6 +148,7 @@ class ESPHomeVoiceBridge:
         wake_word_phrase: str | None,
     ) -> int | None:
         await self._ensure_udp_listener()
+        self._animate_current_turn = bool(wake_word_phrase)
         started = await self._on_start_capture(self._satellite_id)
         if not started:
             log.warning(
@@ -155,11 +166,43 @@ class ESPHomeVoiceBridge:
             wake_word_phrase or "(none)",
             self._udp_port,
         )
+        if self._animate_current_turn:
+            # Device-local wake sound remains controlled by the Voice PE itself.
+            # We only trigger the visible listening animation once a real wake word
+            # caused the turn to start.
+            self._send_event(VoiceAssistantEventType.VOICE_ASSISTANT_RUN_START, {})
+            self._send_event(VoiceAssistantEventType.VOICE_ASSISTANT_STT_START, {})
+            self._send_event(VoiceAssistantEventType.VOICE_ASSISTANT_STT_VAD_START, {})
         return self._udp_port
 
     async def _handle_stop(self, abort: bool) -> None:
+        if abort:
+            self._send_event(VoiceAssistantEventType.VOICE_ASSISTANT_RUN_END, {})
+            self._animate_current_turn = False
         log.info("ESPHome stop for %s (abort=%s)", self._satellite_id, abort)
 
     async def _handle_audio(self, audio_data: bytes) -> None:
         # Fallback path if the device sends audio via protobuf instead of UDP.
         await self._on_frame(self._satellite_id, audio_data)
+
+    async def notify_processing_started(self) -> None:
+        self._send_event(VoiceAssistantEventType.VOICE_ASSISTANT_STT_VAD_END, {})
+        self._send_event(VoiceAssistantEventType.VOICE_ASSISTANT_STT_END, {"text": "processing..."})
+        self._send_event(VoiceAssistantEventType.VOICE_ASSISTANT_INTENT_START, {})
+
+    async def notify_tts_started(self, text: str) -> None:
+        self._send_event(VoiceAssistantEventType.VOICE_ASSISTANT_INTENT_END, {})
+        self._send_event(VoiceAssistantEventType.VOICE_ASSISTANT_TTS_START, {"text": text})
+
+    async def notify_turn_finished(self) -> None:
+        self._send_event(VoiceAssistantEventType.VOICE_ASSISTANT_TTS_END, {})
+        self._send_event(VoiceAssistantEventType.VOICE_ASSISTANT_RUN_END, {})
+        self._animate_current_turn = False
+
+    async def notify_turn_error(self, detail: str) -> None:
+        self._send_event(
+            VoiceAssistantEventType.VOICE_ASSISTANT_ERROR,
+            {"code": "otto_voice_error", "message": detail[:160]},
+        )
+        self._send_event(VoiceAssistantEventType.VOICE_ASSISTANT_RUN_END, {})
+        self._animate_current_turn = False

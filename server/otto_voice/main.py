@@ -150,6 +150,7 @@ class App:
             tts=tts,
             media=self.media,
             player=self.player,
+            signal_sink=self._bridge,
         )
         self.state.set_selected_backends(
             audio_understanding=cfg.audio_understanding.backend,

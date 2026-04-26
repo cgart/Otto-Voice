@@ -89,6 +89,26 @@ class FakeTts:
         return TtsResult(audio=b"\xff\xfb\x90\x44", mime="audio/mpeg")
 
 
+class FakeSignals:
+    def __init__(self) -> None:
+        self.processing_started = 0
+        self.tts_texts: list[str] = []
+        self.finished = 0
+        self.errors: list[str] = []
+
+    async def notify_processing_started(self) -> None:
+        self.processing_started += 1
+
+    async def notify_tts_started(self, text: str) -> None:
+        self.tts_texts.append(text)
+
+    async def notify_turn_finished(self) -> None:
+        self.finished += 1
+
+    async def notify_turn_error(self, detail: str) -> None:
+        self.errors.append(detail)
+
+
 def _tone(duration_ms: int, freq: float = 440.0, sample_rate: int = 16000, amp: int = 8000) -> bytes:
     n = int(sample_rate * duration_ms / 1000)
     out = bytearray()
@@ -125,6 +145,7 @@ async def test_full_flow_happy_path():
     )
     oc = FakeOpenClaw(reply="hello there")
     tts = FakeTts()
+    signals = FakeSignals()
     media = MediaServer(MediaConfig(port=0))
     await media.start()
     try:
@@ -144,6 +165,7 @@ async def test_full_flow_happy_path():
             tts=tts,
             media=media,
             player=player,
+            signal_sink=signals,
         )
         runner = asyncio.create_task(orch.run())
 
@@ -174,6 +196,9 @@ async def test_full_flow_happy_path():
         assert oc.events, "OpenClaw should have been called"
         assert tts.calls, "TTS should have been invoked"
         assert player.calls, "Player should have been called"
+        assert signals.processing_started == 1
+        assert signals.tts_texts == ["hello there"]
+        assert signals.finished == 1
         runner.cancel()
     finally:
         await media.stop()
@@ -201,6 +226,7 @@ async def test_drops_when_not_directed():
     )
     oc = FakeOpenClaw()
     tts = FakeTts()
+    signals = FakeSignals()
     media = MediaServer(MediaConfig(port=0))
     await media.start()
     try:
@@ -218,6 +244,7 @@ async def test_drops_when_not_directed():
             tts=tts,
             media=media,
             player=player,
+            signal_sink=signals,
         )
         runner = asyncio.create_task(orch.run())
 
@@ -242,6 +269,8 @@ async def test_drops_when_not_directed():
         assert not oc.events
         # TTS not called either
         assert not tts.calls
+        assert signals.processing_started == 1
+        assert signals.finished == 1
         runner.cancel()
     finally:
         await media.stop()
@@ -271,6 +300,7 @@ async def test_mute_blocks_wake():
     media = MediaServer(MediaConfig(port=0))
     await media.start()
     try:
+        signals = FakeSignals()
         orch = Orchestrator(
             state=sm,
             config=cfg,
@@ -280,6 +310,7 @@ async def test_mute_blocks_wake():
             tts=FakeTts(),
             media=media,
             player=FakePlayer(devices=["Living Room speaker"]),
+            signal_sink=signals,
         )
         runner = asyncio.create_task(orch.run())
         await orch.on_satellite_connection("sat1", True)
@@ -291,6 +322,7 @@ async def test_mute_blocks_wake():
         assert sm.state == RuntimeState.IDLE
         # No AU calls
         assert not au.calls
+        assert not signals.processing_started
         runner.cancel()
     finally:
         await media.stop()
@@ -318,6 +350,7 @@ async def test_manual_start_capture_works_without_wake_engine():
     )
     oc = FakeOpenClaw(reply="done")
     tts = FakeTts()
+    signals = FakeSignals()
     media = MediaServer(MediaConfig(port=0))
     await media.start()
     try:
@@ -330,6 +363,7 @@ async def test_manual_start_capture_works_without_wake_engine():
             tts=tts,
             media=media,
             player=FakePlayer(devices=["Living Room speaker"]),
+            signal_sink=signals,
         )
         runner = asyncio.create_task(orch.run())
         await orch.on_satellite_connection("sat1", True)
@@ -344,6 +378,9 @@ async def test_manual_start_capture_works_without_wake_engine():
             await asyncio.sleep(0.05)
         assert sm.snapshot().last_transcript == "start now"
         assert oc.events
+        assert signals.processing_started == 1
+        assert signals.tts_texts == ["done"]
+        assert signals.finished == 1
         runner.cancel()
     finally:
         await media.stop()
