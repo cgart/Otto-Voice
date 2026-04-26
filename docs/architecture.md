@@ -86,6 +86,8 @@ introduced later without breaking any of the contracts in §4.
 | 16 | Cooldown | (in `orchestrator.py`) | Timer reset on playback end. Wake detector consults it. |
 | 17 | Local control API | `otto_voice/api.py` | aiohttp REST + WebSocket. Endpoints in §4.2. |
 | 18 | Config / secrets | `otto_voice/config.py` | Pydantic models. Loaded from `/config/runtime.json` if present, else starts `UNCONFIGURED`. |
+| 19 | ESPHome compatibility bridge | `otto_voice/esphome_bridge.py` | Optional migration bridge that connects to an existing Home Assistant Voice PE via `aioesphomeapi` (instead of the WebSocket transport in §4.1), opens a UDP port for streamed audio frames, ignores device-side wake starts, and mirrors the orchestrator's turn lifecycle back to the device as ESPHome `voice_assistant` events to drive LED phases. Activated by `OTTO_ESPHOME_HOST`. |
+| 20 | Turn signal sink | `Orchestrator.TurnSignalSink` (in `orchestrator.py`) | Protocol the orchestrator calls on each turn lifecycle transition: `notify_capture_started`, `notify_processing_started`, `notify_tts_started`, `notify_turn_finished`, `notify_turn_error`, `force_idle_reset`. The ESPHome bridge implements it; HA, satellite WS, etc. can also implement it without touching the orchestrator. |
 | 19 | ESPHome Voice PE bridge | `otto_voice/esphome_bridge.py` | Compatibility bridge for the existing Home Assistant Voice PE deployment. Subscribes to the ESPHome voice-assistant API, discovers the ambient-recording switch / voice-assistant button, re-arms ambient streaming after turn completion, mirrors LED lifecycle events back to the device, and intentionally ignores device-side wake-starts so server-side wake detection remains authoritative. |
 
 ---
@@ -302,6 +304,7 @@ otto-voice/
 │   │   ├── playback.py
 │   │   ├── profiles.py
 │   │   ├── events.py
+│   │   ├── esphome_bridge.py
 │   │   └── backends/
 │   │       ├── audio_understanding/
 │   │       │   ├── base.py

@@ -43,6 +43,7 @@ CAPTURING ──ws_disconnect──▶ ERROR
 
 PROCESSING ──au_returns AND not_intelligible──▶ ERROR (turn discarded, soft error)
 PROCESSING ──au_returns AND not_directed──▶ ERROR     (turn discarded, soft error)
+PROCESSING ──au_ok AND openclaw_reply_empty_or_NO_REPLY──▶ ERROR (soft end, no TTS)
 PROCESSING ──au_ok AND openclaw_ok──▶ RESPONDING
 PROCESSING ──au_fail OR openclaw_fail──▶ ERROR
 
@@ -70,12 +71,17 @@ ERROR ──unrecoverable_config_error──▶ UNCONFIGURED
 |----------------------------------|--------------|
 | `UNCONFIGURED → IDLE`            | mark `degraded` if any backend missing secrets; emit status event. |
 | `IDLE → WAKE_HIT`                | snapshot ring buffer (prebuffer extraction); emit `last_wake_timestamp`. |
-| `WAKE_HIT → CAPTURING`           | open capture session with prebuffer prepended; start silence detector. |
-| `CAPTURING → PROCESSING`         | seal audio clip; close capture session; record duration. |
-| `PROCESSING → RESPONDING`        | publish `last_transcript`, `last_speaker`, `last_scene_summary`. |
-| `RESPONDING → COOLDOWN`          | start cooldown timer (default 2 s). |
-| `COOLDOWN → IDLE`                | clear cooldown; resume wake processing. |
-| `* → ERROR`                      | log structured error; increment error counter; preserve cause for `/state.last_error`. |
+| `WAKE_HIT → CAPTURING`           | open capture session with prebuffer prepended; start silence detector; call `signal_sink.notify_capture_started(wake_triggered=…)`. |
+| `CAPTURING → PROCESSING`         | seal audio clip; close capture session; record duration; call `signal_sink.notify_processing_started()`. |
+| `PROCESSING → RESPONDING`        | publish `last_transcript`, `last_speaker`, `last_scene_summary`; call `signal_sink.notify_tts_started(reply_text)`. |
+| `RESPONDING → COOLDOWN`          | start cooldown timer (default 2 s); call `signal_sink.notify_turn_finished()`. |
+| `COOLDOWN → IDLE`                | clear cooldown; resume wake processing; call `signal_sink.force_idle_reset()`. |
+| `* → ERROR`                      | log structured error; increment error counter; preserve cause for `/state.last_error`; call `signal_sink.notify_turn_error(detail)`. |
+| `ERROR → IDLE`                   | call `signal_sink.force_idle_reset()` so any external attached device (ESPHome bridge, etc.) returns to a clean visual state. |
+
+The signal-sink calls are no-ops when no sink is wired (default), and
+are the bridge's only contract back into the orchestrator. See
+`docs/architecture.md §2 #20`.
 
 In ESPHome bridge mode, any return to `IDLE` also triggers a bridge-side
 "hard turn close": emit the remaining end events (`STT_VAD_END`,
@@ -97,7 +103,7 @@ re-arm ambient streaming.
 | `api.py` (HA)   | `UNCONFIGURED ↔ *` via bootstrap/reload; `* → IDLE` via `/control/restart`. |
 | `wakeword.py`   | `IDLE → WAKE_HIT` (orchestrator subscribes). |
 | `capture.py`    | `WAKE_HIT → CAPTURING`, `CAPTURING → PROCESSING`. |
-| `orchestrator.py` | `PROCESSING → RESPONDING`, `RESPONDING → COOLDOWN`, `COOLDOWN → IDLE`, all `→ ERROR`. |
+| `orchestrator.py` | `PROCESSING → RESPONDING`, `RESPONDING → COOLDOWN`, `COOLDOWN → IDLE`, all `→ ERROR`. Also exposes `start_capture(satellite_id)` so an upstream bridge (e.g. `esphome_bridge.py`) can drive `IDLE → WAKE_HIT → CAPTURING` without a server-side wake event. |
 | `playback.py`   | emits playback-ended event consumed by orchestrator. |
 
 ## Snapshot shape (`/state` JSON)

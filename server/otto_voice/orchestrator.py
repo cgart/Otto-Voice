@@ -304,7 +304,12 @@ class Orchestrator:
 
     async def _respond(self, reply_text: str, au: AudioUnderstanding) -> None:
         if not reply_text or "NO_REPLY" in reply_text:
+            # Soft-end: OpenClaw declined to respond. Close the turn
+            # cleanly (notify_turn_finished, not _error) but route the
+            # state through ERROR because PROCESSING → IDLE is not an
+            # allowed direct transition. See docs/state-machine.md.
             await self._notify_turn_finished()
+            self._state.transition(RuntimeState.ERROR, reason="no_reply")
             self._state.transition(RuntimeState.IDLE)
             await self._force_idle_reset()
             return

@@ -125,7 +125,7 @@ architecture. Findings:
    detection on the server, prebuffer on the server, and Home Assistant
    as control plane rather than the audio-processing brain.
 
-If any of these (1)–(6) is wrong for your setup, say so before
+If any of these (1)–(7) is wrong for your setup, say so before
 implementation begins; otherwise these become the contract.
 
 ### D. Items deferred to runbook / open questions

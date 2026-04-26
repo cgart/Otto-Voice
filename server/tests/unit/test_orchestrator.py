@@ -92,11 +92,15 @@ class FakeTts:
 
 class FakeSignals:
     def __init__(self) -> None:
+        self.capture_started_calls: list[bool] = []
         self.processing_started = 0
         self.tts_texts: list[str] = []
         self.finished = 0
         self.errors: list[str] = []
         self.idle_resets = 0
+
+    async def notify_capture_started(self, *, wake_triggered: bool) -> None:
+        self.capture_started_calls.append(wake_triggered)
 
     async def notify_processing_started(self) -> None:
         self.processing_started += 1
@@ -467,6 +471,194 @@ async def test_manual_start_capture_works_without_wake_engine():
         assert signals.tts_texts == ["done"]
         assert signals.finished == 1
         assert signals.idle_resets == 1
+        runner.cancel()
+    finally:
+        await media.stop()
+
+
+# ------------------------------------------------------------------------
+# Reply-handling edge cases. These exercise the orchestrator's contract
+# with the OpenClaw connector: empty/NO_REPLY replies must NOT trigger
+# TTS/playback but must still finish the turn cleanly so the bridge
+# returns to ambient mode.
+# ------------------------------------------------------------------------
+
+
+def _au_directed(text: str = "what's up") -> AudioUnderstanding:
+    return AudioUnderstanding(
+        speaker="Alex",
+        heard=text,
+        tone="casual",
+        background=Background(type="quiet"),
+        actions=[],
+        scene="kitchen",
+        is_intelligible_speech=True,
+        is_directed_at_assistant=True,
+    )
+
+
+async def _drive_turn_to_idle(orch, sm, *, satellite_id: str = "sat1") -> None:
+    """Trigger a wake, push speech + silence, wait for IDLE."""
+    engine = next(iter(orch._wake.values()))
+    engine.trigger()
+    await orch.on_audio_frame(satellite_id, _tone(200))
+    for _ in range(40):
+        if sm.state == RuntimeState.CAPTURING:
+            break
+        await asyncio.sleep(0.01)
+    for _ in range(5):
+        await orch.on_audio_frame(satellite_id, _tone(100))
+    await orch.on_audio_frame(satellite_id, _silence(400))
+    for _ in range(40):
+        if sm.state == RuntimeState.IDLE and sm.snapshot().last_transcript:
+            break
+        await asyncio.sleep(0.05)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "reply",
+    [
+        pytest.param("", id="empty_reply"),
+        pytest.param("NO_REPLY", id="no_reply_sentinel"),
+        pytest.param("ok then NO_REPLY trailing", id="no_reply_substring"),
+    ],
+)
+async def test_empty_or_no_reply_skips_tts_and_finishes_turn(reply: str):
+    cfg = _make_config()
+    sm = StateMachine()
+    sm.transition(RuntimeState.IDLE)
+    sm.set_configured(True, degraded=False)
+    sm.set_output_device(cfg.playback.default_device)
+
+    au = FakeAU(_au_directed("hi"))
+    oc = FakeOpenClaw(reply=reply)
+    tts = FakeTts()
+    signals = FakeSignals()
+    media = MediaServer(MediaConfig(port=0))
+    await media.start()
+    try:
+        player = FakePlayer(devices=["Living Room speaker"])
+        orch = Orchestrator(
+            state=sm,
+            config=cfg,
+            wake_engine_factory=lambda s: FakeWakeEngine(satellite_id=s),
+            au_backend=au,
+            openclaw=oc,
+            tts=tts,
+            media=media,
+            player=player,
+            signal_sink=signals,
+        )
+        runner = asyncio.create_task(orch.run())
+        await orch.on_satellite_connection("sat1", True)
+        await _drive_turn_to_idle(orch, sm)
+
+        assert sm.state == RuntimeState.IDLE
+        assert oc.events, "OpenClaw should have been called"
+        # No TTS / no playback for empty / NO_REPLY responses.
+        assert tts.calls == []
+        assert player.calls == []
+        # Turn still ends cleanly so the bridge returns to ambient.
+        assert signals.finished == 1
+        assert signals.idle_resets >= 1
+        assert signals.errors == []
+        runner.cancel()
+    finally:
+        await media.stop()
+
+
+@pytest.mark.asyncio
+async def test_tts_error_emits_turn_error_and_idle_reset():
+    """Spec §7 error table: TTS failure -> ERROR -> IDLE; bridge must
+    receive notify_turn_error AND force_idle_reset so the device exits
+    its TTS animation cleanly."""
+    cfg = _make_config()
+    sm = StateMachine()
+    sm.transition(RuntimeState.IDLE)
+    sm.set_configured(True, degraded=False)
+    sm.set_output_device(cfg.playback.default_device)
+
+    class FailingTts:
+        name = "failing-tts"
+
+        async def synthesize(self, req, *, budget_ms: int = 8000):
+            from otto_voice.backends.tts import TtsError
+            raise TtsError("BOOM", "synthesizer crashed")
+
+    au = FakeAU(_au_directed("hi"))
+    oc = FakeOpenClaw(reply="hello")
+    signals = FakeSignals()
+    media = MediaServer(MediaConfig(port=0))
+    await media.start()
+    try:
+        player = FakePlayer(devices=["Living Room speaker"])
+        orch = Orchestrator(
+            state=sm,
+            config=cfg,
+            wake_engine_factory=lambda s: FakeWakeEngine(satellite_id=s),
+            au_backend=au,
+            openclaw=oc,
+            tts=FailingTts(),
+            media=media,
+            player=player,
+            signal_sink=signals,
+        )
+        runner = asyncio.create_task(orch.run())
+        await orch.on_satellite_connection("sat1", True)
+        await _drive_turn_to_idle(orch, sm)
+
+        assert sm.state == RuntimeState.IDLE
+        assert player.calls == []
+        assert any(e.startswith("tts_error") for e in signals.errors)
+        assert signals.idle_resets >= 1
+        runner.cancel()
+    finally:
+        await media.stop()
+
+
+@pytest.mark.asyncio
+async def test_capture_started_signal_includes_wake_triggered_flag():
+    """notify_capture_started must distinguish wake-triggered turns from
+    bridge/manual starts so the device LED shows the listening
+    animation only on real wake hits."""
+    cfg = _make_config()
+    sm = StateMachine()
+    sm.transition(RuntimeState.IDLE)
+    sm.set_configured(True, degraded=False)
+    sm.set_output_device(cfg.playback.default_device)
+
+    au = FakeAU(_au_directed("hello"))
+    oc = FakeOpenClaw(reply="ok")
+    tts = FakeTts()
+    signals = FakeSignals()
+    media = MediaServer(MediaConfig(port=0))
+    await media.start()
+    try:
+        # No wake engine — start_capture must still work for the bridge.
+        orch = Orchestrator(
+            state=sm,
+            config=cfg,
+            wake_engine_factory=lambda _: (_ for _ in ()).throw(RuntimeError("no model")),
+            au_backend=au,
+            openclaw=oc,
+            tts=tts,
+            media=media,
+            player=FakePlayer(devices=["Living Room speaker"]),
+            signal_sink=signals,
+        )
+        runner = asyncio.create_task(orch.run())
+        await orch.on_satellite_connection("sat1", True)
+        assert await orch.start_capture("sat1") is True
+        for _ in range(5):
+            await orch.on_audio_frame("sat1", _tone(100))
+        await orch.on_audio_frame("sat1", _silence(400))
+        for _ in range(40):
+            if sm.state == RuntimeState.IDLE and sm.snapshot().last_transcript:
+                break
+            await asyncio.sleep(0.05)
+        # Exactly one capture-started, with wake_triggered=False.
+        assert signals.capture_started_calls == [False]
         runner.cancel()
     finally:
         await media.stop()
