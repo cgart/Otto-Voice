@@ -294,3 +294,56 @@ async def test_mute_blocks_wake():
         runner.cancel()
     finally:
         await media.stop()
+
+
+@pytest.mark.asyncio
+async def test_manual_start_capture_works_without_wake_engine():
+    cfg = _make_config()
+    sm = StateMachine()
+    sm.transition(RuntimeState.IDLE)
+    sm.set_configured(True, degraded=False)
+    sm.set_output_device(cfg.playback.default_device)
+
+    au = FakeAU(
+        AudioUnderstanding(
+            speaker="Alex",
+            heard="start now",
+            tone="casual",
+            background=Background(type="quiet", detail=""),
+            actions=[],
+            scene="office",
+            is_intelligible_speech=True,
+            is_directed_at_assistant=True,
+        )
+    )
+    oc = FakeOpenClaw(reply="done")
+    tts = FakeTts()
+    media = MediaServer(MediaConfig(port=0))
+    await media.start()
+    try:
+        orch = Orchestrator(
+            state=sm,
+            config=cfg,
+            wake_engine_factory=lambda _sat_id: (_ for _ in ()).throw(RuntimeError("no model")),
+            au_backend=au,
+            openclaw=oc,
+            tts=tts,
+            media=media,
+            player=FakePlayer(devices=["Living Room speaker"]),
+        )
+        runner = asyncio.create_task(orch.run())
+        await orch.on_satellite_connection("sat1", True)
+        started = await orch.start_capture("sat1")
+        assert started is True
+        for _ in range(5):
+            await orch.on_audio_frame("sat1", _tone(100))
+        await orch.on_audio_frame("sat1", _silence(400))
+        for _ in range(60):
+            if sm.state == RuntimeState.IDLE and sm.snapshot().last_transcript == "start now":
+                break
+            await asyncio.sleep(0.05)
+        assert sm.snapshot().last_transcript == "start now"
+        assert oc.events
+        runner.cancel()
+    finally:
+        await media.stop()

@@ -15,6 +15,7 @@ from .backends.tts.gemini import GeminiTtsBackend
 from .backends.tts.piper import PiperTtsBackend
 from .config import ConfigStore, RuntimeConfig
 from .events import CaptureClip
+from .esphome_bridge import ESPHomeVoiceBridge
 from .ingest import IngestConfig, IngestServer
 from .media_server import MediaConfig, MediaServer
 from .orchestrator import Orchestrator
@@ -88,6 +89,25 @@ class App:
             on_frame=_frame,
             on_connection=_conn,
         )
+
+        esphome_host = os.environ.get("OTTO_ESPHOME_HOST", "").strip()
+        self._bridge: ESPHomeVoiceBridge | None = None
+        if esphome_host:
+            async def _bridge_start_capture(sat_id: str) -> bool:
+                if self._orch is None:
+                    return False
+                return await self._orch.start_capture(sat_id)
+
+            self._bridge = ESPHomeVoiceBridge(
+                host=esphome_host,
+                port=int(os.environ.get("OTTO_ESPHOME_PORT", "6053")),
+                password=os.environ.get("OTTO_ESPHOME_PASSWORD", ""),
+                noise_psk=os.environ.get("OTTO_ESPHOME_NOISE_PSK", ""),
+                satellite_id=os.environ.get("OTTO_ESPHOME_SATELLITE_ID", "otto_ai_assistant"),
+                on_connection=_conn,
+                on_frame=_frame,
+                on_start_capture=_bridge_start_capture,
+            )
 
         self._orch: Orchestrator | None = None
         self._orch_task: asyncio.Task | None = None
@@ -174,6 +194,8 @@ class App:
     async def run(self) -> None:
         await self.media.start()
         await self.api.start()
+        if self._bridge is not None:
+            await self._bridge.start()
         # Try to load persisted config; if present, transition to IDLE.
         cfg = self.config_store.load()
         if cfg is not None:
@@ -190,6 +212,8 @@ class App:
         await self._stop.wait()
         self.ingest.stop()
         await ingest_task
+        if self._bridge is not None:
+            await self._bridge.stop()
         await self.media.stop()
         await self.api.stop()
         if self._orch_task:

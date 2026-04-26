@@ -30,6 +30,10 @@ Important implementation note:
   with explicit session routing headers, and wraps voice turns in the
   same `[VOICE_INTERCOM_API]` style that already works with the local
   OpenClaw instance.
+- For migration/testing, the server can also attach to an existing
+  ESPHome Voice PE via `OTTO_ESPHOME_*` env vars and reuse the current
+  Home Assistant "Start Voice Assistant" button / voice-assistant
+  pipeline as a compatibility bridge.
 
 ## Quick links
 

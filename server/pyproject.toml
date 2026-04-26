@@ -8,6 +8,7 @@ authors = [{ name = "Otto Voice contributors" }]
 
 dependencies = [
     "aiohttp>=3.9",
+    "aioesphomeapi>=27.0",
     "websockets>=12.0",
     "pydantic>=2.6",
     "numpy>=1.26",

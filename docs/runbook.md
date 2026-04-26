@@ -14,6 +14,22 @@
 8. After the flow completes, press the *Test announcement* button in
    HA. You should hear a short message on the configured cast device.
 
+### Testing with an existing Home Assistant Voice PE
+
+If you already have a Voice PE working with the legacy local
+`voice-server.py`, you can migrate incrementally:
+
+1. Stop the legacy `voice-server.py` so it releases the ESPHome voice-assistant subscription.
+2. Start Otto Voice with these env vars set:
+   - `OTTO_ESPHOME_HOST`
+   - `OTTO_ESPHOME_PORT` (usually `6053`)
+   - `OTTO_ESPHOME_PASSWORD` (if any)
+   - `OTTO_ESPHOME_NOISE_PSK`
+   - `OTTO_ESPHOME_SATELLITE_ID`
+3. Keep using the existing Home Assistant button *Start Voice Assistant*.
+4. The Voice PE will stream audio into Otto Voice through the bridge,
+   while Otto Voice still performs AU, OpenClaw routing, TTS, and cast playback.
+
 ## Verifying state
 
 ```

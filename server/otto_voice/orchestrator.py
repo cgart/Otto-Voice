@@ -116,7 +116,21 @@ class Orchestrator:
             return
         if not self._cooldown.admit():
             return
-        await self._wake_q.put(evt)
+            await self._wake_q.put(evt)
+
+    async def start_capture(self, satellite_id: str) -> bool:
+        """Start a capture session without local wake-word detection.
+
+        Used by compatibility bridges where the upstream device/button
+        already decided that recording should begin.
+        """
+        self._ensure_satellite(satellite_id)
+        if not self._state.can_accept_wake():
+            return False
+        rb = self._ring.get(satellite_id)
+        prebuffer = rb.extract_last(self._config.audio.prebuffer_seconds) if rb else b""
+        await self._begin_capture(satellite_id, prebuffer)
+        return True
 
     # --- main loop ------------------------------------------------------
 
@@ -135,11 +149,19 @@ class Orchestrator:
     async def _handle_wake(self, evt: WakeEvent) -> None:
         if not self._state.can_accept_wake():
             return
-        self._state.record_wake(evt.timestamp)
-        self._state.transition(RuntimeState.WAKE_HIT)
-
         rb = self._ring.get(evt.satellite_id)
         prebuffer = rb.extract_last(self._config.audio.prebuffer_seconds) if rb else b""
+        await self._begin_capture(evt.satellite_id, prebuffer, timestamp=evt.timestamp)
+
+    async def _begin_capture(
+        self,
+        satellite_id: str,
+        prebuffer: bytes,
+        *,
+        timestamp=None,
+    ) -> None:
+        self._state.record_wake(timestamp or datetime.now(timezone.utc))
+        self._state.transition(RuntimeState.WAKE_HIT)
 
         silence = SilenceDetector(
             SilenceParams(
@@ -151,7 +173,7 @@ class Orchestrator:
             )
         )
         self._capture = CaptureSession(
-            satellite_id=evt.satellite_id,
+            satellite_id=satellite_id,
             room_id=self._config.room.id,
             prebuffer=prebuffer,
             params=CaptureParams(
@@ -161,7 +183,7 @@ class Orchestrator:
             ),
             silence=silence,
         )
-        self._capture_satellite = evt.satellite_id
+        self._capture_satellite = satellite_id
         self._state.transition(RuntimeState.CAPTURING)
 
     async def _finalize_capture(self) -> None:
@@ -278,5 +300,9 @@ class Orchestrator:
                 seconds=self._config.audio.ring_buffer_seconds,
             )
         if satellite_id not in self._wake:
-            engine = self._wake_factory(satellite_id)
-            self._wake[satellite_id] = engine
+            try:
+                engine = self._wake_factory(satellite_id)
+            except Exception as e:
+                log.warning("wake engine unavailable for %s: %s", satellite_id, e)
+            else:
+                self._wake[satellite_id] = engine
