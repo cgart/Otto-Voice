@@ -4,26 +4,49 @@ Home voice server for an omnipresent assistant ("Otto"). Implements the
 v1 specification described in `docs/architecture.md` and traced in
 `docs/spec-traceability.md`.
 
-End-to-end pipeline:
+## System architecture
 
+![Otto Voice architecture](docs/images/architecture.svg)
+
+The diagram above is generated from
+[`docs/images/architecture.mmd`](docs/images/architecture.mmd) (Mermaid
+source). Regenerate with:
+
+```sh
+npx --yes @mermaid-js/mermaid-cli \
+  -i docs/images/architecture.mmd \
+  -o docs/images/architecture.svg \
+  -b white \
+  -p docs/images/.puppeteer.json
 ```
-satellite mic ─► WebSocket ─► ring buffer ─► openWakeWord
-                                              │ (wake)
-                                              ▼
-                                          capture + silence endpointing
-                                              │
-                                              ▼
-                                          Gemini multimodal AU ─► OpenClaw Gateway ─► reply text
-                                                                                │
-                                                                                ▼
-                                                                          ElevenLabs/Gemini/Piper TTS
-                                                                                │
-                                                                                ▼
-                                                                          Chromecast / Nest playback
-```
+
+What the diagram shows:
+
+- **Microphone source** — a Home Assistant Voice PE (ESPHome firmware)
+  is the only mic in v1. It streams PCM audio either via the optional
+  ESPHome compatibility bridge (current migration path) or via the
+  long-term WebSocket transport on port 8765.
+- **Otto Voice runtime** — single Docker container, host networking,
+  hosts three independently-bound services on the LAN:
+  - control API on **8766** (REST + WS) for Home Assistant,
+  - audio ingest on **8765** (WebSocket) for satellites,
+  - media HTTP on **8767** (one-shot MP3 URLs the cast device pulls).
+- **Audio core + Orchestrator** — ring buffer, openWakeWord, silence
+  endpointing, capture, state machine and the signal sink that drives
+  the bridged Voice PE LED phases.
+- **Home Assistant** — control plane only. The `otto_voice` custom
+  integration owns the config flow + secrets, exposes the 18 entities
+  required by the spec, and mirrors live state via the WS coordinator.
+- **Cast output** — the Orchestrator publishes a TTS clip to the
+  internal media HTTP server, then `pychromecast` tells the
+  Chromecast / Google Nest device to play that LAN URL.
+- **Cloud services** — the only outbound traffic: Gemini for audio
+  understanding, the OpenClaw Gateway for the actual reply, and the
+  configured TTS backend (ElevenLabs or Gemini TTS).
 
 Configuration, secrets and runtime controls are owned by the
-**Otto Voice** Home Assistant custom integration (`custom_components/otto_voice/`).
+**Otto Voice** Home Assistant custom integration
+(`custom_components/otto_voice/`).
 
 Important implementation note:
 
