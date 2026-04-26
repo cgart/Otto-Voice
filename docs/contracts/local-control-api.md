@@ -23,7 +23,10 @@ Body: full effective configuration.
   "openclaw": {
     "base_url": "https://openclaw.example",
     "gateway_token": "...",
-    "session_key": "..."
+    "session_key": "...",
+    "agent_target": "openclaw/default",
+    "message_channel": "telegram",
+    "backend_model_override": null
   },
   "audio_understanding": {
     "backend": "gemini",

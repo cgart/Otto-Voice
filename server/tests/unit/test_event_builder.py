@@ -22,8 +22,9 @@ def _au(**overrides) -> AudioUnderstanding:
 def test_text_contains_required_fields():
     when = datetime(2026, 4, 26, 18, 30, tzinfo=timezone.utc)
     ev = build_voice_event(_au(), RoomContext(id="lr", name="Living Room"), when)
-    assert "Living Room" in ev.text
-    assert "Alex" in ev.text
+    # New format: voice-style turn header + transcript. Room/timestamp
+    # live in metadata, not in the prose.
+    assert "Alex via voice" in ev.text
     assert "hello otto" in ev.text
     assert "kitchen" in ev.text
     assert "snapping fingers" in ev.text
@@ -41,10 +42,20 @@ def test_metadata_carries_structured_fields():
     assert md["captured_at"] == when.isoformat()
 
 
-def test_no_actions_renders_none():
+def test_no_actions_omits_actions_clause():
     when = datetime(2026, 4, 26, 18, 30, tzinfo=timezone.utc)
     ev = build_voice_event(_au(actions=[]), RoomContext(id="lr", name="Living Room"), when)
-    assert "Actions: none" in ev.text
+    # When there are no actions, the clause is dropped from the text
+    # (rather than rendered as "actions: none").
+    assert "actions:" not in ev.text
+    assert ev.metadata["actions"] == []
+
+
+def test_unknown_speaker_uses_voice_user_label():
+    when = datetime(2026, 4, 26, 18, 30, tzinfo=timezone.utc)
+    ev = build_voice_event(_au(speaker="unknown"), RoomContext(id="lr", name="Living Room"), when)
+    assert ev.text.startswith("[Voice user")
+    assert "via voice" not in ev.text
 
 
 def test_empty_transcript_renders_placeholder():
