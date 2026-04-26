@@ -1,0 +1,116 @@
+# Contract: Local control API (HA → voice server)
+
+Spec reference: §17.
+
+Base URL: `http://<voice-server-host>:8766`
+Content-Type: `application/json` for all requests/responses.
+Auth (v1): none enforced by default; an optional `Authorization:
+Bearer <token>` may be configured and validated.
+
+## Endpoints
+
+### `GET /healthz`
+Returns `200 {"status": "ok"}` if the asyncio loop is alive.
+Used by Docker healthcheck.
+
+### `GET /state`
+Returns the runtime snapshot (see `docs/state-machine.md` §Snapshot).
+
+### `POST /bootstrap`
+Body: full effective configuration.
+```json
+{
+  "openclaw": {
+    "base_url": "https://openclaw.example",
+    "gateway_token": "...",
+    "session_key": "...",
+    "agent_target": "openclaw/default",
+    "message_channel": "telegram",
+    "backend_model_override": null
+  },
+  "audio_understanding": {
+    "backend": "gemini",
+    "gemini": { "api_key": "...", "model": "gemini-2.5-pro" }
+  },
+  "tts": {
+    "backend": "elevenlabs",
+    "elevenlabs": { "api_key": "...", "voice_id": "..." }
+  },
+  "playback": {
+    "default_device": "Living Room speaker",
+    "default_profile": "normal"
+  },
+  "audio": {
+    "ring_buffer_seconds": 8,
+    "prebuffer_seconds": 2.5,
+    "min_speech_ms": 300,
+    "max_utterance_seconds": 20,
+    "silence": {
+      "fixed_threshold": 520,
+      "speech_peak_threshold": 1500,
+      "silence_ratio": 0.20,
+      "silence_duration_ms": 1500
+    }
+  },
+  "wakeword": {
+    "model_path": "/models/wakeword/ok_nabu.onnx",
+    "phrase_id": "ok_nabu",
+    "confidence_threshold": 0.5,
+    "cooldown_seconds": 2.0
+  },
+  "room": { "id": "living_room", "name": "Living Room" }
+}
+```
+Server validates → persists → transitions toward `IDLE`.
+Responses: `200 {"accepted": true, "configured": true, "degraded": <bool>}`
+or `400 {"errors": [...]}`.
+
+### `POST /reload`
+Body: `{}` to reload the persisted file, or partial config to merge.
+Same response shape as `/bootstrap`.
+
+### `POST /control/mute`
+Body `{"muted": true|false}` → `200 {"muted": ...}`.
+
+### `POST /control/profile`
+Body `{"profile": "normal"}` → `200 {"profile": ...}`.
+
+### `POST /control/output_device`
+Body `{"device": "Living Room speaker"}` → `200 {"device": ...}`.
+
+### `POST /control/volume`
+Body `{"volume": 45}` (0–100) → `200 {"volume": ...}`.
+
+### `POST /control/test_announcement`
+Body `{"text": "Hello from Otto"}` — synthesize via current TTS and play
+via current cast device, bypassing the AU/OpenClaw pipeline. Useful for
+end-to-end smoke test from HA.
+
+### `POST /control/restart`
+Body `{}` → graceful restart of the asyncio loop. Container itself
+stays up; orchestrator/state are re-initialized.
+
+### `WS /events`
+Server pushes JSON events:
+- `{"type":"state","payload": <state-snapshot>}`
+- `{"type":"wake","payload":{"phrase":"ok_nabu","confidence":0.91,"timestamp":"..."}}`
+- `{"type":"transcript","payload":{"transcript":"...","speaker":"...","scene":"..."}}`
+- `{"type":"playback","payload":{"phase":"start"|"end"|"fail"}}`
+- `{"type":"error","payload":{"code":"...","detail":"..."}}`
+
+HA coordinator subscribes once and updates entity states from these.
+
+## HTTP status codes (semantics)
+
+| Code | Meaning |
+|------|---------|
+| 200  | OK |
+| 400  | Validation error (bad payload). |
+| 409  | Server is `UNCONFIGURED` and request requires configured state. |
+| 503  | Server is `ERROR` and not currently serving controls. |
+
+## Error envelope
+
+```json
+{ "error": { "code": "INVALID_PROFILE", "detail": "unknown profile 'super_loud'" } }
+```

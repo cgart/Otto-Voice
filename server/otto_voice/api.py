@@ -1,0 +1,233 @@
+"""Local control API (REST + WS) — spec §17.
+
+Endpoints documented in docs/contracts/local-control-api.md.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from typing import Any, Awaitable, Callable
+
+from aiohttp import WSMsgType, web
+
+from .config import ConfigStore, RuntimeConfig
+from .profiles import PROFILES
+from .state import RuntimeState, StateMachine
+
+log = logging.getLogger(__name__)
+
+
+BootstrapHandler = Callable[[RuntimeConfig], Awaitable[None]]
+RestartHandler = Callable[[], Awaitable[None]]
+TestAnnouncementHandler = Callable[[str], Awaitable[None]]
+
+
+class ControlApi:
+    def __init__(
+        self,
+        *,
+        host: str,
+        port: int,
+        state: StateMachine,
+        config_store: ConfigStore,
+        on_bootstrap: BootstrapHandler,
+        on_restart: RestartHandler,
+        on_test_announcement: TestAnnouncementHandler,
+    ) -> None:
+        self._host = host
+        self._port = port
+        self._state = state
+        self._config_store = config_store
+        self._on_bootstrap = on_bootstrap
+        self._on_restart = on_restart
+        self._on_test = on_test_announcement
+        self._app = self._build_app()
+        self._runner: web.AppRunner | None = None
+        self._site: web.BaseSite | None = None
+        self._ws_clients: set[web.WebSocketResponse] = set()
+        state.add_listener(self._on_state_change)
+
+    def _build_app(self) -> web.Application:
+        app = web.Application()
+        app.router.add_get("/healthz", self._healthz)
+        app.router.add_get("/state", self._state_endpoint)
+        app.router.add_post("/bootstrap", self._bootstrap)
+        app.router.add_post("/reload", self._reload)
+        app.router.add_post("/control/mute", self._control_mute)
+        app.router.add_post("/control/profile", self._control_profile)
+        app.router.add_post("/control/output_device", self._control_output_device)
+        app.router.add_post("/control/volume", self._control_volume)
+        app.router.add_post("/control/test_announcement", self._control_test)
+        app.router.add_post("/control/restart", self._control_restart)
+        app.router.add_get("/events", self._events_ws)
+        return app
+
+    async def start(self) -> None:
+        self._runner = web.AppRunner(self._app)
+        await self._runner.setup()
+        self._site = web.TCPSite(self._runner, self._host, self._port)
+        await self._site.start()
+        log.info("control api on http://%s:%d", self._host, self._port)
+
+    async def stop(self) -> None:
+        if self._runner:
+            await self._runner.cleanup()
+
+    # ---- helpers --------------------------------------------------------
+
+    def _require_configured(self) -> web.Response | None:
+        if self._state.state == RuntimeState.UNCONFIGURED:
+            return web.json_response(
+                {"error": {"code": "UNCONFIGURED", "detail": "server not yet configured"}},
+                status=409,
+            )
+        return None
+
+    @staticmethod
+    def _bad(detail: str, code: str = "BAD_REQUEST") -> web.Response:
+        return web.json_response({"error": {"code": code, "detail": detail}}, status=400)
+
+    # ---- handlers -------------------------------------------------------
+
+    async def _healthz(self, _: web.Request) -> web.Response:
+        return web.json_response({"status": "ok"})
+
+    async def _state_endpoint(self, _: web.Request) -> web.Response:
+        return web.json_response(self._state.snapshot().as_json())
+
+    async def _bootstrap(self, request: web.Request) -> web.Response:
+        try:
+            payload = await request.json()
+        except Exception as e:
+            return self._bad(f"invalid json: {e}")
+        try:
+            cfg = self._config_store.apply(payload)
+        except Exception as e:
+            return self._bad(str(e), code="INVALID_CONFIG")
+        await self._on_bootstrap(cfg)
+        snap = self._state.snapshot()
+        return web.json_response(
+            {
+                "accepted": True,
+                "configured": snap.configured,
+                "degraded": snap.degraded,
+            }
+        )
+
+    async def _reload(self, request: web.Request) -> web.Response:
+        try:
+            payload = await request.json() if request.can_read_body else {}
+        except Exception as e:
+            return self._bad(f"invalid json: {e}")
+        if payload:
+            try:
+                cfg = self._config_store.apply(payload)
+            except Exception as e:
+                return self._bad(str(e), code="INVALID_CONFIG")
+        else:
+            cfg = self._config_store.load()
+            if cfg is None:
+                return self._bad("no persisted config", code="NO_CONFIG")
+        await self._on_bootstrap(cfg)
+        return web.json_response({"accepted": True})
+
+    async def _control_mute(self, request: web.Request) -> web.Response:
+        if (resp := self._require_configured()) is not None:
+            return resp
+        try:
+            data = await request.json()
+            muted = bool(data["muted"])
+        except (KeyError, ValueError, TypeError):
+            return self._bad("muted (bool) required")
+        self._state.set_muted(muted)
+        return web.json_response({"muted": muted})
+
+    async def _control_profile(self, request: web.Request) -> web.Response:
+        if (resp := self._require_configured()) is not None:
+            return resp
+        try:
+            data = await request.json()
+            profile = str(data["profile"])
+        except (KeyError, ValueError, TypeError):
+            return self._bad("profile (string) required")
+        if profile not in PROFILES:
+            return self._bad(f"unknown profile {profile!r}", code="INVALID_PROFILE")
+        self._state.set_volume_profile(profile)
+        return web.json_response({"profile": profile})
+
+    async def _control_output_device(self, request: web.Request) -> web.Response:
+        if (resp := self._require_configured()) is not None:
+            return resp
+        try:
+            data = await request.json()
+            device = str(data["device"])
+        except (KeyError, ValueError, TypeError):
+            return self._bad("device (string) required")
+        self._state.set_output_device(device)
+        return web.json_response({"device": device})
+
+    async def _control_volume(self, request: web.Request) -> web.Response:
+        if (resp := self._require_configured()) is not None:
+            return resp
+        try:
+            data = await request.json()
+            volume = int(data["volume"])
+        except (KeyError, ValueError, TypeError):
+            return self._bad("volume (int 0-100) required")
+        if not 0 <= volume <= 100:
+            return self._bad("volume out of range")
+        self._state.set_volume(volume)
+        return web.json_response({"volume": volume})
+
+    async def _control_test(self, request: web.Request) -> web.Response:
+        if (resp := self._require_configured()) is not None:
+            return resp
+        try:
+            data = await request.json()
+            text = str(data.get("text", "Otto announcement test."))
+        except Exception:
+            text = "Otto announcement test."
+        await self._on_test(text)
+        return web.json_response({"queued": True})
+
+    async def _control_restart(self, _: web.Request) -> web.Response:
+        await self._on_restart()
+        return web.json_response({"restarting": True})
+
+    # ---- WS events ------------------------------------------------------
+
+    async def _events_ws(self, request: web.Request) -> web.WebSocketResponse:
+        ws = web.WebSocketResponse(heartbeat=15.0)
+        await ws.prepare(request)
+        self._ws_clients.add(ws)
+        # Send current snapshot immediately.
+        await ws.send_json({"type": "state", "payload": self._state.snapshot().as_json()})
+        try:
+            async for msg in ws:
+                if msg.type == WSMsgType.ERROR:
+                    break
+        finally:
+            self._ws_clients.discard(ws)
+        return ws
+
+    def _on_state_change(self, snap) -> None:
+        # Listener fires synchronously from the state machine. Schedule
+        # the broadcast on the running loop without blocking.
+        try:
+            loop = asyncio.get_event_loop()
+        except RuntimeError:
+            return
+        if not loop.is_running():
+            return
+        payload = {"type": "state", "payload": snap.as_json()}
+        for ws in list(self._ws_clients):
+            asyncio.run_coroutine_threadsafe(self._safe_send(ws, payload), loop)
+
+    @staticmethod
+    async def _safe_send(ws: web.WebSocketResponse, payload: dict[str, Any]) -> None:
+        try:
+            if not ws.closed:
+                await ws.send_json(payload)
+        except Exception:
+            pass

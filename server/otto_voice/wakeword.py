@@ -1,0 +1,124 @@
+"""Wake-word detection.
+
+Spec §7. v1 uses openWakeWord with the model file specified in config.
+A small abstraction layer (WakeWordEngine) lets us:
+
+- swap in a fake engine for tests,
+- swap in a different real engine later (Porcupine, etc.).
+
+openWakeWord itself accepts numpy int16 audio at 16 kHz and runs an
+ONNX model under the hood. Its expected window is 80 ms (1280 samples).
+We feed it whatever frames we receive; the engine maintains its own
+internal buffer.
+"""
+from __future__ import annotations
+
+import time
+from datetime import datetime, timezone
+from typing import Protocol
+
+import numpy as np
+
+from .events import WakeEvent
+
+
+class WakeWordEngine(Protocol):
+    """Anything that turns PCM16 audio into wake events."""
+
+    def feed(self, pcm16: bytes) -> WakeEvent | None: ...
+    def reset(self) -> None: ...
+
+
+class FakeWakeEngine:
+    """Test engine: emits a wake event when `trigger()` has been
+    called, on the next `feed()` call."""
+
+    def __init__(self, satellite_id: str = "test", phrase_id: str = "ok_otto") -> None:
+        self.satellite_id = satellite_id
+        self.phrase_id = phrase_id
+        self._armed = False
+
+    def trigger(self) -> None:
+        self._armed = True
+
+    def feed(self, pcm16: bytes) -> WakeEvent | None:
+        if self._armed:
+            self._armed = False
+            return WakeEvent(
+                satellite_id=self.satellite_id,
+                phrase_id=self.phrase_id,
+                confidence=1.0,
+            )
+        return None
+
+    def reset(self) -> None:
+        self._armed = False
+
+
+class OpenWakeWordEngine:
+    """Real engine wrapping openWakeWord."""
+
+    def __init__(
+        self,
+        *,
+        satellite_id: str,
+        model_path: str,
+        phrase_id: str,
+        confidence_threshold: float,
+    ) -> None:
+        # Imported lazily so unit tests don't need onnxruntime/oww
+        # available at collection time.
+        from openwakeword.model import Model  # type: ignore
+
+        self.satellite_id = satellite_id
+        self.phrase_id = phrase_id
+        self._threshold = confidence_threshold
+        self._model = Model(wakeword_models=[model_path])
+        self._key = next(iter(self._model.models.keys()))
+
+    def feed(self, pcm16: bytes) -> WakeEvent | None:
+        if not pcm16:
+            return None
+        arr = np.frombuffer(pcm16, dtype=np.int16)
+        if arr.size == 0:
+            return None
+        # openwakeword.predict returns dict[str, float] of last scores
+        scores = self._model.predict(arr)
+        score = float(scores.get(self._key, 0.0))
+        if score >= self._threshold:
+            self._model.reset()
+            return WakeEvent(
+                satellite_id=self.satellite_id,
+                phrase_id=self.phrase_id,
+                confidence=score,
+            )
+        return None
+
+    def reset(self) -> None:
+        self._model.reset()
+
+
+class CooldownGate:
+    """Filters wake events that happen during cooldown.
+
+    Externally owned by the orchestrator; the wake engine itself does
+    not know about cooldown.
+    """
+
+    def __init__(self, cooldown_seconds: float) -> None:
+        self._cooldown = cooldown_seconds
+        self._last_emit: float = 0.0
+
+    def admit(self, now: float | None = None) -> bool:
+        t = time.monotonic() if now is None else now
+        if t - self._last_emit < self._cooldown:
+            return False
+        self._last_emit = t
+        return True
+
+    def force_block(self, now: float | None = None) -> None:
+        self._last_emit = time.monotonic() if now is None else now
+
+    @property
+    def cooldown_seconds(self) -> float:
+        return self._cooldown
