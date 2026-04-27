@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 
-from otto_voice.backends.audio_understanding import AudioUnderstanding, Background
-from otto_voice.backends.openclaw import RoomContext, build_voice_event
+from otto_voice.orchestration.backends.audio_understanding import AudioUnderstanding, Background
+from otto_voice.orchestration.backends.openclaw import RoomContext, build_voice_event
 
 
 def _au(**overrides) -> AudioUnderstanding:

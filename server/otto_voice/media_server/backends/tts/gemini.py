@@ -74,7 +74,7 @@ class GeminiTtsBackend:
             raise TtsError("GEMINI_TTS_PARSE", str(e)) from e
 
         # Gemini returns 24 kHz PCM16 raw; wrap in WAV then transcode.
-        from ..audio_understanding.gemini import pcm16_to_wav
+        from ....core.wav import pcm16_to_wav
         wav = pcm16_to_wav(audio_bytes, sample_rate_hz=24000, channels=1)
         mp3 = await _wav_to_mp3(wav)
         return TtsResult(audio=mp3, mime="audio/mpeg")

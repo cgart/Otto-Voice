@@ -67,7 +67,7 @@ def fake_esphome(monkeypatch):
     # Re-import bridge module so it picks up our fakes
     import importlib
 
-    import otto_voice.esphome_bridge as bridge_mod
+    import otto_voice.orchestration.esphome_bridge as bridge_mod
     importlib.reload(bridge_mod)
     return bridge_mod, pkg, model_pkg
 

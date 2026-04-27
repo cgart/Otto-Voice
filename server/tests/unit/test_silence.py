@@ -1,4 +1,4 @@
-from otto_voice.silence import SilenceDetector, SilenceParams, rms_energy
+from otto_voice.capture.silence import SilenceDetector, SilenceParams, rms_energy
 
 
 def test_rms_energy_silence_is_zero(silence_pcm16):

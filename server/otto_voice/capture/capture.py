@@ -8,7 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
-from .events import CaptureClip
+from ..core.events import CaptureClip
 from .silence import SilenceDetector
 
 

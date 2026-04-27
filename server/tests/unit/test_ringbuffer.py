@@ -1,4 +1,4 @@
-from otto_voice.ringbuffer import RingBuffer
+from otto_voice.core.ringbuffer import RingBuffer
 
 
 def test_capacity_seconds():

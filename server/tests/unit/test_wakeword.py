@@ -1,6 +1,6 @@
 import time
 
-from otto_voice.wakeword import CooldownGate, FakeWakeEngine
+from otto_voice.capture.wakeword import CooldownGate, FakeWakeEngine
 
 
 def test_fake_engine_emits_after_trigger():

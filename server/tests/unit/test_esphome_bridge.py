@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 from aioesphomeapi import VoiceAssistantEventType
 
-from otto_voice.esphome_bridge import ESPHomeVoiceBridge
+from otto_voice.orchestration.esphome_bridge import ESPHomeVoiceBridge
 
 
 class _StubClient:

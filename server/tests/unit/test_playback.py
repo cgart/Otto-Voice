@@ -19,7 +19,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from otto_voice.playback import ChromecastPlayer, FakePlayer, PlaybackResult
+from otto_voice.media_server.playback import ChromecastPlayer, FakePlayer, PlaybackResult
 
 
 # ---------- FakePlayer -----------------------------------------------------
@@ -150,7 +150,7 @@ async def test_play_timeout_when_device_never_idles(monkeypatch):
     cast = _make_cast("Living Room", status_idle=False)
     _install_fake_pychromecast(monkeypatch, casts=[cast])
 
-    import otto_voice.playback as pb
+    import otto_voice.media_server.playback as pb
 
     # Replace time.monotonic to advance by 70s on second call
     state = {"calls": 0}
@@ -202,7 +202,7 @@ async def test_play_idle_loop_iterates_then_exits(monkeypatch):
     cast.media_controller.status = _Status()
     _install_fake_pychromecast(monkeypatch, casts=[cast])
 
-    import otto_voice.playback as pb
+    import otto_voice.media_server.playback as pb
     monkeypatch.setattr(pb.time, "sleep", lambda _s: None)
 
     p = ChromecastPlayer()

@@ -1,5 +1,5 @@
-from otto_voice.capture import CaptureParams, CaptureResult, CaptureSession
-from otto_voice.silence import SilenceDetector, SilenceParams
+from otto_voice.capture.capture import CaptureParams, CaptureResult, CaptureSession
+from otto_voice.capture.silence import SilenceDetector, SilenceParams
 
 
 def _silence_det(silence_ms=400):

@@ -28,7 +28,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from otto_voice.backends.tts import TtsError, TtsRequest, TtsResult, TtsTimeout
+from otto_voice.media_server.backends.tts import TtsError, TtsRequest, TtsResult, TtsTimeout
 
 
 # =========================================================================
@@ -66,7 +66,7 @@ def fake_elevenlabs(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_elevenlabs_synthesize_concatenates_byte_chunks(fake_elevenlabs):
-    from otto_voice.backends.tts.elevenlabs import ElevenLabsTtsBackend
+    from otto_voice.media_server.backends.tts.elevenlabs import ElevenLabsTtsBackend
 
     backend = ElevenLabsTtsBackend(api_key="K", voice_id="V1")
     out = await backend.synthesize(TtsRequest(text="hi otto"))
@@ -80,7 +80,7 @@ async def test_elevenlabs_synthesize_concatenates_byte_chunks(fake_elevenlabs):
 
 @pytest.mark.asyncio
 async def test_elevenlabs_sdk_exception_wrapped(fake_elevenlabs):
-    from otto_voice.backends.tts.elevenlabs import ElevenLabsTtsBackend
+    from otto_voice.media_server.backends.tts.elevenlabs import ElevenLabsTtsBackend
 
     fake_elevenlabs["raise"] = RuntimeError("rate limited")
     backend = ElevenLabsTtsBackend(api_key="K", voice_id="V1")
@@ -92,7 +92,7 @@ async def test_elevenlabs_sdk_exception_wrapped(fake_elevenlabs):
 
 @pytest.mark.asyncio
 async def test_elevenlabs_timeout_wrapped(monkeypatch, fake_elevenlabs):
-    from otto_voice.backends.tts.elevenlabs import ElevenLabsTtsBackend
+    from otto_voice.media_server.backends.tts.elevenlabs import ElevenLabsTtsBackend
 
     async def _to(coro, *, timeout):
         coro.close()
@@ -156,7 +156,7 @@ def _patch_ffmpeg(monkeypatch, *, returncode: int = 0, stderr: bytes = b"", stdo
         proc.communicate = _comm
         return proc
 
-    import otto_voice.backends.tts.gemini as gm
+    import otto_voice.media_server.backends.tts.gemini as gm
     monkeypatch.setattr(gm.asyncio, "create_subprocess_exec", _factory)
     return _factory
 
@@ -164,7 +164,7 @@ def _patch_ffmpeg(monkeypatch, *, returncode: int = 0, stderr: bytes = b"", stdo
 @pytest.mark.asyncio
 async def test_gemini_tts_happy_path(monkeypatch, fake_genai_tts):
     _patch_ffmpeg(monkeypatch, returncode=0, stdout=b"MP3DATA")
-    from otto_voice.backends.tts.gemini import GeminiTtsBackend
+    from otto_voice.media_server.backends.tts.gemini import GeminiTtsBackend
 
     backend = GeminiTtsBackend(api_key="K", voice="Aoede")
     out = await backend.synthesize(TtsRequest(text="hello"))
@@ -176,7 +176,7 @@ async def test_gemini_tts_happy_path(monkeypatch, fake_genai_tts):
 async def test_gemini_tts_sdk_exception_wrapped(monkeypatch, fake_genai_tts):
     _patch_ffmpeg(monkeypatch)
     fake_genai_tts["raise_call"] = RuntimeError("quota")
-    from otto_voice.backends.tts.gemini import GeminiTtsBackend
+    from otto_voice.media_server.backends.tts.gemini import GeminiTtsBackend
 
     backend = GeminiTtsBackend(api_key="K")
     with pytest.raises(TtsError) as ei:
@@ -188,7 +188,7 @@ async def test_gemini_tts_sdk_exception_wrapped(monkeypatch, fake_genai_tts):
 async def test_gemini_tts_parse_error(monkeypatch, fake_genai_tts):
     _patch_ffmpeg(monkeypatch)
     fake_genai_tts["raise_parse"] = True
-    from otto_voice.backends.tts.gemini import GeminiTtsBackend
+    from otto_voice.media_server.backends.tts.gemini import GeminiTtsBackend
 
     backend = GeminiTtsBackend(api_key="K")
     with pytest.raises(TtsError) as ei:
@@ -199,7 +199,7 @@ async def test_gemini_tts_parse_error(monkeypatch, fake_genai_tts):
 @pytest.mark.asyncio
 async def test_gemini_tts_ffmpeg_failure_raises(monkeypatch, fake_genai_tts):
     _patch_ffmpeg(monkeypatch, returncode=1, stderr=b"bad codec")
-    from otto_voice.backends.tts.gemini import GeminiTtsBackend
+    from otto_voice.media_server.backends.tts.gemini import GeminiTtsBackend
 
     backend = GeminiTtsBackend(api_key="K")
     with pytest.raises(TtsError) as ei:
@@ -217,7 +217,7 @@ async def test_gemini_tts_timeout_propagates(monkeypatch, fake_genai_tts):
         raise asyncio.TimeoutError()
 
     monkeypatch.setattr(asyncio, "wait_for", _to)
-    from otto_voice.backends.tts.gemini import GeminiTtsBackend
+    from otto_voice.media_server.backends.tts.gemini import GeminiTtsBackend
 
     backend = GeminiTtsBackend(api_key="K")
     with pytest.raises(TtsTimeout):
@@ -240,7 +240,7 @@ def _patch_piper_proc(monkeypatch, *, returncode: int = 0, stdout=b"\x00\x00\x01
         proc.communicate = _comm
         return proc
 
-    import otto_voice.backends.tts.piper as pp
+    import otto_voice.media_server.backends.tts.piper as pp
     # Both piper subprocess and ffmpeg subprocess go through the same
     # patched factory; this is sufficient because the test asserts on
     # the final returned audio bytes only.
@@ -251,7 +251,7 @@ def _patch_piper_proc(monkeypatch, *, returncode: int = 0, stdout=b"\x00\x00\x01
 async def test_piper_happy_path(monkeypatch):
     """Patch ffmpeg path inside the gemini module since piper imports
     its _wav_to_mp3 helper from there."""
-    import otto_voice.backends.tts.gemini as gm
+    import otto_voice.media_server.backends.tts.gemini as gm
 
     async def _factory(*args, **kwargs):
         proc = MagicMock()
@@ -267,10 +267,10 @@ async def test_piper_happy_path(monkeypatch):
         return proc
 
     monkeypatch.setattr(gm.asyncio, "create_subprocess_exec", _factory)
-    import otto_voice.backends.tts.piper as pp
+    import otto_voice.media_server.backends.tts.piper as pp
     monkeypatch.setattr(pp.asyncio, "create_subprocess_exec", _factory)
 
-    from otto_voice.backends.tts.piper import PiperTtsBackend
+    from otto_voice.media_server.backends.tts.piper import PiperTtsBackend
     backend = PiperTtsBackend(voice_path="/x.onnx")
     out = await backend.synthesize(TtsRequest(text="hello"))
     assert out.audio == b"MP3OUT"
@@ -280,7 +280,7 @@ async def test_piper_happy_path(monkeypatch):
 @pytest.mark.asyncio
 async def test_piper_subprocess_failure(monkeypatch):
     _patch_piper_proc(monkeypatch, returncode=1, stderr=b"model missing")
-    from otto_voice.backends.tts.piper import PiperTtsBackend
+    from otto_voice.media_server.backends.tts.piper import PiperTtsBackend
     backend = PiperTtsBackend(voice_path="/x.onnx")
     with pytest.raises(TtsError) as ei:
         await backend.synthesize(TtsRequest(text="hi"))
@@ -297,7 +297,7 @@ async def test_piper_timeout(monkeypatch):
         raise asyncio.TimeoutError()
 
     monkeypatch.setattr(asyncio, "wait_for", _to)
-    from otto_voice.backends.tts.piper import PiperTtsBackend
+    from otto_voice.media_server.backends.tts.piper import PiperTtsBackend
     backend = PiperTtsBackend(voice_path="/x.onnx")
     with pytest.raises(TtsTimeout):
         await backend.synthesize(TtsRequest(text="hi"))

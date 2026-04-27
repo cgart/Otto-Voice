@@ -66,29 +66,47 @@ That keeps the v1 model simple and matches the runtime budget of one
 microphone, one orchestrator, one cast device. Process boundaries can be
 introduced later without breaking any of the contracts in §4.
 
+### Components ↔ packages
+
+The runtime is split into four sub-packages under `otto_voice/`. Each
+package has its own `README.md` acting as a software-unit design doc.
+
+| Package         | Owns                                                                                                  | Internal README                          |
+|-----------------|-------------------------------------------------------------------------------------------------------|------------------------------------------|
+| `core`          | config + secrets, state machine, ring buffer, audio ingest, control API, volume profiles, codec helper, internal events | `server/otto_voice/core/README.md`         |
+| `capture`       | wake-word engine, silence detector, capture session                                                   | `server/otto_voice/capture/README.md`      |
+| `orchestration` | orchestrator, AU + OpenClaw backends, ESPHome bridge / signal sink                                    | `server/otto_voice/orchestration/README.md`|
+| `media_server`  | TTS backends, one-shot MP3 HTTP host, Chromecast playback                                              | `server/otto_voice/media_server/README.md` |
+
+`main.py` stays at the top level (`otto_voice/main.py`) because it
+wires all four packages together; it is the only module that imports
+from every package.
+
+### Component table
+
 | # | Component | Module | Responsibility |
 |---|-----------|--------|----------------|
-| 1 | Audio ingest | `otto_voice/ingest.py` | WebSocket server that accepts PCM16/16k/mono audio frames from the satellite. Validates framing, demuxes by `satellite_id`, hands raw frames to the ring buffer and wake detector. |
-| 2 | Ring buffer | `otto_voice/ringbuffer.py` | Lock-free single-producer single-consumer rolling buffer (8 s default, 5–15 s configurable). Provides `extract(prebuffer_seconds)` for the capture session. |
-| 3 | Wake-word detector | `otto_voice/wakeword.py` | Wraps openWakeWord. Emits `WakeEvent(timestamp, confidence, phrase_id)`. Suppresses duplicates during cooldown. |
-| 4 | Silence detector | `otto_voice/silence.py` | Frame-level energy with EMA smoothing. Supports fixed threshold + dynamic relative threshold after speech peak. Pure stateless functions where possible; configurable parameters. |
-| 5 | Capture session | `otto_voice/capture.py` | Owns one in-flight utterance: prebuffer + live frames until silence/timeout. Builds the final clip as a single PCM byte array in memory. |
-| 6 | State machine | `otto_voice/state.py` | Explicit `RuntimeState` enum + transition table. Single source of truth for `UNCONFIGURED / IDLE / WAKE_HIT / CAPTURING / PROCESSING / RESPONDING / COOLDOWN / ERROR`. Emits transitions onto an in-process bus. |
-| 7 | Orchestrator | `otto_voice/orchestrator.py` | Wires everything together. Drives the state machine on wake hits, silence events, backend results, playback events. The ONLY component that knows the full flow. |
-| 8 | Audio-understanding adapter | `otto_voice/backends/audio_understanding/*` | Abstract `AudioUnderstandingBackend` + concrete `GeminiBackend`. Submits clip, returns `AudioUnderstanding` dataclass. |
-| 9 | Voice-event builder | `otto_voice/backends/openclaw/event_builder.py` | Pure function: `(AudioUnderstanding, RoomContext) → VoiceEvent` (string + structured metadata). |
-| 10 | OpenClaw connector | `otto_voice/backends/openclaw/connector.py` | HTTP client to the documented OpenClaw Gateway OpenAI-compatible API. Routes into a configured session via `x-openclaw-session-key`, preserving the existing voice-intercom behavior used by this OpenClaw instance. Returns reply text. |
-| 11 | TTS adapter | `otto_voice/backends/tts/*` | Abstract `TtsBackend` + concrete `ElevenLabsBackend`, `GeminiTtsBackend`, `PiperBackend`. All return `bytes` MP3. |
-| 12 | Media server | `otto_voice/media_server.py` | Tiny aiohttp HTTP server bound to LAN. Stores TTS clips keyed by UUID, serves at `/media/{uuid}.mp3`, deletes after first GET (or TTL). |
-| 13 | Playback / Chromecast | `otto_voice/playback.py` | Wraps `pychromecast`. Discovers / pins a target device by friendly name. Plays the media URL, observes `IDLE → BUFFERING → PLAYING → IDLE`. |
-| 14 | Profiles | `otto_voice/profiles.py` | Volume profile registry (silent/quiet/normal/loud). Pure data + lookup; profile-selection logic lives behind a `ProfileSelector` interface that defaults to "manual" in v1. |
-| 15 | Mute | (in `state.py`) | Boolean control influencing wake gate and playback. |
-| 16 | Cooldown | (in `orchestrator.py`) | Timer reset on playback end. Wake detector consults it. |
-| 17 | Local control API | `otto_voice/api.py` | aiohttp REST + WebSocket. Endpoints in §4.2. |
-| 18 | Config / secrets | `otto_voice/config.py` | Pydantic models. Loaded from `/config/runtime.json` if present, else starts `UNCONFIGURED`. |
-| 19 | ESPHome compatibility bridge | `otto_voice/esphome_bridge.py` | Optional migration bridge that connects to an existing Home Assistant Voice PE via `aioesphomeapi` (instead of the WebSocket transport in §4.1), opens a UDP port for streamed audio frames, ignores device-side wake starts, and mirrors the orchestrator's turn lifecycle back to the device as ESPHome `voice_assistant` events to drive LED phases. Activated by `OTTO_ESPHOME_HOST`. |
-| 20 | Turn signal sink | `Orchestrator.TurnSignalSink` (in `orchestrator.py`) | Protocol the orchestrator calls on each turn lifecycle transition: `notify_capture_started`, `notify_processing_started`, `notify_tts_started`, `notify_turn_finished`, `notify_turn_error`, `force_idle_reset`. The ESPHome bridge implements it; HA, satellite WS, etc. can also implement it without touching the orchestrator. |
-| 19 | ESPHome Voice PE bridge | `otto_voice/esphome_bridge.py` | Compatibility bridge for the existing Home Assistant Voice PE deployment. Subscribes to the ESPHome voice-assistant API, discovers the ambient-recording switch / voice-assistant button, re-arms ambient streaming after turn completion, mirrors LED lifecycle events back to the device, and intentionally ignores device-side wake-starts so server-side wake detection remains authoritative. |
+| 1 | Audio ingest | `core/ingest.py` | WebSocket server that accepts PCM16/16k/mono audio frames from the satellite. Validates framing, demuxes by `satellite_id`, hands raw frames to the ring buffer and wake detector. |
+| 2 | Ring buffer | `core/ringbuffer.py` | Lock-protected rolling buffer (8 s default, 5–15 s configurable). Provides `extract_last(seconds)` for the capture session. |
+| 3 | Wake-word detector | `capture/wakeword.py` | Wraps openWakeWord. Emits `WakeEvent(timestamp, confidence, phrase_id)`. `CooldownGate` debounces back-to-back wakes. |
+| 4 | Silence detector | `capture/silence.py` | Frame-level energy with EMA smoothing. Supports fixed threshold + dynamic relative threshold after speech peak. |
+| 5 | Capture session | `capture/capture.py` | Owns one in-flight utterance: prebuffer + live frames until silence/timeout. Builds the final clip as a single PCM byte array in memory. |
+| 6 | State machine | `core/state.py` | Explicit `RuntimeState` enum + transition table. Single source of truth for `UNCONFIGURED / IDLE / WAKE_HIT / CAPTURING / PROCESSING / RESPONDING / COOLDOWN / ERROR`. Emits transitions onto an in-process bus. |
+| 7 | Orchestrator | `orchestration/orchestrator.py` | Wires everything together. Drives the state machine on wake hits, silence events, backend results, playback events. The ONLY component that knows the full flow. |
+| 8 | Audio-understanding adapter | `orchestration/backends/audio_understanding/` | Abstract `AudioUnderstandingBackend` + concrete `GeminiAudioUnderstandingBackend`. Submits clip, returns `AudioUnderstanding`. |
+| 9 | Voice-event builder | `orchestration/backends/openclaw/event_builder.py` | Pure function: `(AudioUnderstanding, RoomContext) → VoiceEvent` (string + structured metadata). |
+| 10 | OpenClaw connector | `orchestration/backends/openclaw/connector.py` | HTTP client to the documented OpenClaw Gateway OpenAI-compatible API. Routes via `x-openclaw-session-key`. Returns reply text. |
+| 11 | TTS adapter | `media_server/backends/tts/` | Abstract `TtsBackend` + concrete `ElevenLabsTtsBackend`, `GeminiTtsBackend`, `PiperTtsBackend`. All return MP3 bytes. |
+| 12 | Media server | `media_server/server.py` | Tiny aiohttp HTTP server bound to LAN. Stores TTS clips keyed by UUID, serves at `/media/{uuid}.mp3`, GC after TTL. |
+| 13 | Playback / Chromecast | `media_server/playback.py` | Wraps `pychromecast`. Discovers / pins a target device by friendly name. Plays the media URL, observes idle loop. |
+| 14 | Profiles | `core/profiles.py` | Volume profile registry (silent/quiet/normal/loud) + `ProfileSelector` Protocol. v1 ships `ManualProfileSelector`. |
+| 15 | Mute | (in `core/state.py`) | Boolean flag on `StateMachine` influencing wake-gate. |
+| 16 | Cooldown | (in `orchestration/orchestrator.py`) | Timer reset on playback end. The wake gate consults `CooldownGate` (declared in `capture/wakeword.py`). |
+| 17 | Local control API | `core/api.py` | aiohttp REST + WebSocket. Endpoints in §4.2. |
+| 18 | Config / secrets | `core/config.py` | Pydantic models. Loaded from `/config/runtime.json` if present, else starts `UNCONFIGURED`. Mode 0600. |
+| 19 | ESPHome compatibility bridge | `orchestration/esphome_bridge.py` | Optional migration bridge that connects to an existing Home Assistant Voice PE via `aioesphomeapi`, opens a UDP audio port, ignores device-side wake starts, and mirrors the orchestrator's turn lifecycle back to the device as ESPHome `voice_assistant` events to drive LED phases. Activated by `OTTO_ESPHOME_HOST`. Implements `TurnSignalSink`. |
+| 20 | Turn signal sink | `Orchestrator.TurnSignalSink` (in `orchestration/orchestrator.py`) | Protocol the orchestrator calls on each turn lifecycle transition: `notify_capture_started`, `notify_processing_started`, `notify_tts_started`, `notify_turn_finished`, `notify_turn_error`, `force_idle_reset`. The ESPHome bridge implements it; future surfaces (HA media player, etc.) can implement it without touching the orchestrator. |
+| 21 | PCM ⇄ WAV codec | `core/wav.py` | `pcm16_to_wav(pcm, sample_rate, channels)` shared helper. Used by the Gemini AU adapter (input) and the Gemini/Piper TTS adapters (output transcode). Lives in `core` so neither caller depends on the other. |
 
 ---
 
@@ -290,37 +308,47 @@ otto-voice/
 │   ├── pyproject.toml
 │   ├── otto_voice/
 │   │   ├── __init__.py
-│   │   ├── main.py
-│   │   ├── config.py
-│   │   ├── state.py
-│   │   ├── orchestrator.py
-│   │   ├── ingest.py
-│   │   ├── ringbuffer.py
-│   │   ├── silence.py
-│   │   ├── wakeword.py
-│   │   ├── capture.py
-│   │   ├── api.py
-│   │   ├── media_server.py
-│   │   ├── playback.py
-│   │   ├── profiles.py
-│   │   ├── events.py
-│   │   ├── esphome_bridge.py
-│   │   └── backends/
-│   │       ├── audio_understanding/
-│   │       │   ├── base.py
-│   │       │   └── gemini.py
-│   │       ├── tts/
-│   │       │   ├── base.py
-│   │       │   ├── elevenlabs.py
-│   │       │   ├── gemini.py
-│   │       │   └── piper.py
-│   │       └── openclaw/
-│   │           ├── connector.py
-│   │           └── event_builder.py
+│   │   ├── main.py                            # App entrypoint (top-level glue)
+│   │   ├── core/                              # base infrastructure (READMEs in each)
+│   │   │   ├── README.md
+│   │   │   ├── api.py                         # HA control REST + WS
+│   │   │   ├── config.py                      # RuntimeConfig + ConfigStore
+│   │   │   ├── events.py                      # WakeEvent / CaptureClip / …
+│   │   │   ├── ingest.py                      # WebSocket audio ingress
+│   │   │   ├── profiles.py                    # volume profiles + selector
+│   │   │   ├── ringbuffer.py
+│   │   │   ├── state.py                       # StateMachine + RuntimeState
+│   │   │   └── wav.py                         # PCM16 ⇄ WAV codec helper
+│   │   ├── capture/                           # wake + utterance pipeline
+│   │   │   ├── README.md
+│   │   │   ├── capture.py                     # CaptureSession
+│   │   │   ├── silence.py                     # end-pointing detector
+│   │   │   └── wakeword.py                    # openWakeWord wrapper + cooldown
+│   │   ├── orchestration/                     # drives state machine + routing
+│   │   │   ├── README.md
+│   │   │   ├── orchestrator.py
+│   │   │   ├── esphome_bridge.py              # Voice PE compat + LED signal sink
+│   │   │   └── backends/
+│   │   │       ├── audio_understanding/
+│   │   │       │   ├── base.py
+│   │   │       │   └── gemini.py
+│   │   │       └── openclaw/
+│   │   │           ├── connector.py
+│   │   │           └── event_builder.py
+│   │   └── media_server/                      # output pipeline
+│   │       ├── README.md
+│   │       ├── server.py                      # one-shot MP3 HTTP host
+│   │       ├── playback.py                    # pychromecast adapter
+│   │       └── backends/
+│   │           └── tts/
+│   │               ├── base.py
+│   │               ├── elevenlabs.py
+│   │               ├── gemini.py
+│   │               └── piper.py
 │   └── tests/
-│       ├── unit/
-│       ├── integration/
-│       └── fixtures/
+│       ├── _ha_stubs.py                       # minimal homeassistant.* fakes
+│       ├── conftest.py                        # PCM/WAV fixtures, SDK mock factory
+│       └── unit/                              # 305 tests, 100% line + branch coverage
 ├── custom_components/
 │   └── otto_voice/
 │       ├── manifest.json

@@ -14,9 +14,9 @@ from pathlib import Path
 import aiohttp
 import pytest
 
-from otto_voice.api import ControlApi
-from otto_voice.config import ConfigStore, RuntimeConfig
-from otto_voice.state import RuntimeState, StateMachine
+from otto_voice.core.api import ControlApi
+from otto_voice.core.config import ConfigStore, RuntimeConfig
+from otto_voice.core.state import RuntimeState, StateMachine
 
 
 def _bootstrap_payload(**over):
@@ -435,7 +435,7 @@ def test_on_state_change_get_event_loop_raises(monkeypatch):
     def _boom():
         raise RuntimeError("no loop")
 
-    monkeypatch.setattr("otto_voice.api.asyncio.get_event_loop", _boom)
+    monkeypatch.setattr("otto_voice.core.api.asyncio.get_event_loop", _boom)
     api._on_state_change(api._state.snapshot())  # type: ignore[attr-defined]
 
 
@@ -491,5 +491,5 @@ async def test_ws_events_breaks_on_error_message(api_server, monkeypatch):
                 return WSMessage(WSMsgType.ERROR, None, None)
             raise StopAsyncIteration
 
-    monkeypatch.setattr("otto_voice.api.web.WebSocketResponse", lambda **k: _WS())
+    monkeypatch.setattr("otto_voice.core.api.web.WebSocketResponse", lambda **k: _WS())
     await api._events_ws(_Req())  # type: ignore[attr-defined]

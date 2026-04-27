@@ -26,7 +26,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from otto_voice.backends.audio_understanding import (
+from otto_voice.orchestration.backends.audio_understanding import (
     AudioUnderstanding,
     Background,
     BackendError,
@@ -34,8 +34,8 @@ from otto_voice.backends.audio_understanding import (
     BackendTimeout,
     parse_understanding_json,
 )
-from otto_voice.backends.audio_understanding.base import AudioClip
-from otto_voice.backends.openclaw import (
+from otto_voice.orchestration.backends.audio_understanding.base import AudioClip
+from otto_voice.orchestration.backends.openclaw import (
     OpenClawAuthError,
     OpenClawError,
     OpenClawHttpConnector,
@@ -43,29 +43,29 @@ from otto_voice.backends.openclaw import (
     OpenClawTimeout,
     VoiceEvent,
 )
-from otto_voice.backends.tts import TtsError, TtsRequest, TtsResult, TtsTimeout
-from otto_voice.capture import CaptureParams, CaptureResult, CaptureSession
-from otto_voice.config import ConfigStore, RuntimeConfig
-from otto_voice.events import (
+from otto_voice.media_server.backends.tts import TtsError, TtsRequest, TtsResult, TtsTimeout
+from otto_voice.capture.capture import CaptureParams, CaptureResult, CaptureSession
+from otto_voice.core.config import ConfigStore, RuntimeConfig
+from otto_voice.core.events import (
     CaptureClip,
     PlaybackEvent,
     SatelliteConnection,
     WakeEvent,
 )
-from otto_voice.profiles import (
+from otto_voice.core.profiles import (
     PROFILES,
     ManualProfileSelector,
     SelectionContext,
     VolumeProfile,
     get_profile,
 )
-from otto_voice.ringbuffer import RingBuffer
-from otto_voice.silence import (
+from otto_voice.core.ringbuffer import RingBuffer
+from otto_voice.capture.silence import (
     SilenceDetector,
     SilenceParams,
     rms_energy,
 )
-from otto_voice.state import IllegalTransition, RuntimeState, StateMachine
+from otto_voice.core.state import IllegalTransition, RuntimeState, StateMachine
 
 
 # ---------------------------------------------------------------------------

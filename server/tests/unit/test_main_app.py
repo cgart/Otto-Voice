@@ -55,8 +55,8 @@ def _stub_sdks(monkeypatch):
 
     # Reload bridge so it picks up our fake.
     import importlib
-    import otto_voice.esphome_bridge
-    importlib.reload(otto_voice.esphome_bridge)
+    import otto_voice.orchestration.esphome_bridge
+    importlib.reload(otto_voice.orchestration.esphome_bridge)
     import otto_voice.main
     importlib.reload(otto_voice.main)
     yield
@@ -77,7 +77,7 @@ def cfg_dict() -> dict:
 
 
 def test_build_au_backend_gemini(cfg_dict):
-    from otto_voice.config import RuntimeConfig
+    from otto_voice.core.config import RuntimeConfig
     from otto_voice.main import _build_au_backend
 
     cfg = RuntimeConfig.model_validate(cfg_dict)
@@ -88,7 +88,7 @@ def test_build_au_backend_gemini(cfg_dict):
 def test_build_au_backend_unknown_raises(cfg_dict):
     """Patch the cfg.audio_understanding.backend value to something the
     factory hasn't been taught yet, exercising the final ValueError."""
-    from otto_voice.config import RuntimeConfig
+    from otto_voice.core.config import RuntimeConfig
     from otto_voice.main import _build_au_backend
 
     cfg = RuntimeConfig.model_validate(cfg_dict)
@@ -98,7 +98,7 @@ def test_build_au_backend_unknown_raises(cfg_dict):
 
 
 def test_build_au_backend_missing_inner_config_raises(cfg_dict):
-    from otto_voice.config import RuntimeConfig
+    from otto_voice.core.config import RuntimeConfig
     from otto_voice.main import _build_au_backend
 
     cfg = RuntimeConfig.model_validate(cfg_dict)
@@ -108,7 +108,7 @@ def test_build_au_backend_missing_inner_config_raises(cfg_dict):
 
 
 def test_build_tts_backend_elevenlabs(cfg_dict):
-    from otto_voice.config import RuntimeConfig
+    from otto_voice.core.config import RuntimeConfig
     from otto_voice.main import _build_tts_backend
 
     cfg = RuntimeConfig.model_validate(cfg_dict)
@@ -117,7 +117,7 @@ def test_build_tts_backend_elevenlabs(cfg_dict):
 
 
 def test_build_tts_backend_elevenlabs_missing_inner_raises(cfg_dict):
-    from otto_voice.config import RuntimeConfig
+    from otto_voice.core.config import RuntimeConfig
     from otto_voice.main import _build_tts_backend
 
     cfg = RuntimeConfig.model_validate(cfg_dict)
@@ -127,7 +127,7 @@ def test_build_tts_backend_elevenlabs_missing_inner_raises(cfg_dict):
 
 
 def test_build_tts_backend_gemini(cfg_dict):
-    from otto_voice.config import RuntimeConfig
+    from otto_voice.core.config import RuntimeConfig
     from otto_voice.main import _build_tts_backend
 
     cfg_dict["tts"] = {"backend": "gemini", "gemini": {"api_key": "K"}}
@@ -137,7 +137,7 @@ def test_build_tts_backend_gemini(cfg_dict):
 
 
 def test_build_tts_backend_gemini_missing_inner_raises(cfg_dict):
-    from otto_voice.config import RuntimeConfig
+    from otto_voice.core.config import RuntimeConfig
     from otto_voice.main import _build_tts_backend
 
     cfg_dict["tts"] = {"backend": "gemini", "gemini": {"api_key": "K"}}
@@ -148,7 +148,7 @@ def test_build_tts_backend_gemini_missing_inner_raises(cfg_dict):
 
 
 def test_build_tts_backend_piper(cfg_dict):
-    from otto_voice.config import RuntimeConfig
+    from otto_voice.core.config import RuntimeConfig
     from otto_voice.main import _build_tts_backend
 
     cfg_dict["tts"] = {"backend": "piper", "piper": {"voice_path": "/x.onnx"}}
@@ -158,7 +158,7 @@ def test_build_tts_backend_piper(cfg_dict):
 
 
 def test_build_tts_backend_piper_missing_inner_raises(cfg_dict):
-    from otto_voice.config import RuntimeConfig
+    from otto_voice.core.config import RuntimeConfig
     from otto_voice.main import _build_tts_backend
 
     cfg_dict["tts"] = {"backend": "piper", "piper": {"voice_path": "/x.onnx"}}
@@ -169,7 +169,7 @@ def test_build_tts_backend_piper_missing_inner_raises(cfg_dict):
 
 
 def test_build_tts_backend_unknown_raises(cfg_dict):
-    from otto_voice.config import RuntimeConfig
+    from otto_voice.core.config import RuntimeConfig
     from otto_voice.main import _build_tts_backend
 
     cfg = RuntimeConfig.model_validate(cfg_dict)
@@ -215,9 +215,9 @@ async def test_app_init_with_bridge(monkeypatch, tmp_path):
 @pytest.mark.asyncio
 async def test_bootstrap_happy_creates_orchestrator(monkeypatch, tmp_path, cfg_dict):
     _set_env(monkeypatch, tmp_path)
-    from otto_voice.config import RuntimeConfig
+    from otto_voice.core.config import RuntimeConfig
     from otto_voice.main import App
-    from otto_voice.state import RuntimeState
+    from otto_voice.core.state import RuntimeState
 
     app = App()
     cfg = RuntimeConfig.model_validate(cfg_dict)
@@ -237,9 +237,9 @@ async def test_bootstrap_happy_creates_orchestrator(monkeypatch, tmp_path, cfg_d
 async def test_bootstrap_failure_in_factory_returns_unconfigured(monkeypatch, tmp_path, cfg_dict):
     """Force one of the backend factories to raise → state stays UNCONFIGURED."""
     _set_env(monkeypatch, tmp_path)
-    from otto_voice.config import RuntimeConfig
+    from otto_voice.core.config import RuntimeConfig
     import otto_voice.main as main_mod
-    from otto_voice.state import RuntimeState
+    from otto_voice.core.state import RuntimeState
 
     monkeypatch.setattr(main_mod, "_build_au_backend", lambda _c: (_ for _ in ()).throw(ValueError("nope")))
     app = main_mod.App()
@@ -252,7 +252,7 @@ async def test_bootstrap_failure_in_factory_returns_unconfigured(monkeypatch, tm
 @pytest.mark.asyncio
 async def test_bootstrap_attaches_satellite_when_bridge_already_connected(monkeypatch, tmp_path, cfg_dict):
     _set_env(monkeypatch, tmp_path, esphome=True)
-    from otto_voice.config import RuntimeConfig
+    from otto_voice.core.config import RuntimeConfig
     from otto_voice.main import App
 
     app = App()
@@ -282,7 +282,7 @@ async def test_bootstrap_attaches_satellite_when_bridge_already_connected(monkey
 @pytest.mark.asyncio
 async def test_on_restart_loads_persisted_and_re_bootstraps(monkeypatch, tmp_path, cfg_dict):
     _set_env(monkeypatch, tmp_path)
-    from otto_voice.config import ConfigStore, RuntimeConfig
+    from otto_voice.core.config import ConfigStore, RuntimeConfig
     from otto_voice.main import App
 
     # Pre-persist a config file
@@ -323,8 +323,8 @@ async def test_test_announcement_no_orch_short_circuits(monkeypatch, tmp_path):
 @pytest.mark.asyncio
 async def test_test_announcement_happy(monkeypatch, tmp_path, cfg_dict):
     _set_env(monkeypatch, tmp_path)
-    from otto_voice.backends.tts import TtsResult
-    from otto_voice.config import RuntimeConfig
+    from otto_voice.media_server.backends.tts import TtsResult
+    from otto_voice.core.config import RuntimeConfig
     from otto_voice.main import App
 
     app = App()
@@ -350,7 +350,7 @@ async def test_test_announcement_happy(monkeypatch, tmp_path, cfg_dict):
 @pytest.mark.asyncio
 async def test_test_announcement_swallows_tts_exception(monkeypatch, tmp_path, cfg_dict):
     _set_env(monkeypatch, tmp_path)
-    from otto_voice.config import RuntimeConfig
+    from otto_voice.core.config import RuntimeConfig
     from otto_voice.main import App
 
     app = App()
@@ -368,8 +368,8 @@ async def test_test_announcement_swallows_tts_exception(monkeypatch, tmp_path, c
 @pytest.mark.asyncio
 async def test_test_announcement_no_device_skips_play(monkeypatch, tmp_path, cfg_dict):
     _set_env(monkeypatch, tmp_path)
-    from otto_voice.backends.tts import TtsResult
-    from otto_voice.config import RuntimeConfig
+    from otto_voice.media_server.backends.tts import TtsResult
+    from otto_voice.core.config import RuntimeConfig
     from otto_voice.main import App
 
     app = App()
@@ -406,7 +406,7 @@ async def test_internal_frame_callback_no_orch(monkeypatch, tmp_path):
 @pytest.mark.asyncio
 async def test_internal_frame_callback_dispatches_to_orch(monkeypatch, tmp_path, cfg_dict):
     _set_env(monkeypatch, tmp_path)
-    from otto_voice.config import RuntimeConfig
+    from otto_voice.core.config import RuntimeConfig
     from otto_voice.main import App
 
     app = App()
@@ -439,7 +439,7 @@ async def test_bridge_start_capture_callback_no_orch_returns_false(monkeypatch, 
 @pytest.mark.asyncio
 async def test_bridge_start_capture_callback_with_orch_invokes_start(monkeypatch, tmp_path, cfg_dict):
     _set_env(monkeypatch, tmp_path, esphome=True)
-    from otto_voice.config import RuntimeConfig
+    from otto_voice.core.config import RuntimeConfig
     from otto_voice.main import App
 
     app = App()
@@ -463,7 +463,7 @@ async def test_second_bootstrap_skips_state_and_task_resets(monkeypatch, tmp_pat
     """Second _on_bootstrap call: state already IDLE (skips
     UNCONFIGURED→IDLE transition), orch_task is alive (skips re-create)."""
     _set_env(monkeypatch, tmp_path)
-    from otto_voice.config import RuntimeConfig
+    from otto_voice.core.config import RuntimeConfig
     from otto_voice.main import App
 
     app = App()
@@ -485,7 +485,7 @@ async def test_bootstrap_attaches_bridged_satellite_when_already_connected(monke
     """Covers the `if self._bridge is not None and self._bridge.is_connected`
     branch true."""
     _set_env(monkeypatch, tmp_path, esphome=True)
-    from otto_voice.config import RuntimeConfig
+    from otto_voice.core.config import RuntimeConfig
     from otto_voice.main import App
 
     app = App()
@@ -507,7 +507,7 @@ async def test_app_run_full_lifecycle(monkeypatch, tmp_path, cfg_dict):
     """Drive run() to completion by signalling _stop right after start.
     Pre-persist a config so _on_bootstrap fires inside run()."""
     _set_env(monkeypatch, tmp_path)
-    from otto_voice.config import ConfigStore
+    from otto_voice.core.config import ConfigStore
     from otto_voice.main import App
 
     ConfigStore(tmp_path / "runtime.json").apply(cfg_dict)
@@ -528,7 +528,7 @@ async def test_app_run_with_bridge(monkeypatch, tmp_path, cfg_dict):
     """run() with the ESPHome bridge wired in covers the bridge.start/stop
     branches."""
     _set_env(monkeypatch, tmp_path, esphome=True)
-    from otto_voice.config import ConfigStore
+    from otto_voice.core.config import ConfigStore
     from otto_voice.main import App
 
     ConfigStore(tmp_path / "runtime.json").apply(cfg_dict)

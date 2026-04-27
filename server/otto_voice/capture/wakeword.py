@@ -19,7 +19,7 @@ from typing import Protocol
 
 import numpy as np
 
-from .events import WakeEvent
+from ..core.events import WakeEvent
 
 
 class WakeWordEngine(Protocol):
