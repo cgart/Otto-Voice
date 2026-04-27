@@ -101,3 +101,140 @@ from otto_voice.media_server.backends.tts.piper import PiperTtsBackend
 - Output audio format is MP3 in v1 (broadest Chromecast support). To
   add OPUS / FLAC, extend `TtsResult.mime` and have the cast adapter
   branch on it.
+
+## Requirements
+
+These requirements specify the synthesis-and-playback pipeline so a
+re-implementation produces an MP3 from a reply text and plays it on a
+LAN cast device with the same observable behaviour. "Shall" is
+normative; "may" is permissive. Companion docs:
+`docs/architecture.md §2 #11–#13`,
+`docs/contracts/tts-backend.md`.
+
+### Layering
+
+- **MS-R1** `media_server` shall depend only on `core` (specifically
+  `core.wav.pcm16_to_wav` for WAV envelopes around raw PCM
+  produced by some TTS adapters). It shall not import from
+  `capture` or `orchestration`.
+- **MS-R2** Optional third-party SDKs (`pychromecast`, `elevenlabs`,
+  `google-genai`, system `piper` and `ffmpeg` binaries) shall be
+  imported lazily so the package is importable, and unit-testable,
+  on systems where those libraries are not installed.
+
+### One-shot media HTTP host (`server.py`)
+
+- **MS-R10** `MediaServer.start()` shall bind an `aiohttp` listener
+  to `(MediaConfig.host, MediaConfig.port)` (default `0.0.0.0:8767`)
+  and route `GET /media/{name}`. `stop()` shall cleanly shut down
+  the listener and the GC task.
+- **MS-R11** `publish(audio, mime="audio/mpeg", ext="mp3")` shall
+  return a URL `http://<advertise>:<port>/media/<uuid>.<ext>`
+  pointing to that exact byte string for the next `ttl_seconds`
+  (default 60). The UUID shall be opaque to callers.
+- **MS-R12** `MediaConfig.advertise_address` shall be used verbatim
+  if set; otherwise `_detect_lan_address()` shall return the
+  outbound LAN IP via the `connect("8.8.8.8", 80)` UDP-trick,
+  falling back to `127.0.0.1` on any failure. The advertise address
+  is what cast devices receive; it must be LAN-routable.
+- **MS-R13** A background GC task shall evict every clip whose
+  `monotonic` insertion time is older than `ttl_seconds`. The GC
+  cadence shall be `ttl_seconds // 2` (minimum 5 s). The TTL must
+  cover the longest plausible playback turn; 60 s is the v1 default.
+- **MS-R14** `GET /media/{name}` shall return `200` with the stored
+  bytes and the stored MIME for known names, and `404` for unknown
+  names (including names that have been GC'd). The handler shall not
+  leak whether a name was never published vs. expired.
+- **MS-R15** This server is a **one-shot LAN clip host**, not a
+  general media server. There shall be no listing, no overwrite, no
+  range support. Cast devices fetch the URL exactly once.
+
+### Cast playback (`playback.py`)
+
+- **MS-R20** `Player` shall be an async Protocol with
+  `list_devices() -> list[str]` and
+  `play(friendly_name, url, *, content_type, volume) ->
+  PlaybackResult`. `PlaybackResult` shall carry `ok: bool` and a
+  best-effort `detail: str`.
+- **MS-R21** `ChromecastPlayer.list_devices()` shall enumerate every
+  device discoverable via `pychromecast.get_chromecasts(timeout=5.0)`
+  and return their friendly names. The discovery browser shall be
+  stopped after enumeration.
+- **MS-R22** `ChromecastPlayer.play(name, url, content_type, volume)`
+  shall execute the blocking `pychromecast` flow on a thread (so
+  the asyncio loop is never blocked):
+   1. `get_listed_chromecasts(friendly_names=[name], timeout=5.0)`;
+      no match → `PlaybackResult(False, "device <name> not discovered")`.
+   2. `cast.wait()`, `set_volume(clamp(volume/100, 0.0, 1.0))`,
+      `media_controller.play_media(url, content_type)`,
+      `block_until_active(timeout=5.0)`.
+   3. Poll `media_controller.status.player_is_idle` every 0.5 s
+      until it goes idle, with a hard 60 s ceiling. Exceeding the
+      ceiling shall return `PlaybackResult(False, "playback timeout")`.
+   4. On any exception, return `PlaybackResult(False, str(e))`.
+- **MS-R23** `volume` shall be passed in as `0..100`. The adapter
+  shall clamp before scaling to `[0.0, 1.0]`. `silent` (volume `0`)
+  shall play at `0.0` not skip the call (the orchestrator may rely
+  on a real "playback ended" signal).
+- **MS-R24** `FakePlayer` shall record every call as a tuple
+  `(friendly_name, url, content_type, volume)` and respond `False`
+  for unknown devices. It is the testing surface used by the
+  orchestrator's unit tests.
+
+### TTS backend contract (`backends/tts/`)
+
+Implements `docs/contracts/tts-backend.md`.
+
+- **MS-R30** `TtsRequest` shall carry `text: str`, `voice_profile:
+  str = "default"`, `output_format: Literal["mp3"] = "mp3"`. v1
+  pins MP3; broader format support is deferred to v2.
+- **MS-R31** `TtsResult` shall carry `audio: bytes`, `mime: str =
+  "audio/mpeg"`, `duration_estimate_ms: int | None = None`. The
+  `audio` payload shall be a complete, self-contained MP3 byte
+  string ready to serve over HTTP.
+- **MS-R32** `TtsBackend` shall be an async Protocol with `name:
+  str` and `synthesize(req, *, budget_ms=8000) -> TtsResult`.
+  Implementations shall raise `TtsTimeout` when exceeding
+  `budget_ms` and `TtsError(code, detail)` for everything else.
+- **MS-R33** `ElevenLabsTtsBackend` shall request output format
+  `mp3_44100_128` from the ElevenLabs SDK, concatenate the streamed
+  byte chunks, and return them with `mime="audio/mpeg"`. SDK
+  errors shall raise `TtsError("ELEVENLABS_CALL", ...)`; missing
+  SDK shall raise `TtsError("MISSING_SDK", ...)`.
+- **MS-R34** `GeminiTtsBackend` shall call Gemini native TTS with a
+  configurable prebuilt voice (default `"Aoede"`), receive raw 24
+  kHz PCM16, wrap it via `core.wav.pcm16_to_wav(audio, 24000, 1)`,
+  and transcode to MP3 via the `_wav_to_mp3` ffmpeg helper. Failure
+  modes: missing SDK → `TtsError("MISSING_SDK", ...)`; SDK call
+  failure → `TtsError("GEMINI_TTS_CALL", ...)`; missing audio in
+  response → `TtsError("GEMINI_TTS_PARSE", ...)`; ffmpeg failure →
+  `TtsError("FFMPEG", ...)`.
+- **MS-R35** `PiperTtsBackend` shall run `piper --model <voice_path>
+  --output_raw` as a subprocess piping `req.text` into stdin,
+  treat the stdout as 22050 Hz PCM16 mono, wrap it via
+  `pcm16_to_wav(audio, 22050, 1)`, then transcode via `_wav_to_mp3`.
+  Subprocess failure shall raise `TtsError("PIPER", stderr[:300])`.
+- **MS-R36** The `_wav_to_mp3(wav)` helper shall invoke `ffmpeg
+  -loglevel error -i pipe:0 -f mp3 -codec:a libmp3lame -b:a 128k
+  pipe:1`. Non-zero exit shall raise `TtsError("FFMPEG", stderr[:300])`.
+  This helper is shared between Gemini and Piper to keep transcode
+  parameters identical.
+- **MS-R37** Exactly one TTS backend shall be active at runtime
+  (per spec §11.3). Switching backends is HA's responsibility via
+  `POST /reload`; `media_server` shall not multiplex TTS calls.
+
+### Inter-component contract
+
+- **MS-R40** The orchestrator shall call (in order) per turn:
+   1. `tts.synthesize(TtsRequest(text=reply))` → `TtsResult`.
+   2. `media.publish(result.audio, result.mime)` → URL.
+   3. `player.play(device, url, content_type=result.mime,
+      volume=profile.volume)` → `PlaybackResult`.
+  `media_server` shall not maintain any state about which clip is
+  currently playing; the orchestrator is the single source of truth
+  for turn lifecycle (ORCH-R34).
+- **MS-R41** `media_server` shall not directly mutate
+  `core.StateMachine`. Playback failure observable to the
+  orchestrator is the `PlaybackResult.ok == False` return value;
+  the orchestrator translates that into the appropriate state
+  transitions (ORCH-R34).

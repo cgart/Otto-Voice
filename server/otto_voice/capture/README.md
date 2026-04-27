@@ -95,3 +95,144 @@ from otto_voice.capture import (
 local Whisper-based wake, hybrid local/cloud) means writing one new
 module that emits `WakeEvent` and registering it via the orchestrator's
 `wake_engine_factory`. Nothing in `core` or `media_server` changes.
+
+## Requirements
+
+These requirements specify *what* `capture` must do so that a
+re-implementation drops into the orchestrator unchanged. "Shall" is
+normative; "may" is permissive. Companion docs:
+`docs/architecture.md §2 #2–#5`, `docs/state-machine.md` guards.
+
+### Layering
+
+- **CAP-R1** `capture` shall depend only on `core` (specifically
+  `core.events.{WakeEvent, CaptureClip}`). It shall not import from
+  `orchestration` or `media_server`. Optional third-party libraries
+  (`numpy`, `openwakeword`) are permitted; they are loaded lazily so
+  unit tests can exercise the package without them.
+- **CAP-R2** `capture` shall expose every type listed in §"Public
+  API" via `otto_voice.capture` so callers do not have to reach into
+  submodules.
+
+### Rolling ring buffer (`ringbuffer.py`)
+
+- **CAP-R10** `RingBuffer(sample_rate_hz, seconds)` shall allocate
+  exactly `sample_rate_hz * seconds * 2` bytes (2 bytes/sample for
+  PCM16) and never re-allocate during its lifetime. `seconds <= 0`
+  shall raise `ValueError`.
+- **CAP-R11** `append(frame)` shall reject frames whose length is
+  not a multiple of 2 with `ValueError`. Empty frames shall be
+  no-ops.
+- **CAP-R12** `append(frame)` shall be O(`len(frame)`) and never
+  copy the entire buffer. When `frame` is larger than the buffer,
+  only its trailing `capacity` bytes shall be retained.
+- **CAP-R13** `extract_last(seconds)` shall return a *contiguous*
+  `bytes` copy of the most recent `seconds` of audio, truncated to
+  whatever has actually been written so far. The returned object
+  shall not alias the internal buffer (so a subsequent `append` can
+  safely mutate the buffer). Requesting more than the buffer holds
+  shall return what is available; requesting `0` or with no writes
+  shall return `b""`.
+- **CAP-R14** `RingBuffer` shall be safe for single-producer,
+  single-consumer use under a `threading.Lock` so the `aiohttp`
+  ingest task and the wake-handling task can interleave reads and
+  writes without corruption. Multi-producer/multi-consumer is out of
+  scope for v1.
+- **CAP-R15** `reset()` shall zero the write position and "bytes
+  written" counter without re-allocating; the underlying bytes may
+  remain intact (extraction depends on `bytes_written`, not the
+  raw buffer contents).
+
+### Wake-word detection (`wakeword.py`)
+
+- **CAP-R20** `WakeWordEngine` shall be a Protocol with
+  `feed(pcm16: bytes) -> WakeEvent | None` and `reset() -> None`.
+  Implementations shall be synchronous; the orchestrator calls them
+  on the audio frame path.
+- **CAP-R21** A real wake hit shall return a `WakeEvent` whose
+  `confidence` is the underlying engine's score in `[0.0, 1.0]` and
+  whose `phrase_id` matches the configured phrase identifier
+  (`wakeword.phrase_id`, default `"ok_nabu"`).
+- **CAP-R22** `OpenWakeWordEngine` shall load the ONNX model file
+  located at `wakeword.model_path` lazily on construction (so unit
+  tests that do not need it never import `onnxruntime`). Multiple
+  models per file are not supported in v1; the engine shall key on
+  the first model name returned by the library.
+- **CAP-R23** `OpenWakeWordEngine.feed(pcm16)` shall emit a
+  `WakeEvent` only when the model score is `>= confidence_threshold`
+  configured at construction. After a positive emission it shall
+  reset its internal state so the next emission requires a fresh
+  speech onset.
+- **CAP-R24** `FakeWakeEngine` shall emit one `WakeEvent` on the
+  next `feed()` call after `trigger()` is invoked, and nothing
+  otherwise. It exists for tests and for compatibility paths where
+  the upstream device drives capture without local wake.
+- **CAP-R25** `CooldownGate(cooldown_seconds)` shall reject
+  consecutive admissions whose monotonic timestamps differ by less
+  than `cooldown_seconds`. `force_block(now)` shall reset the
+  internal "last admit" so the gate stays closed for at least one
+  more `cooldown_seconds` interval (used by the orchestrator at the
+  end of a turn to suppress self-triggering on tail audio).
+- **CAP-R26** Cooldown shall be enforced *outside* the engine, by
+  the orchestrator. The wake engine itself shall not know about
+  cooldown.
+
+### Silence / end-pointing (`silence.py`)
+
+- **CAP-R30** `rms_energy(pcm16)` shall return the RMS of the
+  PCM16-LE samples in the chunk as a non-negative float. An empty
+  chunk shall return `0.0`.
+- **CAP-R31** `SilenceDetector(params, sample_rate_hz=16000)` shall
+  process incoming PCM16 by re-windowing into fixed 20 ms
+  sub-windows so the EMA smoothing factor `smoothing_alpha` is
+  time-invariant: a longer chunk decays the smoothed energy by
+  proportionally more.
+- **CAP-R32** For each sub-window the detector shall update an EMA
+  `smoothed = α·e + (1-α)·smoothed`, track `peak = max(peak,
+  smoothed)`, and accumulate either `speech_seen_ms` (when
+  `smoothed >= threshold()`) or `silence_run_ms` (when `<`).
+  Silence run shall reset to `0` whenever a speech window is seen.
+- **CAP-R33** `threshold()` shall return `fixed_threshold` until
+  `peak >= speech_peak_threshold`, after which it shall return
+  `max(fixed_threshold, peak * silence_ratio)`. The intent is a
+  loud-room dynamic floor that never goes below the fixed value.
+- **CAP-R34** `should_stop()` shall return `True` iff
+  `silence_run_ms >= silence_duration_ms` (default 1500 ms). Reset
+  shall zero all internal counters.
+- **CAP-R35** Default parameter values shall match `core.config.
+  SilenceConfig` so wiring through `RuntimeConfig.audio.silence`
+  produces identical behaviour: `fixed_threshold=520.0`,
+  `speech_peak_threshold=1500.0`, `silence_ratio=0.20`,
+  `silence_duration_ms=1500`, `smoothing_alpha=0.2`.
+
+### Capture session (`capture.py`)
+
+- **CAP-R40** `CaptureSession` shall own exactly one in-flight
+  utterance: prebuffer bytes prepended once at construction, plus
+  every PCM16 chunk fed via `feed(pcm16)`. The prebuffer shall be
+  pushed through the silence detector at construction so its peak /
+  smoothed values are not surprised by the first live frame.
+- **CAP-R41** `feed(pcm16)` shall (a) ignore empty input, (b)
+  append the chunk to the internal buffer, (c) update
+  `live_duration_ms` (only chunks added *after* the prebuffer count
+  toward live duration), and (d) call
+  `silence_detector.update(chunk)`.
+- **CAP-R42** `is_timeout()` shall be `True` when
+  `live_duration_ms >= max_utterance_seconds * 1000`. `is_done()`
+  shall be `True` when the silence detector says so OR a hard
+  timeout has hit.
+- **CAP-R43** `seal()` shall return `(status, clip-or-None)` where
+  `status` is one of `CaptureResult.{OK, TOO_SHORT, TIMEOUT}`:
+   - `TOO_SHORT` (no clip) when
+     `silence_detector.speech_duration_ms < min_speech_ms`;
+   - `TIMEOUT` when speech-min was met *and* `is_timeout()`;
+   - `OK` otherwise (silence-detected end).
+- **CAP-R44** When `seal()` returns a clip, the clip shall be a
+  `core.events.CaptureClip` carrying the concatenated prebuffer +
+  live PCM, the configured `sample_rate_hz` (16000), the integer
+  duration in milliseconds derived from the byte length, the
+  `captured_at` set at session construction (defaults to
+  `datetime.now(UTC)`), and the `room_id` passed in.
+- **CAP-R45** `CaptureSession` shall not interact with the network,
+  the state machine, or the wake/cooldown gate. It is a pure
+  in-memory accumulator driven by the orchestrator.

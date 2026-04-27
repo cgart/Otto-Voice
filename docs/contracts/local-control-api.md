@@ -44,7 +44,7 @@ Body: full effective configuration.
     "ring_buffer_seconds": 8,
     "prebuffer_seconds": 2.5,
     "min_speech_ms": 300,
-    "max_utterance_seconds": 20,
+    "max_utterance_seconds": 10,
     "silence": {
       "fixed_threshold": 520,
       "speech_peak_threshold": 1500,

@@ -168,7 +168,7 @@ of cast devices working on the LAN — see `docs/deployment.md`.
 
 ### 4.4 OpenClaw connector
 
-- Interface: `async def submit_event(session_key, voice_event) -> str`.
+- Interface: `async def submit_voice_event(session_key, voice_event, *, budget_ms=12000) -> str`.
 - HTTP `POST {base_url}/v1/chat/completions`.
 - Bearer auth, explicit session routing via `x-openclaw-session-key`,
   synthetic channel context via `x-openclaw-message-channel`, optional
