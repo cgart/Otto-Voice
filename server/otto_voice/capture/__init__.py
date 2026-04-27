@@ -1,6 +1,7 @@
-"""Otto Voice capture: wake-word detection + utterance assembly."""
+"""Otto Voice capture: rolling audio buffer + wake-word detection + utterance assembly."""
 
 from .capture import CaptureParams, CaptureResult, CaptureSession
+from .ringbuffer import RingBuffer
 from .silence import SilenceDetector, SilenceParams, rms_energy
 from .wakeword import (
     CooldownGate,
@@ -16,6 +17,7 @@ __all__ = [
     "CooldownGate",
     "FakeWakeEngine",
     "OpenWakeWordEngine",
+    "RingBuffer",
     "SilenceDetector",
     "SilenceParams",
     "WakeWordEngine",

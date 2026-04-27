@@ -9,6 +9,7 @@ import logging
 from datetime import datetime, timezone
 
 from ..capture.capture import CaptureParams, CaptureResult, CaptureSession
+from ..capture.ringbuffer import RingBuffer
 from ..capture.silence import SilenceDetector, SilenceParams
 from ..capture.wakeword import CooldownGate, WakeWordEngine
 from ..core.config import RuntimeConfig
@@ -19,7 +20,6 @@ from ..core.profiles import (
     SelectionContext,
     get_profile,
 )
-from ..core.ringbuffer import RingBuffer
 from ..core.state import RuntimeState, StateMachine
 from ..media_server import MediaServer
 from ..media_server.backends.tts import TtsBackend, TtsError, TtsRequest

@@ -32,7 +32,6 @@ from .profiles import (
     VolumeProfile,
     get_profile,
 )
-from .ringbuffer import RingBuffer
 from .state import IllegalTransition, RuntimeState, StateMachine, StateSnapshot
 from .wav import pcm16_to_wav
 
@@ -55,7 +54,6 @@ __all__ = [
     "PlaybackConfig",
     "PlaybackEvent",
     "ProfileSelector",
-    "RingBuffer",
     "RoomConfig",
     "RuntimeConfig",
     "RuntimeState",
