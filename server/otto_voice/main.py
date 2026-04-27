@@ -234,5 +234,5 @@ def main() -> None:
     asyncio.run(App().run())
 
 
-if __name__ == "__main__":
+if __name__ == "__main__":  # pragma: no cover
     main()
