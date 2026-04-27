@@ -73,8 +73,8 @@ package has its own `README.md` acting as a software-unit design doc.
 
 | Package         | Owns                                                                                                  | Internal README                          |
 |-----------------|-------------------------------------------------------------------------------------------------------|------------------------------------------|
-| `core`          | config + secrets, state machine, ring buffer, audio ingest, control API, volume profiles, codec helper, internal events | `server/otto_voice/core/README.md`         |
-| `capture`       | wake-word engine, silence detector, capture session                                                   | `server/otto_voice/capture/README.md`      |
+| `core`          | config + secrets, state machine, audio ingest, control API, volume profiles, codec helper, internal events | `server/otto_voice/core/README.md`         |
+| `capture`       | rolling audio buffer, wake-word engine, silence detector, capture session                            | `server/otto_voice/capture/README.md`      |
 | `orchestration` | orchestrator, AU + OpenClaw backends, ESPHome bridge / signal sink                                    | `server/otto_voice/orchestration/README.md`|
 | `media_server`  | TTS backends, one-shot MP3 HTTP host, Chromecast playback                                              | `server/otto_voice/media_server/README.md` |
 
@@ -87,7 +87,7 @@ from every package.
 | # | Component | Module | Responsibility |
 |---|-----------|--------|----------------|
 | 1 | Audio ingest | `core/ingest.py` | WebSocket server that accepts PCM16/16k/mono audio frames from the satellite. Validates framing, demuxes by `satellite_id`, hands raw frames to the ring buffer and wake detector. |
-| 2 | Ring buffer | `core/ringbuffer.py` | Lock-protected rolling buffer (8 s default, 5–15 s configurable). Provides `extract_last(seconds)` for the capture session. |
+| 2 | Ring buffer | `capture/ringbuffer.py` | Lock-protected rolling buffer (8 s default, 5–15 s configurable). Provides `extract_last(seconds)` for the capture session. Owned by `capture` because it's an audio-domain primitive — the only consumer is the prebuffer extraction at wake time. |
 | 3 | Wake-word detector | `capture/wakeword.py` | Wraps openWakeWord. Emits `WakeEvent(timestamp, confidence, phrase_id)`. `CooldownGate` debounces back-to-back wakes. |
 | 4 | Silence detector | `capture/silence.py` | Frame-level energy with EMA smoothing. Supports fixed threshold + dynamic relative threshold after speech peak. |
 | 5 | Capture session | `capture/capture.py` | Owns one in-flight utterance: prebuffer + live frames until silence/timeout. Builds the final clip as a single PCM byte array in memory. |
@@ -316,11 +316,11 @@ otto-voice/
 │   │   │   ├── events.py                      # WakeEvent / CaptureClip / …
 │   │   │   ├── ingest.py                      # WebSocket audio ingress
 │   │   │   ├── profiles.py                    # volume profiles + selector
-│   │   │   ├── ringbuffer.py
 │   │   │   ├── state.py                       # StateMachine + RuntimeState
 │   │   │   └── wav.py                         # PCM16 ⇄ WAV codec helper
-│   │   ├── capture/                           # wake + utterance pipeline
+│   │   ├── capture/                           # rolling buffer + wake + utterance
 │   │   │   ├── README.md
+│   │   │   ├── ringbuffer.py                  # rolling 8s PCM16 buffer
 │   │   │   ├── capture.py                     # CaptureSession
 │   │   │   ├── silence.py                     # end-pointing detector
 │   │   │   └── wakeword.py                    # openWakeWord wrapper + cooldown

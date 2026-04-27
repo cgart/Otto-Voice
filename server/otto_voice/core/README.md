@@ -6,12 +6,15 @@
 
 - the **runtime configuration** model (Pydantic) and the on-disk store,
 - the **state machine** that the rest of the system observes,
-- the **rolling audio buffer** that the capture pipeline reads from,
 - the **WebSocket audio ingest** server that satellites stream into,
 - the **HTTP control API** that Home Assistant talks to,
 - the **volume profile registry** + selector protocol,
 - the **internal event dataclasses** passed between components,
 - the **PCM⇄WAV codec helper**.
+
+> The rolling audio buffer used to live here, but it's an
+> audio-domain primitive that only the capture pipeline reads.
+> It moved to `otto_voice.capture.ringbuffer`.
 
 Nothing in `core` imports from `capture`, `orchestration`, or
 `media_server`. That direction is enforced by file location: if a
@@ -31,8 +34,7 @@ from otto_voice.core import (
     # state
     StateMachine, RuntimeState, StateSnapshot, IllegalTransition,
 
-    # audio plumbing
-    RingBuffer,
+    # audio ingress
     IngestServer, IngestConfig,
 
     # control plane
@@ -69,7 +71,6 @@ from otto_voice.core import (
 | `events.py`      | Dataclasses passed between components: `WakeEvent`, `CaptureClip`, `PlaybackEvent`, `SatelliteConnection`. |
 | `ingest.py`      | WebSocket server on port 8765. Single-satellite admission, `hello` handshake, PCM16 frame validation, server→client status messages. Hands raw frames to a `FrameHandler` callback. |
 | `profiles.py`    | `silent / quiet / normal / loud` volume profiles + `ProfileSelector` Protocol. v1 ships `ManualProfileSelector` which always returns the configured default; v3 swaps in an automatic selector without touching anyone's wiring. |
-| `ringbuffer.py`  | Lock-protected rolling PCM16 buffer (default 8 s, configurable 5–15 s). `extract_last(seconds)` returns the prebuffer at wake time. |
 | `state.py`       | `RuntimeState` enum + `StateMachine` with explicit transition table (`docs/state-machine.md`). Snapshot serializer (`as_json`) drives `/state` and the WS push. Listeners for change broadcast. |
 | `wav.py`         | `pcm16_to_wav(pcm, sample_rate, channels)` codec helper. Used by both `orchestration` (Gemini AU input) and `media_server` (TTS output transcode). Lives here so neither caller depends on the other. |
 
@@ -83,7 +84,6 @@ from otto_voice.core import (
                       |  state              |
        HA <—REST/WS—> |  api                |
                       |  ingest <—UDP/WS——- | <— Voice PE / WS satellite
-   satellite —————————|  ringbuffer         |
                       |  profiles           |
                       |  events             |
                       |  wav                |
@@ -92,14 +92,16 @@ from otto_voice.core import (
             +--------------+     |    +--------------+
             v                    v                   v
        capture/             orchestration/      media_server/
-   (reads ringbuffer    (drives state machine,  (consumes RoomCfg + TTS
-    + emits WakeEvent + (publishes events,      cfg, calls pcm16_to_wav)
+   (owns RingBuffer +   (drives state machine,  (consumes RoomCfg + TTS
+    feeds WakeEvent +   publishes events,       cfg, calls pcm16_to_wav)
     CaptureClip)        consults profiles)
 ```
 
-- `capture` reads `RingBuffer`, emits `WakeEvent`/`CaptureClip` from `events`.
+- `capture` owns the `RingBuffer` and reads only the `events` types
+  from core.
 - `orchestration` drives `StateMachine`, consults `RuntimeConfig` and
-  `PROFILES`, calls `pcm16_to_wav` indirectly via the AU adapter.
+  `PROFILES`, constructs per-satellite `RingBuffer` instances from
+  `capture`, calls `pcm16_to_wav` indirectly via the AU adapter.
 - `media_server` calls `pcm16_to_wav` for the TTS-bytes → WAV step
   before piping to ffmpeg.
 

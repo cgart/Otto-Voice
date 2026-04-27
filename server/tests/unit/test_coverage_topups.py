@@ -59,7 +59,7 @@ from otto_voice.core.profiles import (
     VolumeProfile,
     get_profile,
 )
-from otto_voice.core.ringbuffer import RingBuffer
+from otto_voice.capture.ringbuffer import RingBuffer
 from otto_voice.capture.silence import (
     SilenceDetector,
     SilenceParams,
