@@ -153,8 +153,13 @@ class Orchestrator:
                 await self._handle_wake(evt)
             except Exception as e:
                 log.exception("wake handling failed: %s", e)
-                self._state.transition(RuntimeState.ERROR, reason=str(e))
-                self._state.transition(RuntimeState.IDLE)
+                # The exception may have fired before state moved off
+                # IDLE; IDLE -> ERROR is not in the allowed transition
+                # table, so only route through ERROR if we're already
+                # in a recoverable mid-turn state.
+                if self._state.state != RuntimeState.IDLE:
+                    self._state.transition(RuntimeState.ERROR, reason=str(e))
+                    self._state.transition(RuntimeState.IDLE)
                 await self._force_idle_reset()
 
     # --- handlers -------------------------------------------------------

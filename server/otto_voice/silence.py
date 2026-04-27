@@ -26,8 +26,6 @@ def rms_energy(pcm16: bytes) -> float:
     if not pcm16:
         return 0.0
     arr = np.frombuffer(pcm16, dtype=np.int16).astype(np.float32)
-    if arr.size == 0:
-        return 0.0
     rms = float(math.sqrt(float(np.mean(arr * arr))))
     return rms
 
@@ -68,13 +66,9 @@ class SilenceDetector:
         # more than a short one.
         window_ms = 20
         window_bytes = int(self._sample_rate * window_ms / 1000) * 2
-        if window_bytes <= 0:
-            window_bytes = len(pcm16)
         a = self._p.smoothing_alpha
         for i in range(0, len(pcm16), window_bytes):
             sub = pcm16[i : i + window_bytes]
-            if not sub:
-                continue
             sub_ms = (len(sub) // 2) / self._sample_rate * 1000.0
             e = rms_energy(sub)
             self._smoothed = a * e + (1.0 - a) * self._smoothed

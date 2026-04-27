@@ -44,7 +44,26 @@ include = ["otto_voice*"]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
-addopts = "-q"
+addopts = "-q --cov=otto_voice --cov-branch --cov-report=term-missing --cov-fail-under=100"
+pythonpath = [".", ".."]
+
+[tool.coverage.run]
+branch = true
+source = ["otto_voice"]
+omit = [
+    "otto_voice/__init__.py",
+]
+
+[tool.coverage.report]
+exclude_also = [
+    "raise NotImplementedError",
+    "if __name__ == .__main__.:",
+    "if TYPE_CHECKING:",
+    "pragma: no cover",
+    "\\.\\.\\.",
+]
+show_missing = true
+skip_covered = false
 
 [tool.ruff]
 line-length = 100

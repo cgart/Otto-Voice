@@ -133,5 +133,5 @@ class OpenClawHttpConnector:
                 raise TypeError("choices[0].message.content not string")
             reply = __import__("re").sub(r"\[\[\s*reply_to[^\]]*\]\]\s*", "", reply).strip()
             return reply
-        except (KeyError, TypeError) as e:
+        except (KeyError, TypeError, IndexError) as e:
             raise OpenClawError("BAD_RESPONSE", str(e)) from e

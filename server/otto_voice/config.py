@@ -102,18 +102,18 @@ class RuntimeConfig(BaseModel):
         """Return the list of REQUIRED secret slot names for the
         currently selected backends. Used by /state.degraded."""
         missing: list[str] = []
-        if self.audio_understanding.backend == "gemini":
-            if not self.audio_understanding.gemini or not self.audio_understanding.gemini.api_key:
-                missing.append("audio_understanding.gemini.api_key")
-        match self.tts.backend:
-            case "elevenlabs":
-                if not self.tts.elevenlabs or not self.tts.elevenlabs.api_key:
-                    missing.append("tts.elevenlabs.api_key")
-            case "gemini":
-                if not self.tts.gemini or not self.tts.gemini.api_key:
-                    missing.append("tts.gemini.api_key")
-            case "piper":
-                pass
+        # AudioUnderstandingConfig.backend is currently Literal["gemini"];
+        # no need to switch on it until another backend lands.
+        if not self.audio_understanding.gemini or not self.audio_understanding.gemini.api_key:
+            missing.append("audio_understanding.gemini.api_key")
+        # Piper is local — no API key. Only the cloud TTS backends can
+        # contribute a missing-secret slot.
+        if self.tts.backend == "elevenlabs":
+            if not self.tts.elevenlabs or not self.tts.elevenlabs.api_key:
+                missing.append("tts.elevenlabs.api_key")
+        elif self.tts.backend == "gemini":
+            if not self.tts.gemini or not self.tts.gemini.api_key:
+                missing.append("tts.gemini.api_key")
         if not self.openclaw.gateway_token:
             missing.append("openclaw.gateway_token")
         if not self.openclaw.session_key:

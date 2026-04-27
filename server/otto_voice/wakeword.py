@@ -80,8 +80,6 @@ class OpenWakeWordEngine:
         if not pcm16:
             return None
         arr = np.frombuffer(pcm16, dtype=np.int16)
-        if arr.size == 0:
-            return None
         # openwakeword.predict returns dict[str, float] of last scores
         scores = self._model.predict(arr)
         score = float(scores.get(self._key, 0.0))
