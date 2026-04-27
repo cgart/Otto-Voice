@@ -112,3 +112,308 @@ from otto_voice.orchestration.backends.openclaw import (
 - `TurnSignalSink` is a Protocol; any future LED/notification surface
   (e.g. an HA media_player entity) can plug in alongside the
   ESPHome bridge.
+
+## Requirements
+
+These requirements specify the end-to-end turn behaviour an
+orchestration re-implementation must reproduce, plus the contracts it
+imposes on AU, OpenClaw, TTS, playback, and the optional ESPHome
+bridge. "Shall" is normative; "may" is permissive. Companion docs:
+`docs/architecture.md §2 #7–#10, #19–#20`,
+`docs/state-machine.md`, and the contract files under
+`docs/contracts/`.
+
+### Layering
+
+- **ORCH-R1** `orchestration` shall depend on `core`, `capture`, and
+  `media_server` (it constructs and drives all three). It shall not
+  be imported by any of those packages.
+- **ORCH-R2** Backend adapters (`backends/audio_understanding/*`,
+  `backends/openclaw/*`) live under `orchestration` because they are
+  conceptually part of "understand and route". TTS adapters live
+  under `media_server` because they are part of "synthesize and
+  play".
+
+### Per-satellite resources
+
+- **ORCH-R10** The orchestrator shall hold one `RingBuffer` and one
+  `WakeWordEngine` per `satellite_id`, both lazily constructed on
+  first connect via `_ensure_satellite`. Disconnection shall drop
+  these structures so a re-connect rebuilds them.
+- **ORCH-R11** The ring buffer shall be sized to
+  `RuntimeConfig.audio.ring_buffer_seconds` (default 8 s; range
+  enforced by CORE-R12) at 16 kHz PCM16.
+- **ORCH-R12** The wake engine factory provided at construction
+  shall be called as `wake_engine_factory(satellite_id)`. Failures
+  raised by the factory shall be logged but shall not crash the
+  orchestrator; the satellite simply has no local wake until a
+  reload re-initialises it.
+- **ORCH-R13** At any time at most one `CaptureSession` shall be
+  in flight, regardless of how many satellites are connected. v1
+  also enforces single-satellite at the ingest layer (CORE-R53);
+  ORCH-R13 remains true even after that gate is lifted in v2.
+
+### Frame intake and wake decision
+
+- **ORCH-R20** `on_audio_frame(satellite_id, pcm16)` shall:
+   1. append the frame to that satellite's ring buffer (if known);
+   2. if a `CaptureSession` is in flight for the same satellite,
+      feed the frame into the session and finalize the capture when
+      `session.is_done()`;
+   3. otherwise, only when `state.can_accept_wake()` is `True`,
+      feed the frame to that satellite's wake engine.
+- **ORCH-R21** A wake hit shall be admitted iff (a) the engine
+  emits a `WakeEvent` whose `confidence >= wakeword.confidence_threshold`
+  and (b) the orchestrator-owned `CooldownGate` admits it. Rejected
+  hits shall be silently dropped.
+- **ORCH-R22** Admitted wake events shall be enqueued onto a
+  bounded `asyncio.Queue` (size 8) consumed by `run()`. Frame intake
+  shall not block on the consumer.
+- **ORCH-R23** `start_capture(satellite_id)` shall provide an
+  alternate, non-wake entrypoint: it shall ensure the satellite's
+  resources exist, return `False` when `state.can_accept_wake()` is
+  `False`, otherwise extract the prebuffer and begin a capture
+  session marked `wake_triggered=False`. This is the entrypoint used
+  by upstream bridges (e.g. ESPHome) that already decided to record.
+
+### Turn lifecycle (state-machine driver)
+
+The orchestrator shall walk every transition in
+`docs/state-machine.md` exactly. Implementation rules below pin the
+side effects.
+
+- **ORCH-R30** `IDLE → WAKE_HIT`: on admitted wake, the orchestrator
+  shall call `state.record_wake(wake.timestamp)` then
+  `state.transition(WAKE_HIT)`.
+- **ORCH-R31** `WAKE_HIT → CAPTURING`: the orchestrator shall
+  extract the most recent `audio.prebuffer_seconds` from the ring
+  buffer, construct a `SilenceDetector` from
+  `audio.silence`, construct a `CaptureSession` with the prebuffer
+  and `audio.{min_speech_ms, max_utterance_seconds}` and the
+  configured `room.id`, then call `state.transition(CAPTURING)`,
+  then `signal_sink.notify_capture_started(wake_triggered=...)`.
+- **ORCH-R32** `CAPTURING → PROCESSING`:
+   - `(silence) → PROCESSING`: when `session.is_done()` and
+     `seal()` returns `OK`, the orchestrator shall transition to
+     `PROCESSING` and call `signal_sink.notify_processing_started()`.
+   - `(timeout) → PROCESSING`: when `seal()` returns `TIMEOUT`,
+     same as above.
+   - `(min_speech_unmet) → ERROR → IDLE`: when `seal()` returns
+     `TOO_SHORT`, the orchestrator shall route through `ERROR`
+     (reason `"capture_too_short"`) then `IDLE`, calling
+     `signal_sink.notify_turn_error("capture_too_short")` and
+     `force_idle_reset()`.
+   - `(ws_disconnect) → ERROR`: on a satellite disconnect during
+     capture, the orchestrator shall fail the in-flight session
+     (`reason="satellite_disconnect"`).
+- **ORCH-R33** `PROCESSING → RESPONDING`: the orchestrator shall
+  build an `AudioClip` from the `CaptureClip`, await
+  `au_backend.understand(clip)`, and:
+   - on `BackendError(code, ...)`: `→ ERROR(reason="au_error:<code>")
+     → IDLE`, with `notify_turn_error` + `force_idle_reset`.
+   - on AU success but `is_intelligible_speech == False` OR
+     `is_directed_at_assistant == False`: record the understanding
+     into state, call `notify_turn_finished()` (the turn was a
+     legitimate dropped non-command, not an error from the user's
+     perspective), then `→ ERROR(reason="not_directed_or_unintelligible")
+     → IDLE`. The ERROR routing satisfies CORE-R21 (PROCESSING→IDLE
+     direct is not allowed).
+   - on AU success and the decision rule passes: record the
+     understanding, build the `VoiceEvent` via `build_voice_event`,
+     await `openclaw.submit_voice_event(session_key, event)`,
+     handle `OpenClawError` like AU errors (`reason="openclaw_error:<code>"`),
+     and proceed to `_respond(reply, au)`.
+- **ORCH-R34** `RESPONDING → COOLDOWN`: in `_respond(reply, au)`:
+   1. If `reply` is empty or contains the literal `"NO_REPLY"`:
+      call `notify_turn_finished()`, then route
+      `→ ERROR(reason="no_reply") → IDLE`. This is a soft end, not
+      a true error; OpenClaw declined to speak.
+   2. Else: `state.transition(RESPONDING)`,
+      `notify_tts_started(reply)`, await `tts.synthesize(req)`,
+      handle `TtsError` like other backend errors.
+   3. Publish the MP3 via `media.publish(audio, mime)` (returns a
+      LAN URL), determine the output device (state snapshot
+      `output_device` or `playback.default_device`; missing →
+      `ERROR(reason="no_output_device")`), select the active
+      profile via `profile_selector.select(SelectionContext(...))`,
+      and call `player.play(device, url, content_type=mime,
+      volume=profile.volume)`.
+   4. On `PlaybackResult.ok == False`, route
+      `→ ERROR(reason="playback_failed:<detail>") → IDLE`.
+   5. On success: `notify_turn_finished()`,
+      `state.transition(COOLDOWN)`, sleep
+      `playback.cooldown_seconds` seconds, call
+      `cooldown_gate.force_block()` so the wake engine cannot fire
+      on tail audio, then `state.transition(IDLE)` and
+      `force_idle_reset()`.
+- **ORCH-R35** Every error path that walks `* → ERROR → IDLE` shall
+  call `signal_sink.notify_turn_error(detail)` *before* the
+  ERROR transition (so the bridge sees the failure in the same
+  visual frame as the state change) and `force_idle_reset()` after
+  the IDLE transition.
+- **ORCH-R36** `run()` shall consume `WakeEvent`s in a loop. An
+  uncaught exception in handling shall (a) be logged, (b) only
+  drive `→ ERROR → IDLE` when the state is *not* already `IDLE`
+  (because `IDLE → ERROR` is illegal per CORE-R21), and (c)
+  always call `force_idle_reset()`.
+
+### Volume profile selection
+
+- **ORCH-R40** The orchestrator shall consult
+  `profile_selector.select(ctx)` exactly once per turn, immediately
+  before calling `player.play(...)`. `ctx` shall carry
+  `default_profile=playback.default_profile`,
+  `last_scene_summary=au.scene`, and `room_id=room.id`.
+- **ORCH-R41** The volume passed to `player.play(...)` shall come
+  from `get_profile(selected_name).volume`, NOT from
+  `state.snapshot().volume`. The `volume` snapshot field is for HA
+  display purposes; the *active* volume is derived from the active
+  profile. (This was a real bug fixed in PR #4 and is captured here
+  to avoid regression.)
+
+### Audio-understanding backend contract (`backends/audio_understanding/`)
+
+Implements `docs/contracts/audio-understanding-backend.md`.
+
+- **ORCH-R50** `AudioClip` shall carry: `pcm16: bytes`,
+  `sample_rate_hz: int = 16000`, `channels: int = 1`,
+  `captured_at: datetime`, `duration_ms: int`, `satellite_id: str`,
+  `room_id: str`. The orchestrator shall populate every field from
+  the matching `core.events.CaptureClip`.
+- **ORCH-R51** `AudioUnderstanding` shall carry: `speaker`, `heard`,
+  `tone`, `background.{type, detail}`, `actions: list[str]`,
+  `scene`, `is_intelligible_speech: bool`,
+  `is_directed_at_assistant: bool`. Defaults shall be empty
+  strings/lists / `Background(type="unknown", detail="")` for
+  optional fields; the two booleans are required.
+- **ORCH-R52** `parse_understanding_json(blob)` shall accept either
+  a JSON string or a `dict` and return a validated
+  `AudioUnderstanding`. Failures shall raise `BackendParseError`
+  whose `code == "PARSE"`.
+- **ORCH-R53** `AudioUnderstandingBackend` shall be an async
+  Protocol with `name: str` and
+  `understand(clip, *, budget_ms=8000) -> AudioUnderstanding`.
+  Implementations shall raise `BackendTimeout("TIMEOUT", ...)` when
+  the call exceeds `budget_ms` and `BackendError(code, detail)` for
+  every other failure.
+- **ORCH-R54** `GeminiAudioUnderstandingBackend` shall (a) wrap the
+  PCM clip into a WAV envelope via `core.wav.pcm16_to_wav`, (b)
+  send it as an `audio/wav` part alongside the strict-JSON prompt,
+  (c) request `response_mime_type="application/json"` with a low
+  temperature, and (d) parse the response via
+  `parse_understanding_json`, stripping any markdown fence
+  wrapping. Missing SDK at runtime shall raise
+  `BackendError("MISSING_SDK", ...)`; an empty response shall raise
+  `BackendError("EMPTY", ...)`.
+
+### OpenClaw connector contract (`backends/openclaw/`)
+
+Implements `docs/contracts/openclaw-connector.md`.
+
+- **ORCH-R60** `VoiceEvent` shall be a Pydantic model with `text:
+  str` and `metadata: dict[str, Any]`.
+- **ORCH-R61** `OpenClawConnector` shall be an async Protocol with
+  `submit_voice_event(session_key, voice_event, *, budget_ms=12000)
+  -> str` returning the assistant's plain-text reply.
+- **ORCH-R62** `OpenClawHttpConnector` shall `POST` to
+  `{base_url}/v1/chat/completions` with headers:
+   - `Authorization: Bearer <gateway_token>`,
+   - `x-openclaw-session-key: <session_key>` (per-call session
+     routing — the *single* dynamic header),
+   - `x-openclaw-message-channel: <message_channel>` (default
+     `telegram`),
+   - `x-openclaw-model: <override>` only when configured.
+- **ORCH-R63** The request body shall be the OpenAI-compatible
+  shape `{"model": agent_target, "messages": [{"role":"user",
+  "content": "<envelope>"}]}` where `<envelope>` is the literal
+  prefix `[VOICE_INTERCOM_API] ` followed by `voice_event.text`,
+  followed by the documented `[VOICE_INTERCOM_INSTRUCTION: …]`
+  block instructing the receiving session to return plain text and
+  not invoke local TTS.
+- **ORCH-R64** Response handling: HTTP `401/403` shall raise
+  `OpenClawAuthError`; `404/409` shall raise
+  `OpenClawSessionError`; other `>= 400` shall raise
+  `OpenClawError("HTTP_<status>", body[:300])`. A timeout (asyncio
+  or aiohttp) shall raise `OpenClawTimeout`. Transport errors shall
+  raise `OpenClawError("TRANSPORT", ...)`.
+- **ORCH-R65** On HTTP 200, the connector shall extract
+  `payload["choices"][0]["message"]["content"]`, validate it is a
+  string, strip any leading `[[reply_to_…]]` artifact (as the
+  OpenClaw runtime occasionally emits), and return the trimmed
+  result. Missing/non-string content (including an empty `choices`
+  list) shall raise `OpenClawError("BAD_RESPONSE", ...)`.
+- **ORCH-R66** `build_voice_event(au, room, when)` shall produce a
+  `VoiceEvent` whose:
+   - `text` follows the template
+     `[<Speaker> via voice, tone: <t>, background: <b>[ (<d>)],
+     actions: <a>, scene: <s>]: <transcript>`. When `speaker`
+     resolves to `"unknown"`, the leading tag becomes
+     `[Voice user, …]:`. The `actions` clause is omitted when no
+     actions are detected; the `(detail)` is omitted when blank.
+   - `metadata` carries the structured tuple:
+     `speaker, tone, scene, background={type, detail}, actions[],
+     transcript, room_id, room_name, captured_at` (ISO-8601). The
+     orchestrator does not currently send metadata over the wire,
+     but ORCH-R66 locks the in-process shape so a richer connector
+     can use it without touching the builder.
+
+### Turn signal sink (`TurnSignalSink`)
+
+- **ORCH-R70** `TurnSignalSink` shall be a Protocol with six async
+  methods: `notify_capture_started(*, wake_triggered: bool)`,
+  `notify_processing_started()`, `notify_tts_started(text: str)`,
+  `notify_turn_finished()`, `notify_turn_error(detail: str)`,
+  `force_idle_reset()`. Each method's call site is enumerated in
+  ORCH-R31..R35.
+- **ORCH-R71** When no sink is wired (`signal_sink=None`), every
+  notification shall be a no-op. The orchestrator shall never
+  inspect the sink's return values; failures inside a sink method
+  shall not be allowed to break the turn (implementations of the
+  sink are responsible for swallowing their own errors).
+- **ORCH-R72** A future surface (HA media_player, dashboard
+  WebSocket, etc.) implementing `TurnSignalSink` shall require *no*
+  changes to the orchestrator.
+
+### ESPHome compatibility bridge (`esphome_bridge.py`)
+
+This module is a migration aid for an existing Home Assistant Voice
+PE device. It is *optional* and activated by `OTTO_ESPHOME_HOST`.
+
+- **ORCH-R80** The bridge shall connect to the configured ESPHome
+  device via `aioesphomeapi` using the documented host, port,
+  password, and noise-PSK. It shall use `ReconnectLogic` so the
+  bridge survives device restarts.
+- **ORCH-R81** The bridge shall open a UDP datagram listener on a
+  free local port and forward every received datagram as a PCM16
+  frame to the orchestrator via the injected `on_frame(satellite_id,
+  bytes)` callback. The chosen UDP port shall be returned from the
+  ESPHome `voice_assistant_start` handshake so the device knows
+  where to send audio.
+- **ORCH-R82** The bridge shall ignore device-side wake-word starts
+  (i.e. `wake_word_phrase` non-empty in `_handle_start`). Server
+  ownership of the wake decision is required so that pre-roll
+  extraction and the canonical state machine remain authoritative.
+- **ORCH-R83** The bridge shall implement `TurnSignalSink` so that
+  it can be passed as `signal_sink=` to the `Orchestrator`. Its
+  notifications shall be translated to the corresponding ESPHome
+  `voice_assistant_event` types:
+   - `notify_capture_started(wake_triggered=True)` →
+     `RUN_START`, `STT_START`, `STT_VAD_START`. When
+     `wake_triggered=False` the bridge shall NOT emit those events
+     (ambient streams must not flash the listening LEDs).
+   - `notify_processing_started()` → `STT_VAD_END` (if listening),
+     `STT_END("processing...")`, `INTENT_START`.
+   - `notify_tts_started(text)` → close listening/intent if open,
+     then `TTS_START(text=...)`.
+   - `notify_turn_finished()` and `notify_turn_error(detail)` → close
+     any open phase events then emit `TTS_END` and `RUN_END`.
+   - `force_idle_reset()` → same close-up routine, even if no turn
+     is in flight (idempotent).
+- **ORCH-R84** After every turn close (success, error, abort, or
+  forced reset) the bridge shall re-arm ambient streaming on the
+  device by toggling the discovered ambient-record switch (or
+  pressing the voice-assistant button as fallback). This is required
+  because the Voice PE otherwise stays visually stuck after a turn.
+- **ORCH-R85** Bridge failures (entity discovery, event send, UDP
+  listener) shall be logged at WARNING but shall not propagate to
+  the orchestrator.

@@ -104,3 +104,253 @@ from otto_voice.core import (
 `main.App` is the only top-level orchestration point that holds
 references to `ConfigStore`, `StateMachine`, `IngestServer`, and
 `ControlApi` simultaneously and wires their callbacks together.
+
+## Requirements
+
+These requirements specify *what* `core` must provide so a
+re-implementation interoperates with the other Otto Voice packages
+without code changes elsewhere. Each item carries a stable ID; tests
+and design docs reference these. "Shall" is normative; "may" is
+permissive.
+
+Companion documents: `docs/architecture.md`,
+`docs/state-machine.md`, `docs/contracts/{audio-transport,
+local-control-api, ha-integration}.md`.
+
+### Layering
+
+- **CORE-R1** `core` shall not import from `otto_voice.capture`,
+  `otto_voice.orchestration`, or `otto_voice.media_server`. Any such
+  import is a layering bug.
+- **CORE-R2** `core` shall expose every type listed in §"Public API
+  (what to import)" via `otto_voice.core` so callers do not have to
+  reach into submodules.
+
+### Runtime configuration & persistence (`config.py`)
+
+- **CORE-R10** `RuntimeConfig` shall carry exactly these top-level
+  sections: `openclaw`, `audio_understanding`, `tts`, `playback`,
+  `audio`, `wakeword`, `room`. Adding sections is a breaking change.
+- **CORE-R11** `RuntimeConfig` shall validate via Pydantic. Unknown
+  fields are accepted (forward compat) but unknown enum values for
+  `audio_understanding.backend` (`"gemini"`) and `tts.backend`
+  (`"elevenlabs" | "gemini" | "piper"`) shall fail validation.
+- **CORE-R12** `audio.ring_buffer_seconds` shall be in `[5.0, 15.0]`,
+  `audio.prebuffer_seconds` in `[0.0, 10.0]`, and
+  `audio.max_utterance_seconds` in `[5, 60]`. Out-of-range values
+  shall fail validation.
+- **CORE-R13** Defaults shall match `architecture.md §6` (live
+  values): `audio.max_utterance_seconds=10`, `audio.prebuffer_seconds=2.5`,
+  `playback.cooldown_seconds=2.0`, `audio.silence.fixed_threshold=520.0`,
+  `audio.silence.silence_duration_ms=1500`,
+  `audio.silence.smoothing_alpha=0.2`,
+  `wakeword.confidence_threshold=0.5`, `playback.default_profile="normal"`.
+- **CORE-R14** `RuntimeConfig.required_secrets()` shall return the
+  list of secret slot names (dotted paths into the config) that are
+  unset for the *currently selected* backends. The set of slots
+  considered shall include at minimum:
+  `audio_understanding.gemini.api_key`,
+  `tts.<active>.api_key` (only for cloud backends; Piper is local and
+  contributes nothing), `openclaw.gateway_token`, `openclaw.session_key`.
+- **CORE-R15** `ConfigStore.save()` shall persist the JSON
+  representation of `RuntimeConfig.model_dump()` to its target path
+  with file mode `0600` (owner-only read/write) using a write-then-rename
+  sequence so a crash mid-write never leaves a corrupt file.
+- **CORE-R16** `ConfigStore.load()` shall return `None` (not raise)
+  when the file does not exist, when its JSON is malformed, or when
+  it fails Pydantic validation. The caller is expected to start in
+  `UNCONFIGURED`.
+- **CORE-R17** `ConfigStore.apply(payload)` shall validate the
+  payload, persist the validated config (CORE-R15), and return the
+  resulting `RuntimeConfig`. Validation failure shall raise.
+
+### State machine (`state.py`)
+
+- **CORE-R20** `RuntimeState` shall have exactly the eight states
+  `UNCONFIGURED, IDLE, WAKE_HIT, CAPTURING, PROCESSING, RESPONDING,
+  COOLDOWN, ERROR` with string values matching the names.
+- **CORE-R21** `StateMachine.transition(target, *, reason=None)` shall
+  raise `IllegalTransition` if `target` is not in the allowed set
+  for the current state. The allowed set shall match
+  `docs/state-machine.md` "Transition table" exactly. The current
+  table is: `UNCONFIGURED→{IDLE, UNCONFIGURED}`,
+  `IDLE→{WAKE_HIT, IDLE, UNCONFIGURED}`,
+  `WAKE_HIT→{CAPTURING, ERROR}`,
+  `CAPTURING→{PROCESSING, ERROR}`,
+  `PROCESSING→{RESPONDING, ERROR}`,
+  `RESPONDING→{COOLDOWN, ERROR}`,
+  `COOLDOWN→{IDLE}`,
+  `ERROR→{IDLE, UNCONFIGURED}`.
+- **CORE-R22** When `target == ERROR` and `reason` is non-empty,
+  `transition` shall record `reason` so it appears in
+  `StateSnapshot.last_error`.
+- **CORE-R23** `StateMachine.can_accept_wake()` shall return `True`
+  iff the current state is `IDLE` and `muted` is `False`.
+- **CORE-R24** `StateMachine.set_muted(muted)` shall update the
+  muted flag without changing `state`. Mute does not interrupt an
+  in-flight turn (per §14 / state-machine.md "Mute handling rule").
+- **CORE-R25** `StateMachine.snapshot()` shall return a
+  `StateSnapshot` whose JSON shape is `state-machine.md` §Snapshot.
+  `snapshot().as_json()["uptime_seconds"]` shall be a non-negative
+  integer derived from the time the machine was constructed.
+- **CORE-R26** `StateMachine.add_listener(fn)` shall register a
+  synchronous callable invoked with a fresh `StateSnapshot` after
+  every state, flag, or recorder change. Exceptions raised by a
+  listener shall not break the state machine or affect other
+  listeners.
+- **CORE-R27** `StateMachine.set_volume(v)` shall clamp `v` to
+  `[0, 100]`. `set_volume_profile(name)` shall accept any string;
+  validation against `PROFILES` is the API layer's responsibility
+  (CORE-R44).
+
+### Volume profiles (`profiles.py`)
+
+- **CORE-R30** `PROFILES` shall ship the four named profiles
+  `silent`, `quiet`, `normal`, `loud`, each as a frozen
+  `VolumeProfile(name, volume, speaking_policy, interruption_allowed)`.
+  Numeric volumes shall be `0`, `20`, `50`, `85` respectively;
+  `silent.interruption_allowed` shall be `False`; all others `True`.
+- **CORE-R31** `get_profile(name)` shall return the profile dataclass
+  for `name` or raise `KeyError` for unknown names.
+- **CORE-R32** `ProfileSelector` shall be an async Protocol with
+  `select(ctx: SelectionContext) -> str`. `SelectionContext` shall
+  carry at minimum `default_profile`, `last_scene_summary`, `room_id`
+  to lock the v3 forward-compat seam in `docs/extensibility.md`.
+- **CORE-R33** `ManualProfileSelector` shall always return
+  `ctx.default_profile` regardless of other context fields.
+
+### Internal events (`events.py`)
+
+- **CORE-R40** `core.events` shall define the dataclasses
+  `WakeEvent`, `CaptureClip`, `PlaybackEvent`, `SatelliteConnection`
+  with the exact fields documented in this README's "Internal
+  modules" table. These dataclasses are the only payloads passed
+  between components on the in-process bus.
+- **CORE-R41** `WakeEvent.timestamp`, `PlaybackEvent.timestamp`, and
+  `SatelliteConnection.timestamp` shall default to a UTC
+  `datetime.now()` when unspecified.
+
+### Audio ingest WebSocket server (`ingest.py`)
+
+Implements `docs/contracts/audio-transport.md`.
+
+- **CORE-R50** `IngestServer.serve()` shall start a WebSocket server
+  bound to `(IngestConfig.host, IngestConfig.port)` and accept
+  connections on path prefix `/v1/audio`. Any other path shall be
+  closed with WS code `1003` ("unknown path").
+- **CORE-R51** The first message after connect shall be a JSON text
+  frame whose `type == "hello"`. Any other content shall close the
+  connection with code `1003` (binary before hello) or `1008`
+  (timeout / bad hello). The server shall time out the hello after
+  5 seconds.
+- **CORE-R52** On hello accept, the server shall send
+  `{"type":"hello_ack","accepted":true,"server_version":"<x>"}` and
+  then accept binary frames. On hello reject, it shall send
+  `{"type":"hello_ack","accepted":false,"reason":"<r>"}` then close.
+- **CORE-R53** Only one satellite shall be admitted at a time in v1.
+  A second connection presenting a different `satellite_id` shall be
+  rejected with `reason: "single_satellite_v1"` and closed with code
+  `1008`. The single-satellite gate shall be the *only* code path
+  removed to enable v2 multi-source ingest.
+- **CORE-R54** Binary frames shall be PCM16-LE mono at
+  `IngestConfig.sample_rate_hz` (default 16000). The server shall
+  reject any frame whose byte length is not a multiple of 2 with
+  `{"type":"error","code":"FRAME_NOT_PCM16"}` and any frame larger
+  than `max_frame_bytes` with
+  `{"type":"error","code":"FRAME_TOO_LARGE"}`. Rejection shall not
+  close the connection.
+- **CORE-R55** `max_frame_bytes` shall be derived as
+  `sample_rate_hz * max_frame_ms/1000 * 2` (default 200 ms = 6400
+  bytes). The WS message buffer shall accept up to
+  `2 * max_frame_bytes` to give the upstream library headroom.
+- **CORE-R56** Text frames received after `hello` shall be
+  silently ignored (status flow is server→client only).
+- **CORE-R57** For every accepted binary frame the server shall
+  invoke `await on_frame(satellite_id, pcm16_bytes)`. For every
+  accept/disconnect it shall invoke
+  `await on_connection(satellite_id, connected: bool)`. The server
+  shall not impose ordering between `on_connection(False)` and the
+  last `on_frame` of a session beyond what the WS protocol requires.
+- **CORE-R58** The server shall send WebSocket pings every
+  `ping_interval` seconds and consider the connection dead if a pong
+  is not received within `ping_timeout` seconds (defaults: 10 s, 5 s).
+- **CORE-R59** `IngestServer.stop()` shall cause `serve()` to return
+  cleanly after closing the underlying server.
+
+### Local control API (`api.py`)
+
+Implements `docs/contracts/local-control-api.md`.
+
+- **CORE-R70** `ControlApi.start()` shall bind an `aiohttp` server
+  to the configured host/port and register routes for: `GET /healthz`,
+  `GET /state`, `POST /bootstrap`, `POST /reload`, `POST /control/mute`,
+  `POST /control/profile`, `POST /control/output_device`,
+  `POST /control/volume`, `POST /control/test_announcement`,
+  `POST /control/restart`, and `GET /events` (WebSocket).
+- **CORE-R71** `GET /healthz` shall return `200 {"status":"ok"}`
+  unconditionally as long as the asyncio loop is alive.
+- **CORE-R72** `GET /state` shall return the current
+  `StateMachine.snapshot().as_json()` shape (CORE-R25). It is the
+  authoritative status surface read by Home Assistant.
+- **CORE-R73** `POST /bootstrap` shall accept a full effective
+  `RuntimeConfig` JSON body, validate via `ConfigStore.apply()`, and
+  on success invoke the injected `on_bootstrap(cfg)` callback exactly
+  once before responding. The response shall be
+  `{"accepted":true,"configured":<bool>,"degraded":<bool>}`.
+- **CORE-R74** `POST /reload` shall (a) when the body is non-empty,
+  validate and apply the payload like `/bootstrap`; (b) when the body
+  is empty or absent, reload the persisted config and re-apply via
+  `on_bootstrap`; and (c) return `400 {"error":{"code":"NO_CONFIG"}}`
+  when no persisted config exists and the body is empty.
+- **CORE-R75** Every `POST /control/*` endpoint **except**
+  `/control/restart` shall return
+  `409 {"error":{"code":"UNCONFIGURED"}}` when the state machine is in
+  `UNCONFIGURED`. `/control/restart` shall always be honoured so HA can
+  recover a stuck server.
+- **CORE-R76** `POST /control/mute` shall accept `{"muted": <bool>}`,
+  call `state.set_muted()`, and respond `200 {"muted": <bool>}`.
+  Missing/invalid body shall return `400 {"error":{"code":"BAD_REQUEST"}}`.
+- **CORE-R77** `POST /control/profile` shall accept
+  `{"profile": "<name>"}`. Unknown profile names (i.e. not in
+  `core.profiles.PROFILES`) shall return
+  `400 {"error":{"code":"INVALID_PROFILE"}}`. On success it shall call
+  `state.set_volume_profile(name)` and respond
+  `200 {"profile": "<name>"}`. The orchestrator (ORCH-R34) reads the
+  *current* profile from the snapshot when emitting playback, so this
+  endpoint is the canonical write surface for the active profile.
+- **CORE-R78** `POST /control/output_device` shall accept
+  `{"device": "<name>"}`, store it via `state.set_output_device()`,
+  and respond `200 {"device": "<name>"}`.
+- **CORE-R79** `POST /control/volume` shall accept `{"volume": <int>}`
+  in `[0,100]`. Out-of-range values shall return `400`. On success it
+  shall call `state.set_volume(v)` (which clamps per CORE-R27) and
+  respond `200 {"volume": v}`.
+- **CORE-R80** `POST /control/test_announcement` shall accept
+  `{"text": "<str>"}` (defaulting to `"Otto announcement test."` if
+  the body is unparsable) and invoke the injected `on_test(text)`
+  callback. The response shall be `200 {"queued": true}` regardless
+  of synthesis outcome.
+- **CORE-R81** `POST /control/restart` shall invoke the injected
+  `on_restart()` callback and respond `200 {"restarting": true}`.
+- **CORE-R82** `GET /events` shall upgrade to a WebSocket. The first
+  message sent on a new connection shall be
+  `{"type":"state","payload": <snapshot>}`. The connection shall use
+  a 15 s heartbeat. Every subsequent state-machine listener fire
+  shall be broadcast as the same `{"type":"state","payload": ...}`
+  shape to every connected client; failures sending to one client
+  shall not affect the others.
+- **CORE-R83** All error responses shall use the envelope
+  `{"error":{"code":"<CODE>","detail":"<text>"}}` per
+  `local-control-api.md` §"Error envelope".
+
+### PCM ⇄ WAV codec (`wav.py`)
+
+- **CORE-R90** `pcm16_to_wav(pcm, sample_rate_hz=16000, channels=1)`
+  shall return a self-contained byte string containing the standard
+  PCM16-LE WAV (RIFF) container around the input bytes, with header
+  fields (byte rate, block align, bits per sample = 16) computed from
+  the arguments.
+- **CORE-R91** The function shall be pure: no I/O, no allocation
+  beyond the returned `bytes`. It accepts arbitrary even-length input
+  (`len(pcm) % 2 == 0`); it does not validate but the WAV `data`
+  size field reflects whatever was passed.

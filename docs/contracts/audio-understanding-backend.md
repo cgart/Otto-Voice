@@ -58,12 +58,20 @@ The orchestrator drops the turn when either of:
 ## Gemini implementation notes
 
 - Use `google-genai` SDK.
-- Upload audio as inline `audio/pcm` part (base64) or as a temporary
-  Files API upload — adapter chooses based on clip duration.
+- Wrap captured PCM16 in a WAV envelope via `core.wav.pcm16_to_wav`
+  and submit as a single inline `audio/wav` part. Inline keeps the
+  request synchronous and avoids the Files API for clips that fit the
+  10 s `max_utterance_seconds` budget; switching to the Files API is
+  the lever for future longer clips.
 - Model selection is a config knob (`audio_understanding.gemini.model`),
   default `gemini-2.5-pro`.
-- Prompt template enforces the JSON schema above; output is parsed with
-  Pydantic, with one auto-retry on parse failure.
+- Prompt template enforces the JSON schema above; the SDK is asked
+  for `response_mime_type="application/json"` with low temperature.
+  The adapter strips a leading markdown code fence if Gemini returns
+  one, then validates with Pydantic. Parse failure raises
+  `BackendParseError`; there is no automatic retry in v1 (the
+  orchestrator routes through `ERROR → IDLE` and the next turn is a
+  fresh attempt).
 
 ## Error handling
 
