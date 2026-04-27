@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from otto_voice.config import ConfigStore, RuntimeConfig
+from otto_voice.core.config import ConfigStore, RuntimeConfig
 
 
 def _payload(**overrides) -> dict:

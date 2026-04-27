@@ -31,15 +31,15 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from otto_voice.backends.audio_understanding import (
+from otto_voice.orchestration.backends.audio_understanding import (
     AudioClip,
     AudioUnderstanding,
     BackendError,
     BackendTimeout,
 )
-from otto_voice.backends.audio_understanding.gemini import (
+from otto_voice.core.wav import pcm16_to_wav
+from otto_voice.orchestration.backends.audio_understanding.gemini import (
     GeminiAudioUnderstandingBackend,
-    pcm16_to_wav,
 )
 
 

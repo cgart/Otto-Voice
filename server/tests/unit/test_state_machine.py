@@ -1,6 +1,6 @@
 import pytest
 
-from otto_voice.state import IllegalTransition, RuntimeState, StateMachine
+from otto_voice.core.state import IllegalTransition, RuntimeState, StateMachine
 
 
 def test_initial_state_is_unconfigured():

@@ -13,7 +13,7 @@ from unittest.mock import MagicMock
 import numpy as np
 import pytest
 
-from otto_voice.wakeword import CooldownGate, FakeWakeEngine, OpenWakeWordEngine
+from otto_voice.capture.wakeword import CooldownGate, FakeWakeEngine, OpenWakeWordEngine
 
 
 @pytest.fixture

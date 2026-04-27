@@ -27,7 +27,7 @@ import json
 import pytest
 import websockets
 
-from otto_voice.ingest import IngestConfig, IngestServer
+from otto_voice.core.ingest import IngestConfig, IngestServer
 
 
 @pytest.fixture

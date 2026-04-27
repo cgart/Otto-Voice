@@ -1,6 +1,6 @@
 import pytest
 
-from otto_voice.backends.audio_understanding import (
+from otto_voice.orchestration.backends.audio_understanding import (
     AudioUnderstanding,
     BackendParseError,
     parse_understanding_json,

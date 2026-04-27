@@ -3,7 +3,7 @@ import json
 import pytest
 from aiohttp import web
 
-from otto_voice.backends.openclaw import (
+from otto_voice.orchestration.backends.openclaw import (
     OpenClawAuthError,
     OpenClawError,
     OpenClawHttpConnector,

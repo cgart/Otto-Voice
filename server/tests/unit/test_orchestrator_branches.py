@@ -27,21 +27,21 @@ from datetime import datetime, timezone
 
 import pytest
 
-from otto_voice.backends.audio_understanding import (
+from otto_voice.orchestration.backends.audio_understanding import (
     AudioClip,
     AudioUnderstanding,
     Background,
     BackendError,
 )
-from otto_voice.backends.openclaw import OpenClawError, VoiceEvent
-from otto_voice.backends.tts import TtsError, TtsRequest, TtsResult
-from otto_voice.config import RuntimeConfig
-from otto_voice.events import WakeEvent
+from otto_voice.orchestration.backends.openclaw import OpenClawError, VoiceEvent
+from otto_voice.media_server.backends.tts import TtsError, TtsRequest, TtsResult
+from otto_voice.core.config import RuntimeConfig
+from otto_voice.core.events import WakeEvent
 from otto_voice.media_server import MediaConfig, MediaServer
-from otto_voice.orchestrator import Orchestrator
-from otto_voice.playback import FakePlayer, PlaybackResult
-from otto_voice.state import RuntimeState, StateMachine
-from otto_voice.wakeword import FakeWakeEngine
+from otto_voice.orchestration.orchestrator import Orchestrator
+from otto_voice.media_server.playback import FakePlayer, PlaybackResult
+from otto_voice.core.state import RuntimeState, StateMachine
+from otto_voice.capture.wakeword import FakeWakeEngine
 
 
 def _cfg() -> RuntimeConfig:

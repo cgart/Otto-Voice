@@ -32,7 +32,7 @@ class PiperTtsBackend:
         if proc.returncode != 0:
             raise TtsError("PIPER", err.decode("utf-8", "replace")[:300])
         # Piper --output_raw emits 22050 Hz PCM16 mono.
-        from ..audio_understanding.gemini import pcm16_to_wav
+        from ....core.wav import pcm16_to_wav
         wav = pcm16_to_wav(wav_raw, sample_rate_hz=22050, channels=1)
         mp3 = await _wav_to_mp3(wav)
         return TtsResult(audio=mp3, mime="audio/mpeg")

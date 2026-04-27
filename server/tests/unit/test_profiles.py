@@ -1,6 +1,6 @@
 import pytest
 
-from otto_voice.profiles import (
+from otto_voice.core.profiles import (
     PROFILES,
     ManualProfileSelector,
     SelectionContext,

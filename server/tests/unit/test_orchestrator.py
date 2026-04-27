@@ -8,20 +8,20 @@ from datetime import datetime, timezone
 
 import pytest
 
-from otto_voice.backends.audio_understanding import (
+from otto_voice.orchestration.backends.audio_understanding import (
     AudioClip,
     AudioUnderstanding,
     Background,
 )
-from otto_voice.backends.openclaw import VoiceEvent
-from otto_voice.backends.tts import TtsRequest, TtsResult
-from otto_voice.config import RuntimeConfig
+from otto_voice.orchestration.backends.openclaw import VoiceEvent
+from otto_voice.media_server.backends.tts import TtsRequest, TtsResult
+from otto_voice.core.config import RuntimeConfig
 from otto_voice.media_server import MediaConfig, MediaServer
-from otto_voice.orchestrator import Orchestrator
-from otto_voice.playback import FakePlayer
-from otto_voice.state import RuntimeState, StateMachine
-from otto_voice.wakeword import FakeWakeEngine
-from otto_voice.esphome_bridge import ESPHomeVoiceBridge
+from otto_voice.orchestration.orchestrator import Orchestrator
+from otto_voice.media_server.playback import FakePlayer
+from otto_voice.core.state import RuntimeState, StateMachine
+from otto_voice.capture.wakeword import FakeWakeEngine
+from otto_voice.orchestration.esphome_bridge import ESPHomeVoiceBridge
 
 
 def _make_config() -> RuntimeConfig:
@@ -583,7 +583,7 @@ async def test_tts_error_emits_turn_error_and_idle_reset():
         name = "failing-tts"
 
         async def synthesize(self, req, *, budget_ms: int = 8000):
-            from otto_voice.backends.tts import TtsError
+            from otto_voice.media_server.backends.tts import TtsError
             raise TtsError("BOOM", "synthesizer crashed")
 
     au = FakeAU(_au_directed("hi"))

@@ -19,9 +19,9 @@ from pathlib import Path
 import aiohttp
 import pytest
 
-from otto_voice.api import ControlApi
-from otto_voice.config import ConfigStore, RuntimeConfig
-from otto_voice.state import RuntimeState, StateMachine
+from otto_voice.core.api import ControlApi
+from otto_voice.core.config import ConfigStore, RuntimeConfig
+from otto_voice.core.state import RuntimeState, StateMachine
 
 # The HA integration's _build_bootstrap_payload is a pure function and
 # can be imported directly once the HA framework stubs are installed

@@ -7,21 +7,22 @@ import os
 import signal
 from pathlib import Path
 
-from .api import ControlApi
-from .backends.audio_understanding.gemini import GeminiAudioUnderstandingBackend
-from .backends.openclaw import OpenClawHttpConnector
-from .backends.tts.elevenlabs import ElevenLabsTtsBackend
-from .backends.tts.gemini import GeminiTtsBackend
-from .backends.tts.piper import PiperTtsBackend
-from .config import ConfigStore, RuntimeConfig
-from .events import CaptureClip
-from .esphome_bridge import ESPHomeVoiceBridge
-from .ingest import IngestConfig, IngestServer
+from .capture.wakeword import OpenWakeWordEngine, WakeWordEngine
+from .core.api import ControlApi
+from .core.config import ConfigStore, RuntimeConfig
+from .core.ingest import IngestConfig, IngestServer
+from .core.state import RuntimeState, StateMachine
 from .media_server import MediaConfig, MediaServer
-from .orchestrator import Orchestrator
-from .playback import ChromecastPlayer
-from .state import RuntimeState, StateMachine
-from .wakeword import OpenWakeWordEngine, WakeWordEngine
+from .media_server.backends.tts.elevenlabs import ElevenLabsTtsBackend
+from .media_server.backends.tts.gemini import GeminiTtsBackend
+from .media_server.backends.tts.piper import PiperTtsBackend
+from .media_server.playback import ChromecastPlayer
+from .orchestration.backends.audio_understanding.gemini import (
+    GeminiAudioUnderstandingBackend,
+)
+from .orchestration.backends.openclaw import OpenClawHttpConnector
+from .orchestration.esphome_bridge import ESPHomeVoiceBridge
+from .orchestration.orchestrator import Orchestrator
 
 
 def _build_au_backend(cfg: RuntimeConfig):
@@ -176,9 +177,10 @@ class App:
         if self._orch is None:
             return
         # Direct path: synth + play, bypassing AU + OpenClaw.
+        from .media_server.backends.tts import TtsRequest
         try:
             tts = await self._orch._tts.synthesize(  # type: ignore[reportPrivateUsage]
-                __import__("otto_voice.backends.tts.base", fromlist=["TtsRequest"]).TtsRequest(text=text)
+                TtsRequest(text=text)
             )
         except Exception:
             return
@@ -187,7 +189,7 @@ class App:
         device = snap.output_device
         if not device:
             return
-        from .profiles import get_profile
+        from .core.profiles import get_profile
 
         profile = get_profile(snap.volume_profile)
         await self.player.play(device, url, content_type=tts.mime, volume=profile.volume)
