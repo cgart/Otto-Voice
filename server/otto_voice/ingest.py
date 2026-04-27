@@ -116,8 +116,6 @@ class IngestServer:
                 if isinstance(msg, str):
                     # Reject unsolicited text frames (status flows are server→client).
                     continue
-                if not isinstance(msg, (bytes, bytearray)):
-                    continue
                 if len(msg) % 2 != 0:
                     await conn.send(json.dumps({"type": "error", "code": "FRAME_NOT_PCM16"}))
                     continue
