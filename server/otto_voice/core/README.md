@@ -12,10 +12,6 @@
 - the **internal event dataclasses** passed between components,
 - the **PCM⇄WAV codec helper**.
 
-> The rolling audio buffer used to live here, but it's an
-> audio-domain primitive that only the capture pipeline reads.
-> It moved to `otto_voice.capture.ringbuffer`.
-
 Nothing in `core` imports from `capture`, `orchestration`, or
 `media_server`. That direction is enforced by file location: if a
 `from ..capture` or `from ..media_server` ever appears here, it's a
