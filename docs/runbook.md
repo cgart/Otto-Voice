@@ -32,7 +32,7 @@ If you already have a Voice PE working with the legacy local
 4. Otto Voice ignores device-side wake-triggered starts and performs wake
    detection on the server instead.
 5. The Voice PE streams audio into Otto Voice through the bridge, while
-   Otto Voice performs AU, OpenClaw routing, TTS, cast playback, and LED
+   Otto Voice performs AU, agent routing, TTS, cast playback, and LED
    phase control.
 
 ## Verifying state

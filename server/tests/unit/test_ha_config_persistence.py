@@ -35,12 +35,12 @@ from custom_components.otto_voice.const import (
     CONF_ELEVENLABS_KEY,
     CONF_ELEVENLABS_VOICE,
     CONF_GEMINI_KEY,
-    CONF_OPENCLAW_AGENT_TARGET,
-    CONF_OPENCLAW_BASE_URL,
-    CONF_OPENCLAW_MESSAGE_CHANNEL,
-    CONF_OPENCLAW_MODEL_OVERRIDE,
-    CONF_OPENCLAW_SESSION,
-    CONF_OPENCLAW_TOKEN,
+    CONF_GATEWAY_AGENT_TARGET,
+    CONF_GATEWAY_BASE_URL,
+    CONF_GATEWAY_MESSAGE_CHANNEL,
+    CONF_GATEWAY_MODEL_OVERRIDE,
+    CONF_GATEWAY_SESSION,
+    CONF_GATEWAY_TOKEN,
     CONF_ROOM_NAME,
     CONF_TTS_BACKEND,
 )
@@ -54,12 +54,12 @@ from custom_components.otto_voice.const import (
 def _ha_entry_data(**over) -> dict:
     base = {
         CONF_BASE_URL: "http://otto-voice:8766",
-        CONF_OPENCLAW_BASE_URL: "https://openclaw.example",
-        CONF_OPENCLAW_TOKEN: "tok-secret",
-        CONF_OPENCLAW_SESSION: "sess-secret",
-        CONF_OPENCLAW_AGENT_TARGET: "openclaw/default",
-        CONF_OPENCLAW_MESSAGE_CHANNEL: "telegram",
-        CONF_OPENCLAW_MODEL_OVERRIDE: "",
+        CONF_GATEWAY_BASE_URL: "https://openclaw.example",
+        CONF_GATEWAY_TOKEN: "tok-secret",
+        CONF_GATEWAY_SESSION: "sess-secret",
+        CONF_GATEWAY_AGENT_TARGET: "openclaw/default",
+        CONF_GATEWAY_MESSAGE_CHANNEL: "telegram",
+        CONF_GATEWAY_MODEL_OVERRIDE: "",
         CONF_AU_BACKEND: "gemini",
         CONF_TTS_BACKEND: "elevenlabs",
         CONF_GEMINI_KEY: "gemini-secret",
@@ -78,9 +78,10 @@ def _ha_entry_data(**over) -> dict:
 # ---------------------------------------------------------------------------
 
 
-def test_build_payload_carries_openclaw_secrets_into_correct_keys():
+def test_build_payload_carries_gateway_secrets_into_correct_keys():
     payload = _build_bootstrap_payload(_ha_entry_data())
-    assert payload["openclaw"] == {
+    assert payload["gateway"] == {
+        "gateway_provider": "openclaw",
         "base_url": "https://openclaw.example",
         "gateway_token": "tok-secret",
         "session_key": "sess-secret",
@@ -119,15 +120,15 @@ def test_build_payload_room_id_lowercased_and_underscored():
 
 
 def test_build_payload_model_override_empty_string_becomes_none():
-    payload = _build_bootstrap_payload(_ha_entry_data(openclaw_backend_model_override=""))
-    assert payload["openclaw"]["backend_model_override"] is None
+    payload = _build_bootstrap_payload(_ha_entry_data(gateway_backend_model_override=""))
+    assert payload["gateway"]["backend_model_override"] is None
 
 
 def test_build_payload_model_override_nonempty_kept_verbatim():
     payload = _build_bootstrap_payload(
-        _ha_entry_data(openclaw_backend_model_override="anthropic/claude-sonnet-4-6")
+        _ha_entry_data(gateway_backend_model_override="anthropic/claude-sonnet-4-6")
     )
-    assert payload["openclaw"]["backend_model_override"] == "anthropic/claude-sonnet-4-6"
+    assert payload["gateway"]["backend_model_override"] == "anthropic/claude-sonnet-4-6"
 
 
 # ---------------------------------------------------------------------------
@@ -197,8 +198,8 @@ async def test_ha_payload_persists_to_runtime_json_with_mode_0600(server):
     # Persisted contents are the post-validation Pydantic dump and must
     # include every secret that the HA integration sent.
     on_disk = json.loads(cfg_file.read_text())
-    assert on_disk["openclaw"]["gateway_token"] == "tok-secret"
-    assert on_disk["openclaw"]["session_key"] == "sess-secret"
+    assert on_disk["gateway"]["gateway_token"] == "tok-secret"
+    assert on_disk["gateway"]["session_key"] == "sess-secret"
     assert on_disk["audio_understanding"]["gemini"]["api_key"] == "gemini-secret"
     assert on_disk["tts"]["elevenlabs"]["api_key"] == "el-secret"
 
@@ -224,8 +225,8 @@ async def test_persisted_config_is_loaded_back_by_no_body_reload(server):
     # Two bootstrap callbacks: one for /bootstrap, one for the disk-loaded reload.
     assert len(calls) == 2
     # Both produced the same effective openclaw fields (incl. secrets).
-    assert calls[0].openclaw.gateway_token == calls[1].openclaw.gateway_token == "tok-secret"
-    assert calls[0].openclaw.session_key == calls[1].openclaw.session_key == "sess-secret"
+    assert calls[0].gateway.gateway_token == calls[1].gateway.gateway_token == "tok-secret"
+    assert calls[0].gateway.session_key == calls[1].gateway.session_key == "sess-secret"
 
 
 @pytest.mark.asyncio
@@ -243,7 +244,7 @@ async def test_runtime_json_survives_process_restart(server):
     fresh = ConfigStore(tmp_path / "runtime.json")
     cfg = fresh.load()
     assert cfg is not None
-    assert cfg.openclaw.gateway_token == "tok-secret"
+    assert cfg.gateway.gateway_token == "tok-secret"
     assert cfg.tts.elevenlabs is not None and cfg.tts.elevenlabs.api_key == "el-secret"
     assert cfg.audio_understanding.gemini is not None
     assert cfg.audio_understanding.gemini.api_key == "gemini-secret"

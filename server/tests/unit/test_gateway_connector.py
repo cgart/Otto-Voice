@@ -3,11 +3,11 @@ import json
 import pytest
 from aiohttp import web
 
-from otto_voice.orchestration.backends.openclaw import (
-    OpenClawAuthError,
-    OpenClawError,
-    OpenClawHttpConnector,
-    OpenClawSessionError,
+from otto_voice.orchestration.backends.gateway import (
+    GatewayAuthError,
+    GatewayError,
+    GatewayHttpConnector,
+    GatewaySessionError,
     VoiceEvent,
 )
 
@@ -63,7 +63,7 @@ def aiohttp_unused_port():
 @pytest.mark.asyncio
 async def test_submit_returns_reply(server):
     port, state = server
-    conn = OpenClawHttpConnector(
+    conn = GatewayHttpConnector(
         f"http://127.0.0.1:{port}",
         "tok123",
         agent_target="openclaw/default",
@@ -86,8 +86,8 @@ async def test_auth_error(server):
     port, state = server
     state["status"] = 401
     state["body"] = {"error": "no"}
-    conn = OpenClawHttpConnector(f"http://127.0.0.1:{port}", "tok")
-    with pytest.raises(OpenClawAuthError):
+    conn = GatewayHttpConnector(f"http://127.0.0.1:{port}", "tok")
+    with pytest.raises(GatewayAuthError):
         await conn.submit_voice_event("S1", VoiceEvent(text="hi"))
 
 
@@ -96,8 +96,8 @@ async def test_session_error(server):
     port, state = server
     state["status"] = 404
     state["body"] = {"error": "missing"}
-    conn = OpenClawHttpConnector(f"http://127.0.0.1:{port}", "tok")
-    with pytest.raises(OpenClawSessionError):
+    conn = GatewayHttpConnector(f"http://127.0.0.1:{port}", "tok")
+    with pytest.raises(GatewaySessionError):
         await conn.submit_voice_event("missing-sess", VoiceEvent(text="hi"))
 
 
@@ -105,8 +105,8 @@ async def test_session_error(server):
 async def test_bad_response_shape(server):
     port, state = server
     state["body"] = {"oops": True}
-    conn = OpenClawHttpConnector(f"http://127.0.0.1:{port}", "tok")
-    with pytest.raises(OpenClawError):
+    conn = GatewayHttpConnector(f"http://127.0.0.1:{port}", "tok")
+    with pytest.raises(GatewayError):
         await conn.submit_voice_event("S1", VoiceEvent(text="hi"))
 
 
@@ -114,6 +114,6 @@ async def test_bad_response_shape(server):
 async def test_reply_tags_are_stripped(server):
     port, state = server
     state["body"] = {"choices": [{"message": {"content": "[[reply_to_current]] hi there"}}]}
-    conn = OpenClawHttpConnector(f"http://127.0.0.1:{port}", "tok")
+    conn = GatewayHttpConnector(f"http://127.0.0.1:{port}", "tok")
     reply = await conn.submit_voice_event("S1", VoiceEvent(text="hi"))
     assert reply.text == "hi there"

@@ -14,7 +14,16 @@ from typing import Literal
 from pydantic import BaseModel, Field, ValidationError
 
 
-class OpenClawConfig(BaseModel):
+class GatewayConfig(BaseModel):
+    """Agent-backend gateway configuration.
+
+    Selects which upstream Gateway provider the connector talks to via
+    `gateway_provider`. The OpenClaw-specific fields (``agent_target``,
+    ``message_channel``) are ignored by the Hermes provider; the
+    Hermes provider uses ``backend_model_override`` as the body's
+    ``model`` field instead. See ORCH-R60..R69.
+    """
+
     gateway_provider: Literal["openclaw", "hermes"] = "openclaw"
     base_url: str
     gateway_token: str
@@ -96,7 +105,7 @@ class ConversationConfig(BaseModel):
 
 
 class RuntimeConfig(BaseModel):
-    openclaw: OpenClawConfig
+    gateway: GatewayConfig
     audio_understanding: AudioUnderstandingConfig
     tts: TtsConfig
     playback: PlaybackConfig = Field(default_factory=PlaybackConfig)
@@ -121,18 +130,18 @@ class RuntimeConfig(BaseModel):
         elif self.tts.backend == "gemini":
             if not self.tts.gemini or not self.tts.gemini.api_key:
                 missing.append("tts.gemini.api_key")
-        if not self.openclaw.gateway_token:
-            missing.append("openclaw.gateway_token")
-        if not self.openclaw.session_key:
-            missing.append("openclaw.session_key")
+        if not self.gateway.gateway_token:
+            missing.append("gateway.gateway_token")
+        if not self.gateway.session_key:
+            missing.append("gateway.session_key")
         # Hermes uses the body `model` field sourced from
         # backend_model_override; when the Hermes provider is selected
         # the override is required.
         if (
-            self.openclaw.gateway_provider == "hermes"
-            and not self.openclaw.backend_model_override
+            self.gateway.gateway_provider == "hermes"
+            and not self.gateway.backend_model_override
         ):
-            missing.append("openclaw.backend_model_override")
+            missing.append("gateway.backend_model_override")
         return missing
 
 

@@ -23,7 +23,7 @@ layering bug.
 from otto_voice.core import (
     # config
     RuntimeConfig, ConfigStore,
-    OpenClawConfig, AudioUnderstandingConfig, TtsConfig,
+    GatewayConfig, AudioUnderstandingConfig, TtsConfig,
     AudioConfig, SilenceConfig, WakeWordConfig, PlaybackConfig, RoomConfig,
     GeminiAuConfig, GeminiTtsConfig, ElevenLabsTtsConfig, PiperTtsConfig,
 
@@ -63,7 +63,7 @@ from otto_voice.core import (
 | File             | What it does |
 |------------------|--------------|
 | `api.py`         | `aiohttp` REST + WS for HA. `/healthz`, `/state`, `/bootstrap`, `/reload`, every `/control/*`, `WS /events`. Validates payloads, writes to `ConfigStore`, calls `on_bootstrap` / `on_restart` / `on_test_announcement` callbacks supplied by `main.App`. |
-| `config.py`      | Pydantic `RuntimeConfig` (with `OpenClawConfig`, `AudioUnderstandingConfig`, `TtsConfig`, `AudioConfig`, `WakeWordConfig`, `RoomConfig`, …). `ConfigStore` persists JSON to `/config/runtime.json` mode `0600`. `required_secrets()` lists which secret slots are missing for the active backends so HA can show the `degraded` sensor. |
+| `config.py`      | Pydantic `RuntimeConfig` (with `GatewayConfig`, `AudioUnderstandingConfig`, `TtsConfig`, `AudioConfig`, `WakeWordConfig`, `RoomConfig`, …). `ConfigStore` persists JSON to `/config/runtime.json` mode `0600`. `required_secrets()` lists which secret slots are missing for the active backends so HA can show the `degraded` sensor. |
 | `events.py`      | Dataclasses passed between components: `WakeEvent`, `CaptureClip`, `PlaybackEvent`, `SatelliteConnection`. |
 | `ingest.py`      | WebSocket server on port 8765. Single-satellite admission, `hello` handshake, PCM16 frame validation, server→client status messages. Hands raw frames to a `FrameHandler` callback. |
 | `profiles.py`    | `silent / quiet / normal / loud` volume profiles + `ProfileSelector` Protocol. v1 ships `ManualProfileSelector` which always returns the configured default; v3 swaps in an automatic selector without touching anyone's wiring. |
@@ -162,7 +162,7 @@ local-control-api, ha-integration}.md`.
   `openclaw.backend_model_override` shall additionally be considered
   required (the Hermes Gateway requires the model name in the
   request body — see ORCH-R68).
-- **CORE-R19** `OpenClawConfig.gateway_provider` shall be a
+- **CORE-R19** `GatewayConfig.gateway_provider` shall be a
   `Literal["openclaw", "hermes"]` (default `"openclaw"` for
   backward compatibility). It selects which upstream Gateway the
   connector talks to (ORCH-R62..R69). Unknown values shall fail

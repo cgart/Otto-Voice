@@ -35,7 +35,7 @@ backends — same Protocol, different composition.
 
 Constraints v2 must preserve:
 - HA integration contract unchanged.
-- OpenClaw connector contract unchanged.
+- Gateway connector contract unchanged (provider-agnostic agent backend interface).
 - Output-routing contract unchanged.
 - State machine unchanged.
 

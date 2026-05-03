@@ -10,7 +10,7 @@ defaults are flagged at the bottom.
 | §2 | Scope (in/out) | `architecture.md §10` | (n/a) | inspection |
 | §3.1 | AU backend def | `contracts/audio-understanding-backend.md` | `backends/audio_understanding/*` | unit + contract |
 | §3.2 | TTS backend def | `contracts/tts-backend.md` | `backends/tts/*` | unit + contract |
-| §3.3 | OpenClaw connector def | `contracts/openclaw-connector.md` | `backends/openclaw/*` | unit + contract |
+| §3.3 | OpenClaw connector def | `contracts/gateway-connector.md` | `backends/gateway/*` | unit + contract |
 | §3.4 | HA control plane | `contracts/ha-integration.md` | `custom_components/otto_voice/*` | manual + integration |
 | §4 | High-level architecture | `architecture.md §1–§3` | `orchestrator.py` | inspection |
 | §5 | Required end-to-end flow | `state-machine.md` | `orchestrator.py` | E2E test |
@@ -26,9 +26,9 @@ defaults are flagged at the bottom.
 | §9.1–9.3 | AU role + fields | `contracts/audio-understanding-backend.md` | `backends/audio_understanding/base.py` | contract |
 | §9.4 | Decision rule | `state-machine.md` guard `PROCESSING → RESPONDING` | `orchestrator.py` | unit |
 | §9.5 | Gemini recommended | `contracts/audio-understanding-backend.md` | `backends/audio_understanding/gemini.py` | manual |
-| §10.1–10.3 | OpenClaw responsibility + connector model + session | `contracts/openclaw-connector.md` | `backends/openclaw/connector.py` | unit + contract |
-| §10.4 | Voice-event format | `contracts/openclaw-connector.md` | `backends/openclaw/event_builder.py` | unit |
-| §10.5 | Suggested API behavior | `contracts/openclaw-connector.md` | (assumption documented) | inspection |
+| §10.1–10.3 | OpenClaw responsibility + connector model + session | `contracts/gateway-connector.md` | `backends/openclaw/connector.py` | unit + contract |
+| §10.4 | Voice-event format | `contracts/gateway-connector.md` | `backends/openclaw/event_builder.py` | unit |
+| §10.5 | Suggested API behavior | `contracts/gateway-connector.md` | (assumption documented) | inspection |
 | §11 | TTS backends | `contracts/tts-backend.md` | `backends/tts/*` | unit |
 | §12.1 | Output device | `architecture.md §2 #13` | `playback.py` | unit (mocked) |
 | §12.2 | Output controls | `contracts/local-control-api.md` /control/* | `api.py` | unit |

@@ -3,7 +3,7 @@
 This is intentionally a *bridge*, not the long-term architecture. It
 lets the current Home Assistant / ESPHome "Start Voice Assistant"
 button and voice-assistant pipeline drive Otto Voice during migration,
-while Otto Voice keeps ownership of AU, OpenClaw routing, TTS, and cast
+while Otto Voice keeps ownership of AU, agent routing, TTS, and cast
 playback.
 """
 from __future__ import annotations
@@ -41,7 +41,7 @@ class ESPHomeVoiceBridge:
 
     The ESP device still owns the trigger/start handshake and streams
     microphone audio over UDP, but Otto Voice takes over capture,
-    understanding, OpenClaw routing, and playback.
+    understanding, agent routing, and playback.
     """
 
     def __init__(

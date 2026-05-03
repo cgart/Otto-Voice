@@ -12,9 +12,9 @@
         "title": "Otto Voice — configuration",
         "description": "Backends, secrets and defaults are pushed to the server. Secrets are stored privately in HA and never exposed as entities.",
         "data": {
-          "openclaw_base_url": "OpenClaw base URL",
-          "openclaw_gateway_token": "OpenClaw gateway token",
-          "openclaw_session_key": "OpenClaw session key",
+          "gateway_base_url": "Gateway base URL",
+          "gateway_token": "Gateway token",
+          "gateway_session_key": "Gateway session key",
           "audio_understanding_backend": "Audio understanding backend",
           "speech_synthesis_backend": "Speech synthesis backend",
           "gemini_api_key": "Gemini API key",
@@ -35,9 +35,9 @@
       "init": {
         "title": "Otto Voice — reconfigure",
         "data": {
-          "openclaw_base_url": "OpenClaw base URL",
-          "openclaw_gateway_token": "OpenClaw gateway token",
-          "openclaw_session_key": "OpenClaw session key",
+          "gateway_base_url": "Gateway base URL",
+          "gateway_token": "Gateway token",
+          "gateway_session_key": "Gateway session key",
           "audio_understanding_backend": "Audio understanding backend",
           "speech_synthesis_backend": "Speech synthesis backend",
           "gemini_api_key": "Gemini API key",

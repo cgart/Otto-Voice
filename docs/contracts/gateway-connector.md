@@ -14,9 +14,16 @@ runtime by `openclaw.gateway_provider`:
   `model` + `messages` payload with bearer auth and a single
   session-key header.
 
-The package and class names retain the historical `OpenClaw` prefix to
-keep import sites stable; the connector is provider-agnostic and is
-sometimes referred to as the "gateway connector".
+The connector is provider-agnostic. The Python package lives at
+`otto_voice.orchestration.backends.gateway`, with provider-specific
+request shapes split into separate modules
+(`gateway/openclaw.py`, `gateway/hermes.py`); shared dispatch,
+response parsing, and the `[VOICE_INTERCOM_INSTRUCTION:]` block live
+in `gateway/connector.py`.
+
+Throughout this document the term **agent backend** refers to the LLM
+that ultimately consumes the voice turn — independent of which
+provider sits in front of it.
 
 ## Interface (Python)
 
@@ -25,18 +32,18 @@ class VoiceEvent(BaseModel):
     text: str                    # the human-readable phrasing for OpenClaw
     metadata: dict[str, Any]     # structured extras
 
-class OpenClawReply(BaseModel):
+class GatewayReply(BaseModel):
     text: str                    # the speakable reply, with all in-band markers stripped
     conversation_continue: bool  # True iff the raw reply contained [VOICE_CONTINUE]
 
-class OpenClawConnector(Protocol):
+class GatewayConnector(Protocol):
     async def submit_voice_event(
         self,
         session_key: str,
         voice_event: VoiceEvent,
         *,
         budget_ms: int = 12000,
-    ) -> OpenClawReply: ...
+    ) -> GatewayReply: ...
 ```
 
 Returns the final reply (text + flags), or raises.
@@ -173,12 +180,12 @@ contract on the receiving side.
 
 ## Errors
 
-- `OpenClawTimeout` — call exceeded budget.
-- `OpenClawAuthError` — 401/403.
-- `OpenClawSessionError` — 404/409 for missing or unusable target session.
-- `OpenClawError(code, detail)` — generic 4xx/5xx.
+- `GatewayTimeout` — call exceeded budget.
+- `GatewayAuthError` — 401/403.
+- `GatewaySessionError` — 404/409 for missing or unusable target session.
+- `GatewayError(code, detail)` — generic 4xx/5xx.
 
 ## Testability
 
-- `FakeOpenClawConnector` for unit tests; scripted reply per session_key.
+- `FakeGatewayConnector` for unit tests; scripted reply per session_key.
 - Contract tests serialize/deserialize against canonical fixture JSONs.

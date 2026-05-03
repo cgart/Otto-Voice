@@ -20,7 +20,7 @@ from .media_server.playback import ChromecastPlayer
 from .orchestration.backends.audio_understanding.gemini import (
     GeminiAudioUnderstandingBackend,
 )
-from .orchestration.backends.openclaw import OpenClawHttpConnector
+from .orchestration.backends.gateway import GatewayHttpConnector
 from .orchestration.esphome_bridge import ESPHomeVoiceBridge
 from .orchestration.orchestrator import Orchestrator
 
@@ -122,14 +122,14 @@ class App:
         try:
             au = _build_au_backend(cfg)
             tts = _build_tts_backend(cfg)
-            openclaw = OpenClawHttpConnector(
-                base_url=cfg.openclaw.base_url,
-                gateway_token=cfg.openclaw.gateway_token,
-                agent_target=cfg.openclaw.agent_target,
-                message_channel=cfg.openclaw.message_channel,
-                backend_model_override=cfg.openclaw.backend_model_override,
+            gateway = GatewayHttpConnector(
+                base_url=cfg.gateway.base_url,
+                gateway_token=cfg.gateway.gateway_token,
+                agent_target=cfg.gateway.agent_target,
+                message_channel=cfg.gateway.message_channel,
+                backend_model_override=cfg.gateway.backend_model_override,
                 conversation_enabled=cfg.conversation.enabled,
-                gateway_provider=cfg.openclaw.gateway_provider,
+                gateway_provider=cfg.gateway.gateway_provider,
             )
         except Exception as e:
             self.state.set_configured(False, degraded=True)
@@ -149,7 +149,7 @@ class App:
             config=cfg,
             wake_engine_factory=wake_factory,
             au_backend=au,
-            openclaw=openclaw,
+            gateway=gateway,
             tts=tts,
             media=self.media,
             player=self.player,
@@ -179,7 +179,7 @@ class App:
     async def _on_test_announcement(self, text: str) -> None:
         if self._orch is None:
             return
-        # Direct path: synth + play, bypassing AU + OpenClaw.
+        # Direct path: synth + play, bypassing AU + agent gateway.
         from .media_server.backends.tts import TtsRequest
         try:
             tts = await self._orch._tts.synthesize(  # type: ignore[reportPrivateUsage]

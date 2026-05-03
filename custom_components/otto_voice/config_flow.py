@@ -25,12 +25,12 @@ from .const import (
     CONF_ELEVENLABS_KEY,
     CONF_ELEVENLABS_VOICE,
     CONF_GEMINI_KEY,
-    CONF_OPENCLAW_AGENT_TARGET,
-    CONF_OPENCLAW_BASE_URL,
-    CONF_OPENCLAW_MESSAGE_CHANNEL,
-    CONF_OPENCLAW_MODEL_OVERRIDE,
-    CONF_OPENCLAW_SESSION,
-    CONF_OPENCLAW_TOKEN,
+    CONF_GATEWAY_AGENT_TARGET,
+    CONF_GATEWAY_BASE_URL,
+    CONF_GATEWAY_MESSAGE_CHANNEL,
+    CONF_GATEWAY_MODEL_OVERRIDE,
+    CONF_GATEWAY_SESSION,
+    CONF_GATEWAY_TOKEN,
     CONF_ROOM_NAME,
     CONF_TTS_BACKEND,
     DOMAIN,
@@ -50,12 +50,12 @@ def _settings_schema(devices: list[str] | None = None) -> vol.Schema:
     devices_options = devices or []
     return vol.Schema(
         {
-            vol.Required(CONF_OPENCLAW_BASE_URL): str,
-            vol.Required(CONF_OPENCLAW_TOKEN): _password(),
-            vol.Required(CONF_OPENCLAW_SESSION): _password(),
-            vol.Required(CONF_OPENCLAW_AGENT_TARGET, default="openclaw/default"): str,
-            vol.Required(CONF_OPENCLAW_MESSAGE_CHANNEL, default="telegram"): str,
-            vol.Optional(CONF_OPENCLAW_MODEL_OVERRIDE, default=""): str,
+            vol.Required(CONF_GATEWAY_BASE_URL): str,
+            vol.Required(CONF_GATEWAY_TOKEN): _password(),
+            vol.Required(CONF_GATEWAY_SESSION): _password(),
+            vol.Required(CONF_GATEWAY_AGENT_TARGET, default="openclaw/default"): str,
+            vol.Required(CONF_GATEWAY_MESSAGE_CHANNEL, default="telegram"): str,
+            vol.Optional(CONF_GATEWAY_MODEL_OVERRIDE, default=""): str,
             vol.Required(CONF_AU_BACKEND, default="gemini"): SelectSelector(
                 SelectSelectorConfig(options=AU_BACKENDS, mode=SelectSelectorMode.DROPDOWN)
             ),
@@ -137,12 +137,12 @@ class OttoVoiceOptionsFlow(config_entries.OptionsFlow):
             return self.async_create_entry(title="", data={})
         # Pre-fill with current values where possible.
         defaults = {
-            CONF_OPENCLAW_BASE_URL: self._entry.data.get(CONF_OPENCLAW_BASE_URL, ""),
-            CONF_OPENCLAW_TOKEN: self._entry.data.get(CONF_OPENCLAW_TOKEN, ""),
-            CONF_OPENCLAW_SESSION: self._entry.data.get(CONF_OPENCLAW_SESSION, ""),
-            CONF_OPENCLAW_AGENT_TARGET: self._entry.data.get(CONF_OPENCLAW_AGENT_TARGET, "openclaw/default"),
-            CONF_OPENCLAW_MESSAGE_CHANNEL: self._entry.data.get(CONF_OPENCLAW_MESSAGE_CHANNEL, "telegram"),
-            CONF_OPENCLAW_MODEL_OVERRIDE: self._entry.data.get(CONF_OPENCLAW_MODEL_OVERRIDE, ""),
+            CONF_GATEWAY_BASE_URL: self._entry.data.get(CONF_GATEWAY_BASE_URL, ""),
+            CONF_GATEWAY_TOKEN: self._entry.data.get(CONF_GATEWAY_TOKEN, ""),
+            CONF_GATEWAY_SESSION: self._entry.data.get(CONF_GATEWAY_SESSION, ""),
+            CONF_GATEWAY_AGENT_TARGET: self._entry.data.get(CONF_GATEWAY_AGENT_TARGET, "openclaw/default"),
+            CONF_GATEWAY_MESSAGE_CHANNEL: self._entry.data.get(CONF_GATEWAY_MESSAGE_CHANNEL, "telegram"),
+            CONF_GATEWAY_MODEL_OVERRIDE: self._entry.data.get(CONF_GATEWAY_MODEL_OVERRIDE, ""),
             CONF_AU_BACKEND: self._entry.data.get(CONF_AU_BACKEND, "gemini"),
             CONF_TTS_BACKEND: self._entry.data.get(CONF_TTS_BACKEND, "elevenlabs"),
             CONF_GEMINI_KEY: self._entry.data.get(CONF_GEMINI_KEY, ""),

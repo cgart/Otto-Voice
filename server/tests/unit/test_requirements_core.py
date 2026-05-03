@@ -80,7 +80,7 @@ def test_core_public_api_exports():
         IngestConfig,
         IngestServer,
         ManualProfileSelector,
-        OpenClawConfig,
+        GatewayConfig,
         PiperTtsConfig,
         PlaybackConfig,
         PlaybackEvent,
@@ -110,7 +110,7 @@ def test_core_public_api_exports():
 def test_runtime_config_top_level_sections():
     """@req CORE-R10: RuntimeConfig carries exactly the required sections."""
     fields = set(RuntimeConfig.model_fields.keys())
-    for section in ("openclaw", "audio_understanding", "tts", "playback", "audio", "wakeword", "room"):
+    for section in ("gateway", "audio_understanding", "tts", "playback", "audio", "wakeword", "room", "conversation"):
         assert section in fields, section
 
 
@@ -122,7 +122,7 @@ def test_runtime_config_top_level_sections():
 def _min_config_payload(**extra):
     """Minimum valid RuntimeConfig payload with optional extra fields."""
     base = {
-        "openclaw": {"base_url": "http://x", "gateway_token": "t", "session_key": "s"},
+        "gateway": {"base_url": "http://x", "gateway_token": "t", "session_key": "s"},
         "audio_understanding": {"backend": "gemini", "gemini": {"api_key": "k"}},
         "tts": {"backend": "elevenlabs", "elevenlabs": {"api_key": "k", "voice_id": "v"}},
     }
