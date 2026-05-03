@@ -608,9 +608,9 @@ def test_connector_returns_openclaw_reply():
 
 
 def test_envelope_documents_voice_continue_marker():
-    """@req CONV-R42: outbound envelope mentions [VOICE_CONTINUE]."""
+    """@req CONV-R42: OpenClaw-provider envelope mentions [VOICE_CONTINUE]."""
     conn = _make_conn()
-    body = conn._build_request(VoiceEvent(text="hello"))  # noqa: SLF001
+    body = conn._build_openclaw_body(VoiceEvent(text="hello"))  # noqa: SLF001
     content = body["messages"][0]["content"]
     assert VOICE_CONTINUE_MARKER in content
 

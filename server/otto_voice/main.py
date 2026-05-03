@@ -129,6 +129,7 @@ class App:
                 message_channel=cfg.openclaw.message_channel,
                 backend_model_override=cfg.openclaw.backend_model_override,
                 conversation_enabled=cfg.conversation.enabled,
+                gateway_provider=cfg.openclaw.gateway_provider,
             )
         except Exception as e:
             self.state.set_configured(False, degraded=True)

@@ -1,11 +1,22 @@
-# Contract: OpenClaw connector
+# Contract: Gateway connector (OpenClaw / Hermes)
 
 Spec reference: §3.3, §10.
 
-This implementation targets the documented OpenClaw Gateway
-OpenAI-compatible HTTP API so Otto Voice can route interpreted voice
-turns into an already-existing OpenClaw session with the same behavior
-as the current local voice-intercom flow.
+The connector talks to one of two upstream gateways, selected at
+runtime by `openclaw.gateway_provider`:
+
+- **`"openclaw"`** (default, legacy) — the documented OpenClaw Gateway
+  OpenAI-compatible HTTP API. Voice turns are routed into an
+  already-existing OpenClaw session with the same behavior as the
+  current local voice-intercom flow.
+- **`"hermes"`** — the Hermes Gateway, also OpenAI-compatible but
+  with a simpler header surface and no in-band envelope: just a
+  `model` + `messages` payload with bearer auth and a single
+  session-key header.
+
+The package and class names retain the historical `OpenClaw` prefix to
+keep import sites stable; the connector is provider-agnostic and is
+sometimes referred to as the "gateway connector".
 
 ## Interface (Python)
 
@@ -30,7 +41,7 @@ class OpenClawConnector(Protocol):
 
 Returns the final reply (text + flags), or raises.
 
-## HTTP wire format
+## HTTP wire format — `gateway_provider: "openclaw"`
 
 Request:
 ```
@@ -47,11 +58,15 @@ Content-Type: application/json
   "messages": [
     {
       "role": "user",
-      "content": "[VOICE_INTERCOM_API] [Alex via voice, tone: casual, background: quiet, scene: kitchen]: what time is dinner?\n\n[VOICE_INTERCOM_INSTRUCTION: This message arrived via the voice intercom HTTP API. Return your reply as plain text ONLY. Do NOT call speak.py, do NOT use exec tools for TTS, do NOT reply with NO_REPLY. The voice intercom system handles TTS playback independently. Just answer the person directly.]"
+      "content": "[VOICE_INTERCOM_API] [Alex via voice, tone: casual, background: quiet, scene: kitchen]: what time is dinner?\n\n[VOICE_INTERCOM_INSTRUCTION: This message arrived via the voice intercom HTTP API. Return your reply as plain text ONLY. Do NOT call speak.py, do NOT use exec tools for TTS, do NOT reply with NO_REPLY. The voice intercom system handles TTS playback independently. Just answer the person directly. ... [VOICE_CONTINUE] ...]"
     }
   ]
 }
 ```
+
+The body's `model` field uses `agent_target` from the configuration,
+NOT `backend_model_override`. The override is sent as the optional
+`x-openclaw-model` header when configured.
 
 Response (200):
 ```json
@@ -68,8 +83,45 @@ Response (200):
 }
 ```
 
-This is the preferred contract because it matches the public Gateway
-docs and preserves explicit session routing via the session-key header.
+## HTTP wire format — `gateway_provider: "hermes"`
+
+Request:
+```
+POST {base_url}/v1/chat/completions
+Authorization: Bearer {gateway_token}
+x-hermes-session-key: {session_key}
+Content-Type: application/json
+```
+```json
+{
+  "model": "google/gemini-2.5-pro",
+  "messages": [
+    {
+      "role": "user",
+      "content": "[Alex via voice, tone: casual, background: quiet, scene: kitchen]: what time is dinner?"
+    }
+  ]
+}
+```
+
+Differences from the OpenClaw shape:
+
+- `x-hermes-session-key` instead of `x-openclaw-session-key`.
+- No `x-openclaw-message-channel`. `message_channel` is still present
+  in the configuration model (the field is shared) but the connector
+  ignores it for Hermes.
+- No `x-openclaw-model`. The model name goes in the body's `model`
+  field instead, where it is sourced from `backend_model_override`.
+  This field is required for Hermes; it is reported via
+  `RuntimeConfig.required_secrets()` when missing.
+- The body's `content` is the raw `voice_event.text` only — no
+  `[VOICE_INTERCOM_API]` prefix, no `[VOICE_INTERCOM_INSTRUCTION:]`
+  block. Any system-level prompting (including the
+  `[VOICE_CONTINUE]` protocol if conversation mode is desired) is
+  the responsibility of the Hermes deployment, not the voice server.
+
+Response (200): same OpenAI-compatible shape as OpenClaw. The
+connector's response-parsing path is identical for both providers.
 
 ## Voice event builder (spec §10.4)
 

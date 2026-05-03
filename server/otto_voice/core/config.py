@@ -15,11 +15,12 @@ from pydantic import BaseModel, Field, ValidationError
 
 
 class OpenClawConfig(BaseModel):
+    gateway_provider: Literal["openclaw", "hermes"] = "openclaw"
     base_url: str
     gateway_token: str
     session_key: str
     agent_target: str = "openclaw/default"
-    message_channel: str = "telegram"
+    message_channel: str | None = "telegram"
     backend_model_override: str | None = None
 
 
@@ -124,6 +125,14 @@ class RuntimeConfig(BaseModel):
             missing.append("openclaw.gateway_token")
         if not self.openclaw.session_key:
             missing.append("openclaw.session_key")
+        # Hermes uses the body `model` field sourced from
+        # backend_model_override; when the Hermes provider is selected
+        # the override is required.
+        if (
+            self.openclaw.gateway_provider == "hermes"
+            and not self.openclaw.backend_model_override
+        ):
+            missing.append("openclaw.backend_model_override")
         return missing
 
 

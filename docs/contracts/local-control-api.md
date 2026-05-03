@@ -21,6 +21,7 @@ Body: full effective configuration.
 ```json
 {
   "openclaw": {
+    "gateway_provider": "openclaw",
     "base_url": "https://openclaw.example",
     "gateway_token": "...",
     "session_key": "...",

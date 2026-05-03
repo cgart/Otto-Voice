@@ -78,9 +78,10 @@ class OpenClawHttpConnector:
         gateway_token: str,
         *,
         agent_target: str = "openclaw/default",
-        message_channel: str = "telegram",
+        message_channel: str | None = "telegram",
         backend_model_override: str | None = None,
         conversation_enabled: bool = True,
+        gateway_provider: str = "openclaw",
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._token = gateway_token
@@ -88,6 +89,11 @@ class OpenClawHttpConnector:
         self._message_channel = message_channel
         self._backend_model_override = backend_model_override
         self._conversation_enabled = conversation_enabled
+        self._gateway_provider = gateway_provider
+
+    @property
+    def gateway_provider(self) -> str:
+        return self._gateway_provider
 
     async def submit_voice_event(
         self,
@@ -97,16 +103,15 @@ class OpenClawHttpConnector:
         budget_ms: int = 12000,
     ) -> OpenClawReply:
         url = f"{self._base_url}/v1/chat/completions"
-        body = self._build_request(voice_event)
+        # Pydantic Literal["openclaw", "hermes"] on OpenClawConfig.gateway_provider
+        # guarantees one of these two branches is taken; no else fallthrough exists.
+        if self._gateway_provider == "openclaw":
+            headers = self._build_openclaw_headers(session_key)
+            body = self._build_openclaw_body(voice_event)
+        elif self._gateway_provider == "hermes":  # pragma: no branch
+            headers = self._build_hermes_headers(session_key)
+            body = self._build_hermes_body(voice_event)
         timeout = aiohttp.ClientTimeout(total=budget_ms / 1000.0)
-        headers = {
-            "Authorization": f"Bearer {self._token}",
-            "Content-Type": "application/json",
-            "x-openclaw-session-key": session_key,
-            "x-openclaw-message-channel": self._message_channel,
-        }
-        if self._backend_model_override:
-            headers["x-openclaw-model"] = self._backend_model_override
         try:
             async with aiohttp.ClientSession(timeout=timeout) as session:
                 async with session.post(
@@ -128,7 +133,20 @@ class OpenClawHttpConnector:
         except aiohttp.ClientError as e:
             raise OpenClawError("TRANSPORT", str(e)) from e
 
-    def _build_request(self, voice_event: VoiceEvent) -> dict:
+    # --- OpenClaw provider ----------------------------------------------
+
+    def _build_openclaw_headers(self, session_key: str) -> dict[str, str]:
+        headers = {
+            "Authorization": f"Bearer {self._token}",
+            "Content-Type": "application/json",
+            "x-openclaw-session-key": session_key,
+            "x-openclaw-message-channel": self._message_channel or "",
+        }
+        if self._backend_model_override:
+            headers["x-openclaw-model"] = self._backend_model_override
+        return headers
+
+    def _build_openclaw_body(self, voice_event: VoiceEvent) -> dict:
         content = (
             f"[VOICE_INTERCOM_API] {voice_event.text}\n\n"
             "[VOICE_INTERCOM_INSTRUCTION: This message arrived via the voice intercom HTTP API. "
@@ -145,6 +163,26 @@ class OpenClawHttpConnector:
                 {
                     "role": "user",
                     "content": content,
+                }
+            ],
+        }
+
+    # --- Hermes provider ------------------------------------------------
+
+    def _build_hermes_headers(self, session_key: str) -> dict[str, str]:
+        return {
+            "Authorization": f"Bearer {self._token}",
+            "Content-Type": "application/json",
+            "x-hermes-session-key": session_key,
+        }
+
+    def _build_hermes_body(self, voice_event: VoiceEvent) -> dict:
+        return {
+            "model": self._backend_model_override or "",
+            "messages": [
+                {
+                    "role": "user",
+                    "content": voice_event.text,
                 }
             ],
         }

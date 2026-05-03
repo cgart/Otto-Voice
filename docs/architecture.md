@@ -166,24 +166,36 @@ of cast devices working on the LAN — see `docs/deployment.md`.
 - Output schema: 9 required fields per spec §9.2. JSON-validated.
 - See `docs/contracts/audio-understanding-backend.md`.
 
-### 4.4 OpenClaw connector
+### 4.4 Gateway connector (OpenClaw / Hermes)
 
 - Interface: `async def submit_voice_event(session_key, voice_event, *, budget_ms=12000) -> OpenClawReply`
   where `OpenClawReply(text: str, conversation_continue: bool)`.
-- HTTP `POST {base_url}/v1/chat/completions`.
-- Bearer auth, explicit session routing via `x-openclaw-session-key`,
-  synthetic channel context via `x-openclaw-message-channel`, optional
-  backend model override via `x-openclaw-model`.
-- The adapter wraps the voice event in a `[VOICE_INTERCOM_API]` envelope
-  so the receiving OpenClaw session treats it the same way as the
-  already-working local voice intercom flow. The envelope also
-  documents the `[VOICE_CONTINUE]` marker the LLM may emit to keep
-  the microphone open for one more turn (conversation mode).
+- HTTP `POST {base_url}/v1/chat/completions` for either provider.
+- The active provider is selected by `openclaw.gateway_provider`:
+  - `"openclaw"` (default, legacy): bearer auth, session routing via
+    `x-openclaw-session-key`, channel context via
+    `x-openclaw-message-channel`, optional model override via
+    `x-openclaw-model`. The body wraps `voice_event.text` in a
+    `[VOICE_INTERCOM_API]` envelope and appends a
+    `[VOICE_INTERCOM_INSTRUCTION:]` block — including the
+    `[VOICE_CONTINUE]` protocol — so the receiving OpenClaw session
+    behaves like the local voice intercom flow.
+  - `"hermes"`: bearer auth, session routing via
+    `x-hermes-session-key`, no `x-openclaw-*` headers. The body is
+    a plain OpenAI-compatible payload `{"model":
+    "<backend_model_override>", "messages": [{"role": "user",
+    "content": "<voice_event.text>"}]}`. No envelope, no
+    instruction block — the Hermes deployment owns its own system
+    prompting.
+- Response parsing and error handling are shared between providers
+  (OpenAI-compatible response shape, same exception hierarchy).
 - The connector strips `[VOICE_CONTINUE]` from the reply text before
   returning, and sets `conversation_continue=True` whenever the
   marker is observed. See `docs/state-machine.md §Conversation mode`.
-- Kept in a single adapter file so the wire format can still be swapped
-  later without changes elsewhere.
+- Kept in a single adapter file (`backends/openclaw/connector.py`) so
+  the wire format can still be swapped later without changes
+  elsewhere; the historical `openclaw` package name is retained to
+  keep import sites stable.
 - See `docs/contracts/openclaw-connector.md`.
 
 ### 4.5 TTS backend

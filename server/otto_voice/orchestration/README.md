@@ -306,42 +306,60 @@ Implements `docs/contracts/audio-understanding-backend.md`.
   `BackendError("MISSING_SDK", ...)`; an empty response shall raise
   `BackendError("EMPTY", ...)`.
 
-### OpenClaw connector contract (`backends/openclaw/`)
+### Gateway connector contract (`backends/openclaw/`)
 
-Implements `docs/contracts/openclaw-connector.md`.
+Implements `docs/contracts/openclaw-connector.md`. The connector talks
+to one of two upstream gateways selected by
+`openclaw.gateway_provider`:
+
+- `"openclaw"` (default, legacy) — the documented OpenClaw Gateway
+  OpenAI-compatible HTTP API.
+- `"hermes"` — the Hermes Gateway, also OpenAI-compatible but with a
+  simpler header surface and no in-band envelope.
+
+The package and class names retain the historical `OpenClaw` prefix to
+keep import sites stable; the connector is provider-agnostic.
 
 - **ORCH-R60** `VoiceEvent` shall be a Pydantic model with `text:
   str` and `metadata: dict[str, Any]`.
 - **ORCH-R61** `OpenClawConnector` shall be an async Protocol with
   `submit_voice_event(session_key, voice_event, *, budget_ms=12000)
-  -> str` returning the assistant's plain-text reply.
+  -> OpenClawReply` returning a structured reply (CONV-R40).
+  The Protocol is provider-agnostic; concrete implementations
+  dispatch on `gateway_provider`.
 - **ORCH-R62** `OpenClawHttpConnector` shall `POST` to
-  `{base_url}/v1/chat/completions` with headers:
+  `{base_url}/v1/chat/completions` for *both* providers. Headers
+  and body are provider-specific (ORCH-R63 / ORCH-R67); response
+  parsing and error handling are shared (ORCH-R64 / ORCH-R65).
+- **ORCH-R63** When `gateway_provider == "openclaw"` the request
+  shall include headers:
    - `Authorization: Bearer <gateway_token>`,
    - `x-openclaw-session-key: <session_key>` (per-call session
-     routing — the *single* dynamic header),
+     routing — the dynamic header),
    - `x-openclaw-message-channel: <message_channel>` (default
      `telegram`),
    - `x-openclaw-model: <override>` only when configured.
-- **ORCH-R63** The request body shall be the OpenAI-compatible
-  shape `{"model": agent_target, "messages": [{"role":"user",
+  The body shall follow the OpenAI-compatible shape
+  `{"model": agent_target, "messages": [{"role":"user",
   "content": "<envelope>"}]}` where `<envelope>` is the literal
   prefix `[VOICE_INTERCOM_API] ` followed by `voice_event.text`,
   followed by the documented `[VOICE_INTERCOM_INSTRUCTION: …]`
-  block instructing the receiving session to return plain text and
-  not invoke local TTS.
-- **ORCH-R64** Response handling: HTTP `401/403` shall raise
-  `OpenClawAuthError`; `404/409` shall raise
-  `OpenClawSessionError`; other `>= 400` shall raise
-  `OpenClawError("HTTP_<status>", body[:300])`. A timeout (asyncio
-  or aiohttp) shall raise `OpenClawTimeout`. Transport errors shall
-  raise `OpenClawError("TRANSPORT", ...)`.
-- **ORCH-R65** On HTTP 200, the connector shall extract
-  `payload["choices"][0]["message"]["content"]`, validate it is a
-  string, strip any leading `[[reply_to_…]]` artifact (as the
-  OpenClaw runtime occasionally emits), and return the trimmed
-  result. Missing/non-string content (including an empty `choices`
-  list) shall raise `OpenClawError("BAD_RESPONSE", ...)`.
+  block instructing the receiving session to return plain text,
+  not invoke local TTS, and how to use `[VOICE_CONTINUE]` to keep
+  the microphone open (CONV-R42).
+- **ORCH-R64** Response handling shall be identical for both
+  providers: HTTP `401/403` shall raise `OpenClawAuthError`;
+  `404/409` shall raise `OpenClawSessionError`; other `>= 400`
+  shall raise `OpenClawError("HTTP_<status>", body[:300])`. A
+  timeout (asyncio or aiohttp) shall raise `OpenClawTimeout`.
+  Transport errors shall raise `OpenClawError("TRANSPORT", ...)`.
+- **ORCH-R65** On HTTP 200, regardless of provider, the connector
+  shall extract `payload["choices"][0]["message"]["content"]`,
+  validate it is a string, strip any leading `[[reply_to_…]]`
+  artifact, then run the conversation-marker pipeline (CONV-R10..R13,
+  CONV-R51) and return an `OpenClawReply`. Missing/non-string
+  content (including an empty `choices` list) shall raise
+  `OpenClawError("BAD_RESPONSE", ...)`.
 - **ORCH-R66** `build_voice_event(au, room, when)` shall produce a
   `VoiceEvent` whose:
    - `text` follows the template
@@ -355,7 +373,31 @@ Implements `docs/contracts/openclaw-connector.md`.
      transcript, room_id, room_name, captured_at` (ISO-8601). The
      orchestrator does not currently send metadata over the wire,
      but ORCH-R66 locks the in-process shape so a richer connector
-     can use it without touching the builder.
+     can use it without touching the builder. Both providers
+     receive the same `voice_event.text`; only the body wrapping
+     differs (ORCH-R63 vs ORCH-R67).
+- **ORCH-R67** When `gateway_provider == "hermes"` the request
+  shall include headers:
+   - `Authorization: Bearer <gateway_token>`,
+   - `x-hermes-session-key: <session_key>`,
+   - `Content-Type: application/json`.
+  No `x-openclaw-*` header shall be sent. `message_channel` is
+  ignored (the Hermes Gateway does not consume it).
+- **ORCH-R68** When `gateway_provider == "hermes"` the request body
+  shall be `{"model": "<backend_model_override>", "messages":
+  [{"role":"user", "content": "<voice_event.text>"}]}`. The
+  `backend_model_override` field is required for Hermes and shall
+  appear in `RuntimeConfig.required_secrets()` when missing
+  (CORE-R14). Unlike OpenClaw, no `[VOICE_INTERCOM_API]` prefix or
+  `[VOICE_INTERCOM_INSTRUCTION:]` block shall be added — the
+  Hermes deployment is responsible for any system-level prompting
+  (including the `[VOICE_CONTINUE]` protocol if the deployment
+  wishes to expose conversation mode).
+- **ORCH-R69** The connector shall reuse the same `_parse_response`
+  logic for both providers. The `[VOICE_CONTINUE]` marker detection
+  and stripping (CONV-R10..R13, CONV-R51) shall apply uniformly:
+  any provider whose LLM emits the marker triggers conversation
+  mode in the orchestrator.
 
 ### Turn signal sink (`TurnSignalSink`)
 
