@@ -104,10 +104,11 @@ class _OC:
         self.events: list[VoiceEvent] = []
 
     async def submit_voice_event(self, session_key, voice_event, *, budget_ms=12000):
+        from otto_voice.orchestration.backends.openclaw import OpenClawReply
         self.events.append(voice_event)
         if isinstance(self.reply, Exception):
             raise self.reply
-        return self.reply
+        return OpenClawReply(text=self.reply, conversation_continue=False)
 
 
 class _TTS:

@@ -33,6 +33,7 @@ from .backends.audio_understanding import (
 from .backends.openclaw import (
     OpenClawConnector,
     OpenClawError,
+    OpenClawReply,
     RoomContext,
     build_voice_event,
 )
@@ -69,6 +70,7 @@ class Orchestrator:
         player: Player,
         profile_selector: ProfileSelector | None = None,
         signal_sink: TurnSignalSink | None = None,
+        conversation_broadcaster=None,   # callable: (phase: str, depth: int) -> None
     ) -> None:
         self._state = state
         self._config = config
@@ -80,6 +82,7 @@ class Orchestrator:
         self._player = player
         self._profiles = profile_selector or ManualProfileSelector()
         self._signals = signal_sink
+        self._broadcast_conversation = conversation_broadcaster
 
         # Per-satellite resources (v1: max one).
         self._ring: dict[str, RingBuffer] = {}
@@ -88,6 +91,10 @@ class Orchestrator:
         self._capture: CaptureSession | None = None
         self._capture_satellite: str | None = None
         self._capture_wake_triggered: bool = False
+        # Tracks whether the current capture session is a conversation
+        # follow-up, so `_finalize_capture` can apply the soft-end
+        # semantics required by CONV-R33 when the user stays silent.
+        self._capture_is_conversation_followup: bool = False
 
         # In-process events.
         self._wake_q: asyncio.Queue[WakeEvent] = asyncio.Queue(maxsize=8)
@@ -213,10 +220,22 @@ class Orchestrator:
             return
         status, clip = self._capture.seal()
         self._capture = None
-        sat = self._capture_satellite
         self._capture_satellite = None
         self._capture_wake_triggered = False
+        was_followup = self._capture_is_conversation_followup
+        self._capture_is_conversation_followup = False
         if status == CaptureResult.TOO_SHORT or clip is None:
+            if was_followup:
+                # CONV-R33: conversation follow-up that yielded no speech
+                # is the natural end of the chain, not a fault.
+                await self._notify_turn_finished()
+                self._state.transition(
+                    RuntimeState.ERROR, reason="conversation_too_short"
+                )
+                self._state.transition(RuntimeState.IDLE)
+                self._broadcast_conversation_event("end", 0)
+                await self._force_idle_reset()
+                return
             await self._notify_error("capture_too_short")
             self._state.transition(RuntimeState.ERROR, reason="capture_too_short")
             self._state.transition(RuntimeState.IDLE)
@@ -227,11 +246,23 @@ class Orchestrator:
         await self._process_clip(clip)
 
     def _fail_capture(self, reason: str) -> None:
+        was_followup = self._capture_is_conversation_followup
         self._capture = None
         self._capture_satellite = None
         self._capture_wake_triggered = False
+        self._capture_is_conversation_followup = False
         self._state.transition(RuntimeState.ERROR, reason=reason)
         self._state.transition(RuntimeState.IDLE)
+        if was_followup:
+            self._broadcast_conversation_event("end", 0)
+
+    def _broadcast_conversation_event(self, phase: str, depth: int) -> None:
+        if self._broadcast_conversation is None:
+            return
+        try:
+            self._broadcast_conversation(phase, depth)
+        except Exception:  # pragma: no cover - broadcaster owns its errors
+            pass
 
     async def _notify_processing_started(self) -> None:
         if self._signals is not None:
@@ -305,9 +336,16 @@ class Orchestrator:
             await self._force_idle_reset()
             return
 
-        await self._respond(reply, au)
+        await self._respond(reply, au, satellite_id=clip.satellite_id)
 
-    async def _respond(self, reply_text: str, au: AudioUnderstanding) -> None:
+    async def _respond(
+        self,
+        reply: OpenClawReply,
+        au: AudioUnderstanding,
+        *,
+        satellite_id: str,
+    ) -> None:
+        reply_text = reply.text
         if not reply_text or "NO_REPLY" in reply_text:
             # Soft-end: OpenClaw declined to respond. Close the turn
             # cleanly (notify_turn_finished, not _error) but route the
@@ -361,9 +399,95 @@ class Orchestrator:
         await self._notify_turn_finished()
         self._state.transition(RuntimeState.COOLDOWN)
         await asyncio.sleep(self._config.playback.cooldown_seconds)
+        await self._after_cooldown(
+            satellite_id=satellite_id,
+            conversation_continue=reply.conversation_continue,
+        )
+
+    async def _after_cooldown(
+        self, *, satellite_id: str, conversation_continue: bool
+    ) -> None:
+        """Branch the post-cooldown path on conversation mode (CONV-R30).
+
+        The default route is COOLDOWN → IDLE with `force_block` on the
+        wake gate. The conversation-continue route opens a fresh
+        capture session for the same satellite without going through
+        IDLE, bypassing the wake-word detector.
+        """
+        depth = self._state.conversation_depth
+        if (
+            conversation_continue
+            and self._config.conversation.enabled
+            and not self._state.snapshot().muted
+            and self._state.snapshot().satellite_connected
+            and depth + 1 <= self._config.conversation.max_consecutive_turns
+        ):
+            log.info("conversation continue (depth=%d→%d)", depth, depth + 1)
+            await self._begin_conversation_followup(satellite_id)
+            return
+        # Chain ends (or never started). Force-block tail audio,
+        # broadcast end if we were in a chain, transition to IDLE.
         self._cooldown.force_block()
+        chain_was_active = depth > 0
+        if (
+            conversation_continue
+            and self._config.conversation.enabled
+            and depth + 1 > self._config.conversation.max_consecutive_turns
+        ):
+            log.info(
+                "conversation chain limit reached (depth=%d, max=%d)",
+                depth,
+                self._config.conversation.max_consecutive_turns,
+            )
+        elif conversation_continue and self._state.snapshot().muted:
+            log.info("conversation suppressed (muted)")
+        elif (
+            conversation_continue
+            and not self._state.snapshot().satellite_connected
+        ):
+            log.info("conversation suppressed (satellite_disconnected)")
         self._state.transition(RuntimeState.IDLE)
+        if chain_was_active:
+            self._broadcast_conversation_event("end", 0)
         await self._force_idle_reset()
+
+    async def _begin_conversation_followup(self, satellite_id: str) -> None:
+        """Open a fresh capture for the same satellite without a wake.
+
+        Called from `_after_cooldown` when the LLM has signalled
+        conversation continuation. Uses zero-byte prebuffer (no wake
+        event preceded it) and `wake_triggered=True` so the bridge
+        re-flashes the listening LEDs (CONV-R60).
+        """
+        silence = SilenceDetector(
+            SilenceParams(
+                fixed_threshold=self._config.audio.silence.fixed_threshold,
+                speech_peak_threshold=self._config.audio.silence.speech_peak_threshold,
+                silence_ratio=self._config.audio.silence.silence_ratio,
+                silence_duration_ms=self._config.audio.silence.silence_duration_ms,
+                smoothing_alpha=self._config.audio.silence.smoothing_alpha,
+            )
+        )
+        self._capture = CaptureSession(
+            satellite_id=satellite_id,
+            room_id=self._config.room.id,
+            prebuffer=b"",
+            params=CaptureParams(
+                sample_rate_hz=16000,
+                min_speech_ms=self._config.audio.min_speech_ms,
+                max_utterance_seconds=self._config.audio.max_utterance_seconds,
+            ),
+            silence=silence,
+        )
+        self._capture_satellite = satellite_id
+        self._capture_wake_triggered = True
+        self._capture_is_conversation_followup = True
+        self._state.transition(RuntimeState.CAPTURING)
+        self._state.increment_conversation_depth()
+        new_depth = self._state.conversation_depth
+        if self._signals is not None:
+            await self._signals.notify_capture_started(wake_triggered=True)
+        self._broadcast_conversation_event("continue", new_depth)
 
     # --- helpers --------------------------------------------------------
 

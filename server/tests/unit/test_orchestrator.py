@@ -70,13 +70,15 @@ class FakeAU:
 
 
 class FakeOpenClaw:
-    def __init__(self, reply: str = "Sure thing.") -> None:
+    def __init__(self, reply: str = "Sure thing.", conversation_continue: bool = False) -> None:
         self.reply = reply
+        self.conversation_continue = conversation_continue
         self.events: list[VoiceEvent] = []
 
     async def submit_voice_event(self, session_key, voice_event, *, budget_ms=12000):
+        from otto_voice.orchestration.backends.openclaw import OpenClawReply
         self.events.append(voice_event)
-        return self.reply
+        return OpenClawReply(text=self.reply, conversation_continue=self.conversation_continue)
 
 
 class FakeTts:

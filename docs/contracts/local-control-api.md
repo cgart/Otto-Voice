@@ -58,7 +58,11 @@ Body: full effective configuration.
     "confidence_threshold": 0.5,
     "cooldown_seconds": 2.0
   },
-  "room": { "id": "living_room", "name": "Living Room" }
+  "room": { "id": "living_room", "name": "Living Room" },
+  "conversation": {
+    "enabled": true,
+    "max_consecutive_turns": 8
+  }
 }
 ```
 Server validates → persists → transitions toward `IDLE`.
@@ -96,9 +100,17 @@ Server pushes JSON events:
 - `{"type":"wake","payload":{"phrase":"ok_nabu","confidence":0.91,"timestamp":"..."}}`
 - `{"type":"transcript","payload":{"transcript":"...","speaker":"...","scene":"..."}}`
 - `{"type":"playback","payload":{"phase":"start"|"end"|"fail"}}`
+- `{"type":"conversation","payload":{"phase":"continue"|"end","depth":<int>}}`
+  emitted when the orchestrator opens a follow-up conversation turn
+  (`phase="continue"`, `depth = new conversation_depth`) or when a
+  multi-turn chain finishes (`phase="end"`, `depth = 0`). See
+  `docs/state-machine.md §Conversation mode`.
 - `{"type":"error","payload":{"code":"...","detail":"..."}}`
 
 HA coordinator subscribes once and updates entity states from these.
+
+The state snapshot pushed via `state` events also carries
+`conversation_depth: int` (0 when no chain is in progress).
 
 ## HTTP status codes (semantics)
 
