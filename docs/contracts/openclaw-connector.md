@@ -114,11 +114,13 @@ Differences from the OpenClaw shape:
   field instead, where it is sourced from `backend_model_override`.
   This field is required for Hermes; it is reported via
   `RuntimeConfig.required_secrets()` when missing.
-- The body's `content` is the raw `voice_event.text` only — no
-  `[VOICE_INTERCOM_API]` prefix, no `[VOICE_INTERCOM_INSTRUCTION:]`
-  block. Any system-level prompting (including the
-  `[VOICE_CONTINUE]` protocol if conversation mode is desired) is
-  the responsibility of the Hermes deployment, not the voice server.
+- The body's `content` is `voice_event.text` followed by a shared
+  `[VOICE_INTERCOM_INSTRUCTION:]` block — same block as the OpenClaw
+  provider, just without the OpenClaw-specific
+  `[VOICE_INTERCOM_API]` prefix and without the OpenClaw-only
+  tool-restriction addendum. The shared instruction describes the
+  `[VOICE_CONTINUE]` protocol so conversation mode works for either
+  provider regardless of deployment-side system prompting.
 
 Response (200): same OpenAI-compatible shape as OpenClaw. The
 connector's response-parsing path is identical for both providers.

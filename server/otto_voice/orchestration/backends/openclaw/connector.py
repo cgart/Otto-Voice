@@ -133,6 +133,29 @@ class OpenClawHttpConnector:
         except aiohttp.ClientError as e:
             raise OpenClawError("TRANSPORT", str(e)) from e
 
+    # --- shared helpers -------------------------------------------------
+
+    @staticmethod
+    def _voice_intercom_instruction() -> str:
+        """Provider-agnostic instruction block (ORCH-R6A).
+
+        Tells the receiving agent how to behave on the voice channel:
+        plain-text reply, no agent-side TTS, and how to opt into
+        conversation mode via the `[VOICE_CONTINUE]` marker.
+        """
+        return (
+            "[VOICE_INTERCOM_INSTRUCTION: This message arrived via the "
+            "voice intercom HTTP API. Return your reply as plain text "
+            "ONLY. The voice intercom system handles TTS playback "
+            "independently — do not invoke your own TTS tools. Just "
+            "answer the person directly. "
+            "If you want the user to be able to keep talking without "
+            f"saying the wake word again, include the literal token "
+            f"{VOICE_CONTINUE_MARKER} anywhere in your reply; the voice "
+            "intercom will strip it before speaking and re-open the "
+            "microphone for one more turn.]"
+        )
+
     # --- OpenClaw provider ----------------------------------------------
 
     def _build_openclaw_headers(self, session_key: str) -> dict[str, str]:
@@ -147,15 +170,17 @@ class OpenClawHttpConnector:
         return headers
 
     def _build_openclaw_body(self, voice_event: VoiceEvent) -> dict:
+        instruction = self._voice_intercom_instruction()
+        # OpenClaw-specific addendum: forbid local OpenClaw TTS tools
+        # and the legacy NO_REPLY pattern that the OpenClaw runtime
+        # used to emit.
+        openclaw_addendum = (
+            "[VOICE_INTERCOM_OPENCLAW_NOTES: Do NOT call speak.py, do NOT "
+            "use exec tools for TTS, do NOT reply with NO_REPLY.]"
+        )
         content = (
             f"[VOICE_INTERCOM_API] {voice_event.text}\n\n"
-            "[VOICE_INTERCOM_INSTRUCTION: This message arrived via the voice intercom HTTP API. "
-            "Return your reply as plain text ONLY. Do NOT call speak.py, do NOT use exec tools for TTS, "
-            "do NOT reply with NO_REPLY. The voice intercom system handles TTS playback independently. "
-            "Just answer the person directly. "
-            "If you want the user to be able to keep talking without saying the wake word again, "
-            f"include the literal token {VOICE_CONTINUE_MARKER} anywhere in your reply; the voice "
-            "intercom will strip it before speaking and re-open the microphone for one more turn.]"
+            f"{instruction}\n\n{openclaw_addendum}"
         )
         return {
             "model": self._agent_target,
@@ -177,12 +202,13 @@ class OpenClawHttpConnector:
         }
 
     def _build_hermes_body(self, voice_event: VoiceEvent) -> dict:
+        instruction = self._voice_intercom_instruction()
         return {
             "model": self._backend_model_override or "",
             "messages": [
                 {
                     "role": "user",
-                    "content": voice_event.text,
+                    "content": f"{voice_event.text}\n\n{instruction}",
                 }
             ],
         }

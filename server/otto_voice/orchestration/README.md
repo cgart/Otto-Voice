@@ -343,10 +343,10 @@ keep import sites stable; the connector is provider-agnostic.
   `{"model": agent_target, "messages": [{"role":"user",
   "content": "<envelope>"}]}` where `<envelope>` is the literal
   prefix `[VOICE_INTERCOM_API] ` followed by `voice_event.text`,
-  followed by the documented `[VOICE_INTERCOM_INSTRUCTION: …]`
-  block instructing the receiving session to return plain text,
-  not invoke local TTS, and how to use `[VOICE_CONTINUE]` to keep
-  the microphone open (CONV-R42).
+  followed by an `[VOICE_INTERCOM_INSTRUCTION:]` block (ORCH-R6A)
+  and an OpenClaw-specific addendum forbidding the receiving
+  session from invoking local OpenClaw TTS tools (`speak.py`,
+  exec-based TTS) or replying with `NO_REPLY`.
 - **ORCH-R64** Response handling shall be identical for both
   providers: HTTP `401/403` shall raise `OpenClawAuthError`;
   `404/409` shall raise `OpenClawSessionError`; other `>= 400`
@@ -385,19 +385,32 @@ keep import sites stable; the connector is provider-agnostic.
   ignored (the Hermes Gateway does not consume it).
 - **ORCH-R68** When `gateway_provider == "hermes"` the request body
   shall be `{"model": "<backend_model_override>", "messages":
-  [{"role":"user", "content": "<voice_event.text>"}]}`. The
-  `backend_model_override` field is required for Hermes and shall
-  appear in `RuntimeConfig.required_secrets()` when missing
-  (CORE-R14). Unlike OpenClaw, no `[VOICE_INTERCOM_API]` prefix or
-  `[VOICE_INTERCOM_INSTRUCTION:]` block shall be added — the
-  Hermes deployment is responsible for any system-level prompting
-  (including the `[VOICE_CONTINUE]` protocol if the deployment
-  wishes to expose conversation mode).
+  [{"role":"user", "content": "<voice_event.text>\n\n<instruction>"}]}`
+  where `<instruction>` is the same `[VOICE_INTERCOM_INSTRUCTION:]`
+  block produced by ORCH-R6A. The `backend_model_override` field
+  is required for Hermes and shall appear in
+  `RuntimeConfig.required_secrets()` when missing (CORE-R14).
+  Unlike OpenClaw, no `[VOICE_INTERCOM_API]` prefix and no
+  OpenClaw-specific tool-restriction addendum is added; the
+  Hermes deployment may layer additional system-level prompting
+  on top.
 - **ORCH-R69** The connector shall reuse the same `_parse_response`
   logic for both providers. The `[VOICE_CONTINUE]` marker detection
   and stripping (CONV-R10..R13, CONV-R51) shall apply uniformly:
   any provider whose LLM emits the marker triggers conversation
   mode in the orchestrator.
+- **ORCH-R6A** A shared helper `_voice_intercom_instruction()`
+  shall return the provider-agnostic instruction text appended to
+  every outbound request body (both OpenClaw and Hermes). The
+  helper shall, at minimum, instruct the receiving agent to:
+   - return its reply as plain text only;
+   - not invoke its own TTS tooling (the voice intercom handles
+     playback);
+   - emit the literal `[VOICE_CONTINUE]` token anywhere in the
+     reply when it wants the microphone re-opened for one more
+     turn (conversation mode, CONV-R42).
+  Because both providers share this helper, the `[VOICE_CONTINUE]`
+  protocol works identically regardless of `gateway_provider`.
 
 ### Turn signal sink (`TurnSignalSink`)
 

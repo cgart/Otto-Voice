@@ -322,8 +322,8 @@ async def test_hermes_body_uses_backend_model_override_as_model(gateway_capture)
 
 
 @pytest.mark.asyncio
-async def test_hermes_body_uses_raw_voice_event_text(gateway_capture):
-    """@req ORCH-R68: Hermes body's content is the raw voice_event.text."""
+async def test_hermes_body_starts_with_voice_event_text(gateway_capture):
+    """@req ORCH-R68: Hermes body's content starts with the raw voice_event.text."""
     port, state = gateway_capture
     conn = OpenClawHttpConnector(
         f"http://127.0.0.1:{port}", "tok",
@@ -331,9 +331,42 @@ async def test_hermes_body_uses_raw_voice_event_text(gateway_capture):
     )
     await conn.submit_voice_event("S", VoiceEvent(text="dinner please"))
     content = state["body"]["messages"][0]["content"]
-    assert content == "dinner please"
+    assert content.startswith("dinner please")
+    # Hermes specifically does NOT get the OpenClaw `[VOICE_INTERCOM_API]`
+    # prefix or the OpenClaw-specific tool-restriction addendum.
     assert "[VOICE_INTERCOM_API]" not in content
-    assert "[VOICE_INTERCOM_INSTRUCTION:" not in content
+    assert "[VOICE_INTERCOM_OPENCLAW_NOTES:" not in content
+
+
+@pytest.mark.asyncio
+async def test_hermes_body_includes_shared_instruction_block(gateway_capture):
+    """@req ORCH-R6A / ORCH-R68: Hermes body includes the shared
+    [VOICE_INTERCOM_INSTRUCTION:] block describing the [VOICE_CONTINUE] protocol."""
+    port, state = gateway_capture
+    conn = OpenClawHttpConnector(
+        f"http://127.0.0.1:{port}", "tok",
+        gateway_provider="hermes", backend_model_override="google/gemini-2.5-pro",
+    )
+    await conn.submit_voice_event("S", VoiceEvent(text="hi"))
+    content = state["body"]["messages"][0]["content"]
+    assert "[VOICE_INTERCOM_INSTRUCTION:" in content
+    assert "[VOICE_CONTINUE]" in content
+
+
+@pytest.mark.asyncio
+async def test_openclaw_body_includes_shared_instruction_block(gateway_capture):
+    """@req ORCH-R6A: OpenClaw body also goes through the shared
+    instruction-block helper (same [VOICE_CONTINUE] protocol)."""
+    port, state = gateway_capture
+    conn = OpenClawHttpConnector(
+        f"http://127.0.0.1:{port}", "tok", gateway_provider="openclaw",
+    )
+    await conn.submit_voice_event("S", VoiceEvent(text="hi"))
+    content = state["body"]["messages"][0]["content"]
+    assert "[VOICE_INTERCOM_INSTRUCTION:" in content
+    assert "[VOICE_CONTINUE]" in content
+    # OpenClaw-only addendum still present.
+    assert "[VOICE_INTERCOM_OPENCLAW_NOTES:" in content
 
 
 # ---------------------------------------------------------------------------
