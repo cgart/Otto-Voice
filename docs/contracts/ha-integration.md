@@ -73,12 +73,13 @@ to clear them, or use the runbook.
 ## Required config-flow fields (spec §15.5)
 
 - `voice_server_base_url` (string, e.g. `http://otto-voice:8766`)
-- `openclaw_base_url` (string)
-- `openclaw_gateway_token` (password)
-- `openclaw_session_key` (password)
-- `openclaw_agent_target` (string, default `openclaw/default`) — sent as the OpenAI-compatible `model` field; OpenClaw routes it to the agent.
-- `openclaw_message_channel` (string, default `telegram`) — sent as `x-openclaw-message-channel`; pins the synthetic channel context the target session expects.
-- `openclaw_backend_model_override` (string, optional) — sent as `x-openclaw-model` when non-empty; lets you force a specific underlying LLM (e.g. `anthropic/claude-sonnet-4-6`) without changing the session.
+- `gateway_provider` (select: `openclaw` / `hermes`, default `openclaw`) — selects which agent gateway the connector talks to. Wire-format details: [`gateway-openclaw.md`](gateway-openclaw.md), [`gateway-hermes.md`](gateway-hermes.md).
+- `gateway_base_url` (string)
+- `gateway_token` (password) — Bearer auth for either provider.
+- `gateway_session_key` (password) — sent as `x-openclaw-session-key` (OpenClaw) or `x-hermes-session-key` (Hermes); routes the turn to the named agent session on the gateway.
+- `gateway_agent_target` (string, default `openclaw/default`) — **OpenClaw provider only.** Sent as the OpenAI-compatible body `model` field; OpenClaw routes it to the agent. Ignored by Hermes (which uses `gateway_backend_model_override` for the body `model` instead).
+- `gateway_message_channel` (string, default `telegram`) — **OpenClaw provider only.** Sent as `x-openclaw-message-channel`; pins the synthetic channel context the target session expects. Ignored by Hermes.
+- `gateway_backend_model_override` (string) — **Required for Hermes** (sent as the body `model`, e.g. `google/gemini-2.5-pro`). **Optional for OpenClaw** (sent as `x-openclaw-model` when non-empty; forces a specific underlying LLM without changing the session).
 - `audio_understanding_backend` (select: `gemini`)
 - `speech_synthesis_backend` (select: `elevenlabs`/`gemini`/`piper`)
 - `gemini_api_key` (password, conditional)

@@ -1,0 +1,67 @@
+# Contract: Hermes provider wire format
+
+Provider name: `gateway_provider: "hermes"`.
+
+Companion to [`gateway-connector.md`](gateway-connector.md), which
+documents the provider-agnostic interface (Python types, response
+parsing, conversation-continuation, errors). This file documents only
+what is Hermes-specific: the headers and body shape sent on the wire.
+
+## Request
+
+```
+POST {base_url}/v1/chat/completions
+Authorization: Bearer {gateway_token}
+x-hermes-session-key: {session_key}
+Content-Type: application/json
+```
+
+```json
+{
+  "model": "google/gemini-2.5-pro",
+  "messages": [
+    {
+      "role": "user",
+      "content": "[Alex via voice, tone: casual, background: quiet, scene: kitchen]: what time is dinner?\n\n[VOICE_INTERCOM_INSTRUCTION: ... [VOICE_CONTINUE] ...]"
+    }
+  ]
+}
+```
+
+### Header semantics
+
+| Header | Source | Purpose |
+|--------|--------|---------|
+| `Authorization` | `gateway.gateway_token` | Bearer auth on the gateway. |
+| `x-hermes-session-key` | `gateway.session_key` (per request) | Routes the turn into the named Hermes session. The single dynamic header. |
+
+No `x-openclaw-*` headers are sent. `gateway.message_channel` is
+ignored by the Hermes Gateway (the field is shared with the
+OpenClaw provider in the configuration model but is not consumed
+on this wire).
+
+### Body semantics
+
+- `model` field is `gateway.backend_model_override` (e.g.
+  `"google/gemini-2.5-pro"`). This field is **required** when
+  `gateway_provider == "hermes"`; it is reported via
+  `RuntimeConfig.required_secrets()` when missing. The `agent_target`
+  configuration field is unused by Hermes.
+- `content` is built from two pieces, in this order:
+  1. `voice_event.text` (no `[VOICE_INTERCOM_API]` prefix — that
+     envelope is OpenClaw-only).
+  2. The shared `[VOICE_INTERCOM_INSTRUCTION:]` block (see
+     `gateway-connector.md §Shared instruction block`). This is the
+     same block the OpenClaw provider uses; its purpose is to
+     describe the `[VOICE_CONTINUE]` protocol so conversation mode
+     works regardless of which gateway is selected.
+- The OpenClaw-specific `[VOICE_INTERCOM_OPENCLAW_NOTES:]` addendum
+  is **not** added; the Hermes deployment may layer additional
+  system-level prompting on top via its own configuration.
+
+## Response
+
+Standard OpenAI-compatible JSON; see
+`gateway-connector.md §Response shape`. The shared response parser
+applies — including `[VOICE_CONTINUE]` detection and stripping —
+without provider-specific branches.

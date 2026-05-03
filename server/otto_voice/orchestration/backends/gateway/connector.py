@@ -1,0 +1,218 @@
+"""Gateway connector — agent-backend HTTP client.
+
+Drives the conversation between the voice server and an *agent
+backend* (the LLM-powered system that interprets the user's voice
+turn and produces a spoken reply). Two upstream gateway providers are
+supported, selected at runtime via `gateway.gateway_provider`:
+
+- ``"openclaw"`` (default) — OpenClaw Gateway
+  OpenAI-compatible API. Provider-specific request shape lives in
+  `gateway/openclaw.py`.
+- ``"hermes"`` — Hermes Gateway. Provider-specific request shape lives
+  in `gateway/hermes.py`.
+
+Response parsing, error handling, and the shared
+`[VOICE_INTERCOM_INSTRUCTION:]` block (which describes the
+``[VOICE_CONTINUE]`` conversation-mode protocol) are provider-agnostic
+and live here.
+"""
+from __future__ import annotations
+
+import asyncio
+from typing import Any, Protocol
+
+import aiohttp
+from pydantic import BaseModel, Field
+
+
+# Marker the agent backend may emit anywhere in its reply to request
+# that the microphone re-open immediately (conversation mode). See
+# `docs/state-machine.md §Conversation mode` and CONV-R10..R13.
+VOICE_CONTINUE_MARKER = "[VOICE_CONTINUE]"
+
+
+class VoiceEvent(BaseModel):
+    text: str
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class GatewayReply(BaseModel):
+    """Structured reply from the gateway connector.
+
+    `text` is the speakable reply with the ``[VOICE_CONTINUE]`` marker
+    stripped (per CONV-R11). `conversation_continue` is True iff the
+    raw payload contained the marker AND `conversation_enabled` was
+    True on the connector (per CONV-R10, CONV-R51).
+    """
+
+    text: str
+    conversation_continue: bool = False
+
+
+class GatewayError(Exception):
+    def __init__(self, code: str, detail: str = "") -> None:
+        super().__init__(f"{code}: {detail}")
+        self.code = code
+        self.detail = detail
+
+
+class GatewayTimeout(GatewayError):
+    def __init__(self, detail: str = "") -> None:
+        super().__init__("TIMEOUT", detail)
+
+
+class GatewayAuthError(GatewayError):
+    def __init__(self, detail: str = "") -> None:
+        super().__init__("AUTH", detail)
+
+
+class GatewaySessionError(GatewayError):
+    def __init__(self, detail: str = "") -> None:
+        super().__init__("SESSION", detail)
+
+
+class GatewayConnector(Protocol):
+    """Protocol every concrete gateway connector implements."""
+
+    async def submit_voice_event(
+        self,
+        session_key: str,
+        voice_event: VoiceEvent,
+        *,
+        budget_ms: int = 12000,
+    ) -> GatewayReply: ...
+
+
+def voice_intercom_instruction() -> str:
+    """Provider-agnostic instruction block (ORCH-R6A).
+
+    Tells the receiving agent how to behave on the voice channel:
+    plain-text reply, no agent-side TTS, and how to opt into
+    conversation mode via the ``[VOICE_CONTINUE]`` marker. Shared
+    between the OpenClaw and Hermes provider builders so the
+    ``[VOICE_CONTINUE]`` protocol works identically regardless of
+    which gateway is selected.
+    """
+    return (
+        "[VOICE_INTERCOM_INSTRUCTION: This message arrived via the "
+        "voice intercom HTTP API. Return your reply as plain text "
+        "ONLY. The voice intercom system handles TTS playback "
+        "independently — do not invoke your own TTS tools. Just "
+        "answer the person directly. "
+        "If you want the user to be able to keep talking without "
+        f"saying the wake word again, include the literal token "
+        f"{VOICE_CONTINUE_MARKER} anywhere in your reply; the voice "
+        "intercom will strip it before speaking and re-open the "
+        "microphone for one more turn.]"
+    )
+
+
+class GatewayHttpConnector:
+    """Default HTTP implementation. Dispatches on `gateway_provider`."""
+
+    def __init__(
+        self,
+        base_url: str,
+        gateway_token: str,
+        *,
+        agent_target: str = "openclaw/default",
+        message_channel: str | None = "telegram",
+        backend_model_override: str | None = None,
+        conversation_enabled: bool = True,
+        gateway_provider: str = "openclaw",
+    ) -> None:
+        self._base_url = base_url.rstrip("/")
+        self._token = gateway_token
+        self._agent_target = agent_target
+        self._message_channel = message_channel
+        self._backend_model_override = backend_model_override
+        self._conversation_enabled = conversation_enabled
+        self._gateway_provider = gateway_provider
+
+    @property
+    def gateway_provider(self) -> str:
+        return self._gateway_provider
+
+    async def submit_voice_event(
+        self,
+        session_key: str,
+        voice_event: VoiceEvent,
+        *,
+        budget_ms: int = 12000,
+    ) -> GatewayReply:
+        # Imports are local to avoid circular references with the
+        # provider-specific helper modules.
+        from . import openclaw as openclaw_provider
+        from . import hermes as hermes_provider
+
+        url = f"{self._base_url}/v1/chat/completions"
+        # Pydantic Literal["openclaw", "hermes"] on
+        # GatewayConfig.gateway_provider guarantees one of these two
+        # branches is taken; no else fallthrough exists.
+        if self._gateway_provider == "openclaw":
+            headers = openclaw_provider.build_headers(
+                token=self._token,
+                session_key=session_key,
+                message_channel=self._message_channel,
+                backend_model_override=self._backend_model_override,
+            )
+            body = openclaw_provider.build_body(
+                voice_event=voice_event,
+                agent_target=self._agent_target,
+                instruction=voice_intercom_instruction(),
+            )
+        elif self._gateway_provider == "hermes":  # pragma: no branch
+            headers = hermes_provider.build_headers(
+                token=self._token,
+                session_key=session_key,
+            )
+            body = hermes_provider.build_body(
+                voice_event=voice_event,
+                model=self._backend_model_override or "",
+                instruction=voice_intercom_instruction(),
+            )
+        timeout = aiohttp.ClientTimeout(total=budget_ms / 1000.0)
+        try:
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                async with session.post(
+                    url,
+                    headers=headers,
+                    json=body,
+                ) as resp:
+                    if resp.status in (401, 403):
+                        raise GatewayAuthError(f"http {resp.status}")
+                    if resp.status in (404, 409):
+                        raise GatewaySessionError(f"http {resp.status}")
+                    if resp.status >= 400:
+                        text = await resp.text()
+                        raise GatewayError(f"HTTP_{resp.status}", text[:300])
+                    payload = await resp.json()
+                    return self._parse_response(payload)
+        except asyncio.TimeoutError as e:
+            raise GatewayTimeout() from e
+        except aiohttp.ClientError as e:
+            raise GatewayError("TRANSPORT", str(e)) from e
+
+    def _parse_response(self, payload: dict) -> GatewayReply:
+        try:
+            reply = payload["choices"][0]["message"]["content"]
+            if not isinstance(reply, str):
+                raise TypeError("choices[0].message.content not string")
+            reply = __import__("re").sub(r"\[\[\s*reply_to[^\]]*\]\]\s*", "", reply)
+            # Detect & strip the conversation-continue marker (CONV-R10, R11).
+            marker_seen = VOICE_CONTINUE_MARKER in reply
+            if marker_seen:
+                reply = reply.replace(VOICE_CONTINUE_MARKER, "")
+            reply = reply.strip()
+            # CONV-R13: NO_REPLY wins over [VOICE_CONTINUE].
+            if "NO_REPLY" in reply:
+                marker_seen = False
+            # CONV-R12: marker-only reply collapses to NO_REPLY semantics.
+            if marker_seen and not reply:
+                marker_seen = False
+                reply = "NO_REPLY"
+            # CONV-R51: connector-level kill switch.
+            conversation_continue = marker_seen and self._conversation_enabled
+            return GatewayReply(text=reply, conversation_continue=conversation_continue)
+        except (KeyError, TypeError, IndexError) as e:
+            raise GatewayError("BAD_RESPONSE", str(e)) from e

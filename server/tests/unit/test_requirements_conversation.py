@@ -36,10 +36,10 @@ from otto_voice.orchestration.backends.audio_understanding import (
     AudioUnderstanding,
     Background,
 )
-from otto_voice.orchestration.backends.openclaw import (
+from otto_voice.orchestration.backends.gateway import (
     VOICE_CONTINUE_MARKER,
-    OpenClawHttpConnector,
-    OpenClawReply,
+    GatewayHttpConnector,
+    GatewayReply,
     VoiceEvent,
 )
 from otto_voice.orchestration.orchestrator import Orchestrator
@@ -52,7 +52,7 @@ from otto_voice.orchestration.orchestrator import Orchestrator
 
 def _make_config(*, conversation: dict | None = None) -> RuntimeConfig:
     base = {
-        "openclaw": {"base_url": "http://x", "gateway_token": "t", "session_key": "s"},
+        "gateway": {"base_url": "http://x", "gateway_token": "t", "session_key": "s"},
         "audio_understanding": {"backend": "gemini", "gemini": {"api_key": "K"}},
         "tts": {"backend": "elevenlabs", "elevenlabs": {"api_key": "K", "voice_id": "v"}},
         "playback": {
@@ -116,13 +116,13 @@ class FakeAU:
 class ScriptedOpenClaw:
     """Returns a sequence of replies, one per submit call."""
 
-    def __init__(self, replies: list[OpenClawReply]) -> None:
+    def __init__(self, replies: list[GatewayReply]) -> None:
         self.replies = list(replies)
         self.events: list[VoiceEvent] = []
 
     async def submit_voice_event(self, session_key, voice_event, *, budget_ms=12000):
         self.events.append(voice_event)
-        return self.replies.pop(0) if self.replies else OpenClawReply(text="ok")
+        return self.replies.pop(0) if self.replies else GatewayReply(text="ok")
 
 
 class FakeTts:
@@ -301,8 +301,8 @@ def test_snapshot_includes_conversation_depth():
 # ---------------------------------------------------------------------------
 
 
-def _make_conn(enabled: bool = True) -> OpenClawHttpConnector:
-    return OpenClawHttpConnector("http://x", "t", conversation_enabled=enabled)
+def _make_conn(enabled: bool = True) -> GatewayHttpConnector:
+    return GatewayHttpConnector("http://x", "t", conversation_enabled=enabled)
 
 
 def test_marker_anywhere_triggers_continue():
@@ -379,14 +379,14 @@ async def test_continue_suppressed_when_muted():
     media = MediaServer(MediaConfig(port=0))
     await media.start()
     try:
-        oc = ScriptedOpenClaw([OpenClawReply(text="hi", conversation_continue=True)])
+        oc = ScriptedOpenClaw([GatewayReply(text="hi", conversation_continue=True)])
         engines: dict[str, FakeWakeEngine] = {}
         def factory(sat_id):
             engines[sat_id] = FakeWakeEngine(satellite_id=sat_id)
             return engines[sat_id]
         orch = Orchestrator(
             state=sm, config=cfg, wake_engine_factory=factory,
-            au_backend=FakeAU(), openclaw=oc, tts=FakeTts(),
+            au_backend=FakeAU(), gateway=oc, tts=FakeTts(),
             media=media, player=FakePlayer(devices=["Living Room speaker"]),
         )
         # Drive directly to RESPONDING via _respond.
@@ -423,7 +423,7 @@ async def test_followup_increments_conversation_depth():
         orch = Orchestrator(
             state=sm, config=cfg,
             wake_engine_factory=lambda sid: FakeWakeEngine(satellite_id=sid),
-            au_backend=FakeAU(), openclaw=ScriptedOpenClaw([]),
+            au_backend=FakeAU(), gateway=ScriptedOpenClaw([]),
             tts=FakeTts(), media=media,
             player=FakePlayer(devices=["Living Room speaker"]),
         )
@@ -458,7 +458,7 @@ async def test_after_cooldown_continue_calls_notify_capture_started_with_wake_tr
         orch = Orchestrator(
             state=sm, config=cfg,
             wake_engine_factory=lambda sid: FakeWakeEngine(satellite_id=sid),
-            au_backend=FakeAU(), openclaw=ScriptedOpenClaw([]),
+            au_backend=FakeAU(), gateway=ScriptedOpenClaw([]),
             tts=FakeTts(), media=media,
             player=FakePlayer(devices=["Living Room speaker"]),
             signal_sink=signals,
@@ -488,7 +488,7 @@ async def test_after_cooldown_no_continue_takes_idle_path():
         orch = Orchestrator(
             state=sm, config=cfg,
             wake_engine_factory=lambda sid: FakeWakeEngine(satellite_id=sid),
-            au_backend=FakeAU(), openclaw=ScriptedOpenClaw([]),
+            au_backend=FakeAU(), gateway=ScriptedOpenClaw([]),
             tts=FakeTts(), media=media,
             player=FakePlayer(devices=["Living Room speaker"]),
             signal_sink=signals,
@@ -525,7 +525,7 @@ async def test_chain_limit_breaks_follow_up():
         orch = Orchestrator(
             state=sm, config=cfg,
             wake_engine_factory=lambda sid: FakeWakeEngine(satellite_id=sid),
-            au_backend=FakeAU(), openclaw=ScriptedOpenClaw([]),
+            au_backend=FakeAU(), gateway=ScriptedOpenClaw([]),
             tts=FakeTts(), media=media,
             player=FakePlayer(devices=["Living Room speaker"]),
         )
@@ -562,7 +562,7 @@ async def test_followup_too_short_calls_finished_not_error():
         orch = Orchestrator(
             state=sm, config=cfg,
             wake_engine_factory=lambda sid: FakeWakeEngine(satellite_id=sid),
-            au_backend=FakeAU(), openclaw=ScriptedOpenClaw([]),
+            au_backend=FakeAU(), gateway=ScriptedOpenClaw([]),
             tts=FakeTts(), media=media,
             player=FakePlayer(devices=["Living Room speaker"]),
             signal_sink=signals,
@@ -588,16 +588,16 @@ async def test_followup_too_short_calls_finished_not_error():
 
 
 # ---------------------------------------------------------------------------
-# CONV-R40 — connector returns OpenClawReply
+# CONV-R40 — connector returns GatewayReply
 # ---------------------------------------------------------------------------
 
 
 def test_connector_returns_openclaw_reply():
-    """@req CONV-R40: _parse_response returns OpenClawReply, not str."""
+    """@req CONV-R40: _parse_response returns GatewayReply, not str."""
     conn = _make_conn()
     payload = {"choices": [{"message": {"content": "hi"}}]}
     result = conn._parse_response(payload)  # noqa: SLF001
-    assert isinstance(result, OpenClawReply)
+    assert isinstance(result, GatewayReply)
     assert result.text == "hi"
     assert result.conversation_continue is False
 
@@ -608,11 +608,10 @@ def test_connector_returns_openclaw_reply():
 
 
 def test_envelope_documents_voice_continue_marker():
-    """@req CONV-R42: outbound envelope mentions [VOICE_CONTINUE]."""
-    conn = _make_conn()
-    body = conn._build_request(VoiceEvent(text="hello"))  # noqa: SLF001
-    content = body["messages"][0]["content"]
-    assert VOICE_CONTINUE_MARKER in content
+    """@req CONV-R42 / ORCH-R6A: shared instruction block mentions [VOICE_CONTINUE]."""
+    from otto_voice.orchestration.backends.gateway import voice_intercom_instruction
+    instruction = voice_intercom_instruction()
+    assert VOICE_CONTINUE_MARKER in instruction
 
 
 # ---------------------------------------------------------------------------
@@ -725,7 +724,7 @@ async def test_continue_suppressed_when_satellite_disconnected():
         orch = Orchestrator(
             state=sm, config=cfg,
             wake_engine_factory=lambda sid: FakeWakeEngine(satellite_id=sid),
-            au_backend=FakeAU(), openclaw=ScriptedOpenClaw([]),
+            au_backend=FakeAU(), gateway=ScriptedOpenClaw([]),
             tts=FakeTts(), media=media,
             player=FakePlayer(devices=["Living Room speaker"]),
         )
@@ -763,7 +762,7 @@ async def test_satellite_disconnect_during_followup_broadcasts_end():
         orch = Orchestrator(
             state=sm, config=cfg,
             wake_engine_factory=lambda sid: FakeWakeEngine(satellite_id=sid),
-            au_backend=FakeAU(), openclaw=ScriptedOpenClaw([]),
+            au_backend=FakeAU(), gateway=ScriptedOpenClaw([]),
             tts=FakeTts(), media=media,
             player=FakePlayer(devices=["Living Room speaker"]),
             conversation_broadcaster=lambda phase, depth: broadcasts.append((phase, depth)),
@@ -805,7 +804,7 @@ async def test_e2e_first_turn_opens_followup_capture():
     sm.set_output_device("Living Room speaker")
 
     oc = ScriptedOpenClaw([
-        OpenClawReply(text="ok, what next?", conversation_continue=True),
+        GatewayReply(text="ok, what next?", conversation_continue=True),
     ])
     engines: dict[str, FakeWakeEngine] = {}
     def factory(sat_id):
@@ -824,7 +823,7 @@ async def test_e2e_first_turn_opens_followup_capture():
         signals = FakeSignals()
         orch = Orchestrator(
             state=sm, config=cfg, wake_engine_factory=factory,
-            au_backend=FakeAU(), openclaw=oc, tts=FakeTts(),
+            au_backend=FakeAU(), gateway=oc, tts=FakeTts(),
             media=media, player=FakePlayer(devices=["Living Room speaker"]),
             signal_sink=signals,
             conversation_broadcaster=lambda phase, depth: broadcasts.append((phase, depth)),

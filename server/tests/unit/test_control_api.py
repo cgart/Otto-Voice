@@ -21,7 +21,7 @@ from otto_voice.core.state import RuntimeState, StateMachine
 
 def _bootstrap_payload(**over):
     p = {
-        "openclaw": {
+        "gateway": {
             "base_url": "http://x",
             "gateway_token": "T",
             "session_key": "S",
@@ -131,7 +131,7 @@ async def test_bootstrap_rejects_invalid_schema(api_server):
     api, *_ = api_server
     async with aiohttp.ClientSession() as s:
         # Missing openclaw fields
-        async with s.post(f"{_base_url(api)}/bootstrap", json={"openclaw": {}}) as r:
+        async with s.post(f"{_base_url(api)}/bootstrap", json={"gateway": {}}) as r:
             assert r.status == 400
             data = await r.json()
             assert data["error"]["code"] == "INVALID_CONFIG"
@@ -197,7 +197,7 @@ async def test_reload_invalid_json_body_400(api_server):
 async def test_reload_invalid_schema_body_400(api_server):
     api, *_ = api_server
     async with aiohttp.ClientSession() as s:
-        async with s.post(f"{_base_url(api)}/reload", json={"openclaw": {}}) as r:
+        async with s.post(f"{_base_url(api)}/reload", json={"gateway": {}}) as r:
             assert r.status == 400
 
 

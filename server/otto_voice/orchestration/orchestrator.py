@@ -30,10 +30,10 @@ from .backends.audio_understanding import (
     AudioUnderstandingBackend,
     BackendError,
 )
-from .backends.openclaw import (
-    OpenClawConnector,
-    OpenClawError,
-    OpenClawReply,
+from .backends.gateway import (
+    GatewayConnector,
+    GatewayError,
+    GatewayReply,
     RoomContext,
     build_voice_event,
 )
@@ -64,7 +64,7 @@ class Orchestrator:
         config: RuntimeConfig,
         wake_engine_factory,            # callable: () -> WakeWordEngine
         au_backend: AudioUnderstandingBackend,
-        openclaw: OpenClawConnector,
+        gateway: GatewayConnector,
         tts: TtsBackend,
         media: MediaServer,
         player: Player,
@@ -76,7 +76,7 @@ class Orchestrator:
         self._config = config
         self._wake_factory = wake_engine_factory
         self._au = au_backend
-        self._openclaw = openclaw
+        self._gateway = gateway
         self._tts = tts
         self._media = media
         self._player = player
@@ -325,13 +325,13 @@ class Orchestrator:
                 RoomContext(id=self._config.room.id, name=self._config.room.name),
                 clip.captured_at,
             )
-            reply = await self._openclaw.submit_voice_event(
-                self._config.openclaw.session_key, ev
+            reply = await self._gateway.submit_voice_event(
+                self._config.gateway.session_key, ev
             )
-        except OpenClawError as e:
-            log.warning("OpenClaw error: %s", e)
-            await self._notify_error(f"openclaw_error:{e.code}")
-            self._state.transition(RuntimeState.ERROR, reason=f"openclaw_error:{e.code}")
+        except GatewayError as e:
+            log.warning("gateway error: %s", e)
+            await self._notify_error(f"gateway_error:{e.code}")
+            self._state.transition(RuntimeState.ERROR, reason=f"gateway_error:{e.code}")
             self._state.transition(RuntimeState.IDLE)
             await self._force_idle_reset()
             return
@@ -340,14 +340,14 @@ class Orchestrator:
 
     async def _respond(
         self,
-        reply: OpenClawReply,
+        reply: GatewayReply,
         au: AudioUnderstanding,
         *,
         satellite_id: str,
     ) -> None:
         reply_text = reply.text
         if not reply_text or "NO_REPLY" in reply_text:
-            # Soft-end: OpenClaw declined to respond. Close the turn
+            # Soft-end: agent declined to respond. Close the turn
             # cleanly (notify_turn_finished, not _error) but route the
             # state through ERROR because PROCESSING → IDLE is not an
             # allowed direct transition. See docs/state-machine.md.

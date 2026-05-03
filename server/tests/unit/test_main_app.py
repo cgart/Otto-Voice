@@ -65,7 +65,7 @@ def _stub_sdks(monkeypatch):
 @pytest.fixture
 def cfg_dict() -> dict:
     return {
-        "openclaw": {"base_url": "http://x", "gateway_token": "T", "session_key": "S"},
+        "gateway": {"base_url": "http://x", "gateway_token": "T", "session_key": "S"},
         "audio_understanding": {"backend": "gemini", "gemini": {"api_key": "K"}},
         "tts": {"backend": "elevenlabs", "elevenlabs": {"api_key": "K", "voice_id": "v"}},
         "playback": {"default_device": "Living Room", "default_profile": "normal"},

@@ -75,7 +75,7 @@ package has its own `README.md` acting as a software-unit design doc.
 |-----------------|-------------------------------------------------------------------------------------------------------|------------------------------------------|
 | `core`          | config + secrets, state machine, audio ingest, control API, volume profiles, codec helper, internal events | `server/otto_voice/core/README.md`         |
 | `capture`       | rolling audio buffer, wake-word engine, silence detector, capture session                            | `server/otto_voice/capture/README.md`      |
-| `orchestration` | orchestrator, AU + OpenClaw backends, ESPHome bridge / signal sink                                    | `server/otto_voice/orchestration/README.md`|
+| `orchestration` | orchestrator, AU + agent-gateway backends, ESPHome bridge / signal sink                                    | `server/otto_voice/orchestration/README.md`|
 | `media_server`  | TTS backends, one-shot MP3 HTTP host, Chromecast playback                                              | `server/otto_voice/media_server/README.md` |
 
 `main.py` stays at the top level (`otto_voice/main.py`) because it
@@ -94,8 +94,8 @@ from every package.
 | 6 | State machine | `core/state.py` | Explicit `RuntimeState` enum + transition table. Single source of truth for `UNCONFIGURED / IDLE / WAKE_HIT / CAPTURING / PROCESSING / RESPONDING / COOLDOWN / ERROR`. Emits transitions onto an in-process bus. |
 | 7 | Orchestrator | `orchestration/orchestrator.py` | Wires everything together. Drives the state machine on wake hits, silence events, backend results, playback events. Also handles conversation mode: when the LLM signals `[VOICE_CONTINUE]`, the orchestrator re-opens the microphone after cooldown without waiting for a new wake event (see `docs/state-machine.md §Conversation mode`). The ONLY component that knows the full flow. |
 | 8 | Audio-understanding adapter | `orchestration/backends/audio_understanding/` | Abstract `AudioUnderstandingBackend` + concrete `GeminiAudioUnderstandingBackend`. Submits clip, returns `AudioUnderstanding`. |
-| 9 | Voice-event builder | `orchestration/backends/openclaw/event_builder.py` | Pure function: `(AudioUnderstanding, RoomContext) → VoiceEvent` (string + structured metadata). |
-| 10 | OpenClaw connector | `orchestration/backends/openclaw/connector.py` | HTTP client to the documented OpenClaw Gateway OpenAI-compatible API. Routes via `x-openclaw-session-key`. Returns reply text. |
+| 9 | Voice-event builder | `orchestration/backends/gateway/event_builder.py` | Pure function: `(AudioUnderstanding, RoomContext) → VoiceEvent` (string + structured metadata). |
+| 10 | Gateway connector | `orchestration/backends/gateway/connector.py` (+ `openclaw.py` / `hermes.py` for provider-specific request shapes) | HTTP client to the agent backend. Dispatches on `gateway.gateway_provider` to either the OpenClaw or Hermes Gateway and returns a `GatewayReply`. |
 | 11 | TTS adapter | `media_server/backends/tts/` | Abstract `TtsBackend` + concrete `ElevenLabsTtsBackend`, `GeminiTtsBackend`, `PiperTtsBackend`. All return MP3 bytes. |
 | 12 | Media server | `media_server/server.py` | Tiny aiohttp HTTP server bound to LAN. Stores TTS clips keyed by UUID, serves at `/media/{uuid}.mp3`, GC after TTL. |
 | 13 | Playback / Chromecast | `media_server/playback.py` | Wraps `pychromecast`. Discovers / pins a target device by friendly name. Plays the media URL, observes idle loop. |
@@ -166,25 +166,38 @@ of cast devices working on the LAN — see `docs/deployment.md`.
 - Output schema: 9 required fields per spec §9.2. JSON-validated.
 - See `docs/contracts/audio-understanding-backend.md`.
 
-### 4.4 OpenClaw connector
+### 4.4 Gateway connector (OpenClaw / Hermes)
 
-- Interface: `async def submit_voice_event(session_key, voice_event, *, budget_ms=12000) -> OpenClawReply`
-  where `OpenClawReply(text: str, conversation_continue: bool)`.
-- HTTP `POST {base_url}/v1/chat/completions`.
-- Bearer auth, explicit session routing via `x-openclaw-session-key`,
-  synthetic channel context via `x-openclaw-message-channel`, optional
-  backend model override via `x-openclaw-model`.
-- The adapter wraps the voice event in a `[VOICE_INTERCOM_API]` envelope
-  so the receiving OpenClaw session treats it the same way as the
-  already-working local voice intercom flow. The envelope also
-  documents the `[VOICE_CONTINUE]` marker the LLM may emit to keep
-  the microphone open for one more turn (conversation mode).
+- Interface: `async def submit_voice_event(session_key, voice_event, *, budget_ms=12000) -> GatewayReply`
+  where `GatewayReply(text: str, conversation_continue: bool)`.
+- HTTP `POST {base_url}/v1/chat/completions` for either provider.
+- The active provider is selected by `gateway.gateway_provider`:
+  - `"openclaw"` (default): bearer auth, session routing via
+    `x-openclaw-session-key`, channel context via
+    `x-openclaw-message-channel`, optional model override via
+    `x-openclaw-model`. The body wraps `voice_event.text` in a
+    `[VOICE_INTERCOM_API]` envelope and appends a
+    `[VOICE_INTERCOM_INSTRUCTION:]` block — including the
+    `[VOICE_CONTINUE]` protocol — so the receiving OpenClaw session
+    behaves like the local voice intercom flow.
+  - `"hermes"`: bearer auth, session routing via
+    `x-hermes-session-key`, no `x-openclaw-*` headers. The body is
+    a plain OpenAI-compatible payload `{"model":
+    "<backend_model_override>", "messages": [{"role": "user",
+    "content": "<voice_event.text>"}]}`. No envelope, no
+    instruction block — the Hermes deployment owns its own system
+    prompting.
+- Response parsing and error handling are shared between providers
+  (OpenAI-compatible response shape, same exception hierarchy).
 - The connector strips `[VOICE_CONTINUE]` from the reply text before
   returning, and sets `conversation_continue=True` whenever the
   marker is observed. See `docs/state-machine.md §Conversation mode`.
-- Kept in a single adapter file so the wire format can still be swapped
-  later without changes elsewhere.
-- See `docs/contracts/openclaw-connector.md`.
+- Lives in `backends/gateway/` with provider-specific request
+  shapes split into `gateway/openclaw.py` and `gateway/hermes.py`;
+  shared dispatch + response parsing + the
+  `[VOICE_INTERCOM_INSTRUCTION:]` block live in
+  `gateway/connector.py`.
+- See `docs/contracts/gateway-connector.md`.
 
 ### 4.5 TTS backend
 
@@ -317,7 +330,7 @@ otto-voice/
 │       ├── audio-transport.md
 │       ├── local-control-api.md
 │       ├── audio-understanding-backend.md
-│       ├── openclaw-connector.md
+│       ├── gateway-connector.md
 │       ├── tts-backend.md
 │       └── ha-integration.md
 ├── server/
@@ -348,8 +361,10 @@ otto-voice/
 │   │   │       ├── audio_understanding/
 │   │   │       │   ├── base.py
 │   │   │       │   └── gemini.py
-│   │   │       └── openclaw/
-│   │   │           ├── connector.py
+│   │   │       └── gateway/
+│   │   │           ├── connector.py        # shared dispatch + response parsing
+│   │   │           ├── openclaw.py         # OpenClaw provider request shape
+│   │   │           ├── hermes.py           # Hermes provider request shape
 │   │   │           └── event_builder.py
 │   │   └── media_server/                      # output pipeline
 │   │       ├── README.md

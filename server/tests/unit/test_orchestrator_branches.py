@@ -33,7 +33,7 @@ from otto_voice.orchestration.backends.audio_understanding import (
     Background,
     BackendError,
 )
-from otto_voice.orchestration.backends.openclaw import OpenClawError, VoiceEvent
+from otto_voice.orchestration.backends.gateway import GatewayError, VoiceEvent
 from otto_voice.media_server.backends.tts import TtsError, TtsRequest, TtsResult
 from otto_voice.core.config import RuntimeConfig
 from otto_voice.core.events import WakeEvent
@@ -47,7 +47,7 @@ from otto_voice.capture.wakeword import FakeWakeEngine
 def _cfg() -> RuntimeConfig:
     return RuntimeConfig.model_validate(
         {
-            "openclaw": {"base_url": "http://x", "gateway_token": "t", "session_key": "s"},
+            "gateway": {"base_url": "http://x", "gateway_token": "t", "session_key": "s"},
             "audio_understanding": {"backend": "gemini", "gemini": {"api_key": "K"}},
             "tts": {"backend": "elevenlabs", "elevenlabs": {"api_key": "K", "voice_id": "v"}},
             "playback": {
@@ -104,11 +104,11 @@ class _OC:
         self.events: list[VoiceEvent] = []
 
     async def submit_voice_event(self, session_key, voice_event, *, budget_ms=12000):
-        from otto_voice.orchestration.backends.openclaw import OpenClawReply
+        from otto_voice.orchestration.backends.gateway import GatewayReply
         self.events.append(voice_event)
         if isinstance(self.reply, Exception):
             raise self.reply
-        return OpenClawReply(text=self.reply, conversation_continue=False)
+        return GatewayReply(text=self.reply, conversation_continue=False)
 
 
 class _TTS:
@@ -165,7 +165,7 @@ async def _orch_factory(
             config=cfg,
             wake_engine_factory=wake_factory or (lambda s: FakeWakeEngine(satellite_id=s)),
             au_backend=au or _AU(_au_directed()),
-            openclaw=oc or _OC(),
+            gateway=oc or _OC(),
             tts=tts or _TTS(),
             media=media,
             player=player or FakePlayer(devices=["Living Room speaker"]),
@@ -492,13 +492,13 @@ async def test_au_backend_error_with_no_signal_sink():
 
 @pytest.mark.asyncio
 async def test_openclaw_error_with_no_signal_sink():
-    oc = _OC(OpenClawError("X", "boom"))
+    oc = _OC(GatewayError("X", "boom"))
     orch, media, state = await _orch_factory(oc=oc)
     try:
         await orch.on_satellite_connection("sat1", True)
         runner = asyncio.create_task(orch.run())
         await _drive_to_idle(orch, state)
-        assert state.snapshot().last_error.startswith("openclaw_error")
+        assert state.snapshot().last_error.startswith("gateway_error")
         runner.cancel()
         try:
             await runner

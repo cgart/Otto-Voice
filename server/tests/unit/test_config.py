@@ -8,7 +8,7 @@ from otto_voice.core.config import ConfigStore, RuntimeConfig
 
 def _payload(**overrides) -> dict:
     base = {
-        "openclaw": {
+        "gateway": {
             "base_url": "https://example",
             "gateway_token": "tok",
             "session_key": "sess",
@@ -39,7 +39,7 @@ def test_apply_persists_and_returns_config(tmp_path: Path):
     assert isinstance(cfg, RuntimeConfig)
     assert (tmp_path / "runtime.json").exists()
     raw = json.loads((tmp_path / "runtime.json").read_text())
-    assert raw["openclaw"]["session_key"] == "sess"
+    assert raw["gateway"]["session_key"] == "sess"
 
 
 def test_required_secrets_detects_missing_for_elevenlabs(tmp_path: Path):

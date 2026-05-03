@@ -13,7 +13,7 @@ from otto_voice.orchestration.backends.audio_understanding import (
     AudioUnderstanding,
     Background,
 )
-from otto_voice.orchestration.backends.openclaw import VoiceEvent
+from otto_voice.orchestration.backends.gateway import VoiceEvent
 from otto_voice.media_server.backends.tts import TtsRequest, TtsResult
 from otto_voice.core.config import RuntimeConfig
 from otto_voice.media_server import MediaConfig, MediaServer
@@ -27,7 +27,7 @@ from otto_voice.orchestration.esphome_bridge import ESPHomeVoiceBridge
 def _make_config() -> RuntimeConfig:
     return RuntimeConfig.model_validate(
         {
-            "openclaw": {
+            "gateway": {
                 "base_url": "http://x",
                 "gateway_token": "t",
                 "session_key": "s",
@@ -76,9 +76,9 @@ class FakeOpenClaw:
         self.events: list[VoiceEvent] = []
 
     async def submit_voice_event(self, session_key, voice_event, *, budget_ms=12000):
-        from otto_voice.orchestration.backends.openclaw import OpenClawReply
+        from otto_voice.orchestration.backends.gateway import GatewayReply
         self.events.append(voice_event)
-        return OpenClawReply(text=self.reply, conversation_continue=self.conversation_continue)
+        return GatewayReply(text=self.reply, conversation_continue=self.conversation_continue)
 
 
 class FakeTts:
@@ -180,7 +180,7 @@ async def test_full_flow_happy_path():
             config=cfg,
             wake_engine_factory=factory,
             au_backend=au,
-            openclaw=oc,
+            gateway=oc,
             tts=tts,
             media=media,
             player=player,
@@ -260,7 +260,7 @@ async def test_drops_when_not_directed():
             config=cfg,
             wake_engine_factory=factory,
             au_backend=au,
-            openclaw=oc,
+            gateway=oc,
             tts=tts,
             media=media,
             player=player,
@@ -327,7 +327,7 @@ async def test_mute_blocks_wake():
             config=cfg,
             wake_engine_factory=lambda s: FakeWakeEngine(satellite_id=s),
             au_backend=au,
-            openclaw=FakeOpenClaw(),
+            gateway=FakeOpenClaw(),
             tts=FakeTts(),
             media=media,
             player=FakePlayer(devices=["Living Room speaker"]),
@@ -450,7 +450,7 @@ async def test_manual_start_capture_works_without_wake_engine():
             config=cfg,
             wake_engine_factory=lambda _sat_id: (_ for _ in ()).throw(RuntimeError("no model")),
             au_backend=au,
-            openclaw=oc,
+            gateway=oc,
             tts=tts,
             media=media,
             player=FakePlayer(devices=["Living Room speaker"]),
@@ -546,7 +546,7 @@ async def test_empty_or_no_reply_skips_tts_and_finishes_turn(reply: str):
             config=cfg,
             wake_engine_factory=lambda s: FakeWakeEngine(satellite_id=s),
             au_backend=au,
-            openclaw=oc,
+            gateway=oc,
             tts=tts,
             media=media,
             player=player,
@@ -600,7 +600,7 @@ async def test_tts_error_emits_turn_error_and_idle_reset():
             config=cfg,
             wake_engine_factory=lambda s: FakeWakeEngine(satellite_id=s),
             au_backend=au,
-            openclaw=oc,
+            gateway=oc,
             tts=FailingTts(),
             media=media,
             player=player,
@@ -643,7 +643,7 @@ async def test_capture_started_signal_includes_wake_triggered_flag():
             config=cfg,
             wake_engine_factory=lambda _: (_ for _ in ()).throw(RuntimeError("no model")),
             au_backend=au,
-            openclaw=oc,
+            gateway=oc,
             tts=tts,
             media=media,
             player=FakePlayer(devices=["Living Room speaker"]),

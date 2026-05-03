@@ -35,12 +35,12 @@ from otto_voice.orchestration.backends.audio_understanding import (
     parse_understanding_json,
 )
 from otto_voice.orchestration.backends.audio_understanding.base import AudioClip
-from otto_voice.orchestration.backends.openclaw import (
-    OpenClawAuthError,
-    OpenClawError,
-    OpenClawHttpConnector,
-    OpenClawSessionError,
-    OpenClawTimeout,
+from otto_voice.orchestration.backends.gateway import (
+    GatewayAuthError,
+    GatewayError,
+    GatewayHttpConnector,
+    GatewaySessionError,
+    GatewayTimeout,
     VoiceEvent,
 )
 from otto_voice.media_server.backends.tts import TtsError, TtsRequest, TtsResult, TtsTimeout
@@ -401,15 +401,15 @@ def test_tts_error_codes():
 async def test_openclaw_transport_error_raises_openclaw_error(free_tcp_port):
     """Connect to a port nobody's listening on -> aiohttp.ClientError -> TRANSPORT."""
     port = free_tcp_port()
-    conn = OpenClawHttpConnector(f"http://127.0.0.1:{port}", "tok")
-    with pytest.raises(OpenClawError) as ei:
+    conn = GatewayHttpConnector(f"http://127.0.0.1:{port}", "tok")
+    with pytest.raises(GatewayError) as ei:
         await conn.submit_voice_event("S", VoiceEvent(text="x"), budget_ms=2000)
     assert ei.value.code == "TRANSPORT"
 
 
 @pytest.mark.asyncio
 async def test_openclaw_asyncio_timeout_path(monkeypatch):
-    """Force asyncio.TimeoutError to surface as OpenClawTimeout."""
+    """Force asyncio.TimeoutError to surface as GatewayTimeout."""
     import asyncio
     import aiohttp
 
@@ -434,14 +434,14 @@ async def test_openclaw_asyncio_timeout_path(monkeypatch):
             return _Ctx()
 
     monkeypatch.setattr(aiohttp, "ClientSession", _Sess)
-    conn = OpenClawHttpConnector("http://127.0.0.1:1", "tok")
-    with pytest.raises(OpenClawTimeout):
+    conn = GatewayHttpConnector("http://127.0.0.1:1", "tok")
+    with pytest.raises(GatewayTimeout):
         await conn.submit_voice_event("S", VoiceEvent(text="x"))
 
 
 @pytest.mark.asyncio
 async def test_openclaw_5xx_generic_error_path(aiohttp_test_server):
-    """Server returns 503 -> generic OpenClawError(HTTP_503)."""
+    """Server returns 503 -> generic GatewayError(HTTP_503)."""
     from aiohttp import web
 
     async def h(request):
@@ -450,8 +450,8 @@ async def test_openclaw_5xx_generic_error_path(aiohttp_test_server):
     app = web.Application()
     app.router.add_post("/v1/chat/completions", h)
     server = await aiohttp_test_server(app)
-    conn = OpenClawHttpConnector(str(server.make_url("")), "tok")
-    with pytest.raises(OpenClawError) as ei:
+    conn = GatewayHttpConnector(str(server.make_url("")), "tok")
+    with pytest.raises(GatewayError) as ei:
         await conn.submit_voice_event("S", VoiceEvent(text="x"))
     assert ei.value.code == "HTTP_503"
 
@@ -466,8 +466,8 @@ async def test_openclaw_parse_response_choices_missing(aiohttp_test_server):
     app = web.Application()
     app.router.add_post("/v1/chat/completions", h)
     server = await aiohttp_test_server(app)
-    conn = OpenClawHttpConnector(str(server.make_url("")), "tok")
-    with pytest.raises(OpenClawError) as ei:
+    conn = GatewayHttpConnector(str(server.make_url("")), "tok")
+    with pytest.raises(GatewayError) as ei:
         await conn.submit_voice_event("S", VoiceEvent(text="x"))
     assert ei.value.code == "BAD_RESPONSE"
 
@@ -482,8 +482,8 @@ async def test_openclaw_parse_response_content_not_string(aiohttp_test_server):
     app = web.Application()
     app.router.add_post("/v1/chat/completions", h)
     server = await aiohttp_test_server(app)
-    conn = OpenClawHttpConnector(str(server.make_url("")), "tok")
-    with pytest.raises(OpenClawError) as ei:
+    conn = GatewayHttpConnector(str(server.make_url("")), "tok")
+    with pytest.raises(GatewayError) as ei:
         await conn.submit_voice_event("S", VoiceEvent(text="x"))
     assert ei.value.code == "BAD_RESPONSE"
 
@@ -526,9 +526,9 @@ def test_openclaw_voice_event_default_metadata():
 
 
 def test_openclaw_error_subclass_default_details():
-    assert "AUTH" in str(OpenClawAuthError())
-    assert "SESSION" in str(OpenClawSessionError())
-    assert "TIMEOUT" in str(OpenClawTimeout())
+    assert "AUTH" in str(GatewayAuthError())
+    assert "SESSION" in str(GatewaySessionError())
+    assert "TIMEOUT" in str(GatewayTimeout())
 
 
 # ---------------------------------------------------------------------------
@@ -538,7 +538,7 @@ def test_openclaw_error_subclass_default_details():
 
 def _base_payload(**over):
     p = {
-        "openclaw": {
+        "gateway": {
             "base_url": "http://x",
             "gateway_token": "T",
             "session_key": "S",
@@ -552,16 +552,16 @@ def _base_payload(**over):
 
 def test_config_missing_openclaw_token(tmp_path: Path):
     p = _base_payload()
-    p["openclaw"]["gateway_token"] = ""
+    p["gateway"]["gateway_token"] = ""
     cfg = ConfigStore(tmp_path / "r.json").apply(p)
-    assert "openclaw.gateway_token" in cfg.required_secrets()
+    assert "gateway.gateway_token" in cfg.required_secrets()
 
 
 def test_config_missing_openclaw_session(tmp_path: Path):
     p = _base_payload()
-    p["openclaw"]["session_key"] = ""
+    p["gateway"]["session_key"] = ""
     cfg = ConfigStore(tmp_path / "r.json").apply(p)
-    assert "openclaw.session_key" in cfg.required_secrets()
+    assert "gateway.session_key" in cfg.required_secrets()
 
 
 def test_config_missing_gemini_au_when_selected(tmp_path: Path):
@@ -605,7 +605,7 @@ def test_config_load_returns_none_for_corrupt_json(tmp_path: Path):
 
 def test_config_load_returns_none_for_invalid_schema(tmp_path: Path):
     p = tmp_path / "r.json"
-    p.write_text(json.dumps({"openclaw": {}}))  # missing required fields
+    p.write_text(json.dumps({"gateway": {}}))  # missing required fields
     store = ConfigStore(p)
     assert store.load() is None
 
@@ -617,7 +617,7 @@ def test_config_load_round_trip_returns_value(tmp_path: Path):
     store2 = ConfigStore(tmp_path / "r.json")
     cfg2 = store2.load()
     assert cfg2 is not None
-    assert cfg2.openclaw.session_key == "S"
+    assert cfg2.gateway.session_key == "S"
 
 
 def test_config_property_returns_last_applied(tmp_path: Path):

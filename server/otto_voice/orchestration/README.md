@@ -5,7 +5,7 @@
 The conductor. Owns the per-satellite wake/capture pipeline, drives
 the `core.StateMachine` through every transition, calls the
 audio-understanding backend with the captured clip, builds a voice
-event for OpenClaw, hands the reply to a TTS adapter via
+event for the agent backend (via the gateway connector), hands the reply to a TTS adapter via
 `media_server`, and signals the bridged Voice PE LED phases through
 the `TurnSignalSink` Protocol.
 
@@ -31,9 +31,9 @@ from otto_voice.orchestration.backends.audio_understanding import (
 from otto_voice.orchestration.backends.audio_understanding.gemini import (
     GeminiAudioUnderstandingBackend,
 )
-from otto_voice.orchestration.backends.openclaw import (
-    OpenClawConnector, OpenClawHttpConnector,
-    OpenClawError, OpenClawAuthError, OpenClawSessionError, OpenClawTimeout,
+from otto_voice.orchestration.backends.gateway import (
+    GatewayConnector, GatewayHttpConnector,
+    GatewayError, GatewayAuthError, GatewaySessionError, GatewayTimeout,
     VoiceEvent, RoomContext, build_voice_event,
 )
 ```
@@ -45,7 +45,7 @@ from otto_voice.orchestration.backends.openclaw import (
 | `orchestrator.py`               | spec §5 (full E2E flow), §9.4 (decision rule), §12.4 (cooldown) |
 | `esphome_bridge.py`             | spec §6 alt transport (ambient streaming via ESPHome) + LED-phase signal sink, see `docs/architecture.md §2 #19` |
 | `backends/audio_understanding/` | spec §3.1, §9 — `docs/contracts/audio-understanding-backend.md` |
-| `backends/openclaw/`            | spec §3.3, §10 — `docs/contracts/openclaw-connector.md` |
+| `backends/gateway/`            | spec §3.3, §10 — `docs/contracts/gateway-connector.md` |
 
 ## Internal modules
 
@@ -55,8 +55,8 @@ from otto_voice.orchestration.backends.openclaw import (
 | `esphome_bridge.py`                         | Optional. Connects to a Home Assistant Voice PE via `aioesphomeapi`, opens a UDP audio port, mirrors the orchestrator's turn lifecycle back to the device as `voice_assistant` events (so the LED ring shows listening / processing / speaking). Also implements `TurnSignalSink` so it can be wired in as the `signal_sink=` argument to `Orchestrator`. |
 | `backends/audio_understanding/base.py`      | Pydantic `AudioClip` + `AudioUnderstanding` + `Background`. `AudioUnderstandingBackend` Protocol. JSON parser + `BackendError` / `BackendTimeout` / `BackendParseError`. |
 | `backends/audio_understanding/gemini.py`    | `GeminiAudioUnderstandingBackend` — wraps captured PCM into WAV (using `core.wav.pcm16_to_wav`), submits to Gemini, parses JSON response into `AudioUnderstanding`. |
-| `backends/openclaw/connector.py`            | `OpenClawHttpConnector` — POSTs to `/v1/chat/completions` with `x-openclaw-session-key` routing header. Parses `choices[0].message.content`. |
-| `backends/openclaw/event_builder.py`        | `build_voice_event(au, room, when) -> VoiceEvent` — formats the captured turn as `[Speaker via voice, tone: …, scene: …]: transcript` for OpenClaw. |
+| `backends/gateway/connector.py`            | `GatewayHttpConnector` — POSTs to `/v1/chat/completions` with `x-openclaw-session-key` routing header. Parses `choices[0].message.content`. |
+| `backends/gateway/event_builder.py`        | `build_voice_event(au, room, when) -> VoiceEvent` — formats the captured turn as `[Speaker via voice, tone: …, scene: …]: transcript` for the agent backend. |
 
 ## How it interplays with the rest
 
@@ -129,7 +129,7 @@ bridge. "Shall" is normative; "may" is permissive. Companion docs:
   `media_server` (it constructs and drives all three). It shall not
   be imported by any of those packages.
 - **ORCH-R2** Backend adapters (`backends/audio_understanding/*`,
-  `backends/openclaw/*`) live under `orchestration` because they are
+  `backends/gateway/*`) live under `orchestration` because they are
   conceptually part of "understand and route". TTS adapters live
   under `media_server` because they are part of "synthesize and
   play".
@@ -221,7 +221,7 @@ side effects.
    - on AU success and the decision rule passes: record the
      understanding, build the `VoiceEvent` via `build_voice_event`,
      await `openclaw.submit_voice_event(session_key, event)`,
-     handle `OpenClawError` like AU errors (`reason="openclaw_error:<code>"`),
+     handle `GatewayError` like AU errors (`reason="gateway_error:<code>"`),
      and proceed to `_respond(reply, au)`.
 - **ORCH-R34** `RESPONDING → COOLDOWN`: in `_respond(reply, au)`:
    1. If `reply` is empty or contains the literal `"NO_REPLY"`:
@@ -306,42 +306,60 @@ Implements `docs/contracts/audio-understanding-backend.md`.
   `BackendError("MISSING_SDK", ...)`; an empty response shall raise
   `BackendError("EMPTY", ...)`.
 
-### OpenClaw connector contract (`backends/openclaw/`)
+### Gateway connector contract (`backends/gateway/`)
 
-Implements `docs/contracts/openclaw-connector.md`.
+Implements `docs/contracts/gateway-connector.md`. The connector talks
+to one of two upstream gateways selected by
+`openclaw.gateway_provider`:
+
+- `"openclaw"` (default) — the documented OpenClaw Gateway
+  OpenAI-compatible HTTP API.
+- `"hermes"` — the Hermes Gateway, also OpenAI-compatible but with a
+  simpler header surface and no in-band envelope.
+
+The package and class names retain the historical `OpenClaw` prefix to
+keep import sites stable; the connector is provider-agnostic.
 
 - **ORCH-R60** `VoiceEvent` shall be a Pydantic model with `text:
   str` and `metadata: dict[str, Any]`.
-- **ORCH-R61** `OpenClawConnector` shall be an async Protocol with
+- **ORCH-R61** `GatewayConnector` shall be an async Protocol with
   `submit_voice_event(session_key, voice_event, *, budget_ms=12000)
-  -> str` returning the assistant's plain-text reply.
-- **ORCH-R62** `OpenClawHttpConnector` shall `POST` to
-  `{base_url}/v1/chat/completions` with headers:
+  -> GatewayReply` returning a structured reply (CONV-R40).
+  The Protocol is provider-agnostic; concrete implementations
+  dispatch on `gateway_provider`.
+- **ORCH-R62** `GatewayHttpConnector` shall `POST` to
+  `{base_url}/v1/chat/completions` for *both* providers. Headers
+  and body are provider-specific (ORCH-R63 / ORCH-R67); response
+  parsing and error handling are shared (ORCH-R64 / ORCH-R65).
+- **ORCH-R63** When `gateway_provider == "openclaw"` the request
+  shall include headers:
    - `Authorization: Bearer <gateway_token>`,
    - `x-openclaw-session-key: <session_key>` (per-call session
-     routing — the *single* dynamic header),
+     routing — the dynamic header),
    - `x-openclaw-message-channel: <message_channel>` (default
      `telegram`),
    - `x-openclaw-model: <override>` only when configured.
-- **ORCH-R63** The request body shall be the OpenAI-compatible
-  shape `{"model": agent_target, "messages": [{"role":"user",
+  The body shall follow the OpenAI-compatible shape
+  `{"model": agent_target, "messages": [{"role":"user",
   "content": "<envelope>"}]}` where `<envelope>` is the literal
   prefix `[VOICE_INTERCOM_API] ` followed by `voice_event.text`,
-  followed by the documented `[VOICE_INTERCOM_INSTRUCTION: …]`
-  block instructing the receiving session to return plain text and
-  not invoke local TTS.
-- **ORCH-R64** Response handling: HTTP `401/403` shall raise
-  `OpenClawAuthError`; `404/409` shall raise
-  `OpenClawSessionError`; other `>= 400` shall raise
-  `OpenClawError("HTTP_<status>", body[:300])`. A timeout (asyncio
-  or aiohttp) shall raise `OpenClawTimeout`. Transport errors shall
-  raise `OpenClawError("TRANSPORT", ...)`.
-- **ORCH-R65** On HTTP 200, the connector shall extract
-  `payload["choices"][0]["message"]["content"]`, validate it is a
-  string, strip any leading `[[reply_to_…]]` artifact (as the
-  OpenClaw runtime occasionally emits), and return the trimmed
-  result. Missing/non-string content (including an empty `choices`
-  list) shall raise `OpenClawError("BAD_RESPONSE", ...)`.
+  followed by an `[VOICE_INTERCOM_INSTRUCTION:]` block (ORCH-R6A)
+  and an OpenClaw-specific addendum forbidding the receiving
+  session from invoking local OpenClaw TTS tools (`speak.py`,
+  exec-based TTS) or replying with `NO_REPLY`.
+- **ORCH-R64** Response handling shall be identical for both
+  providers: HTTP `401/403` shall raise `GatewayAuthError`;
+  `404/409` shall raise `GatewaySessionError`; other `>= 400`
+  shall raise `GatewayError("HTTP_<status>", body[:300])`. A
+  timeout (asyncio or aiohttp) shall raise `GatewayTimeout`.
+  Transport errors shall raise `GatewayError("TRANSPORT", ...)`.
+- **ORCH-R65** On HTTP 200, regardless of provider, the connector
+  shall extract `payload["choices"][0]["message"]["content"]`,
+  validate it is a string, strip any leading `[[reply_to_…]]`
+  artifact, then run the conversation-marker pipeline (CONV-R10..R13,
+  CONV-R51) and return an `GatewayReply`. Missing/non-string
+  content (including an empty `choices` list) shall raise
+  `GatewayError("BAD_RESPONSE", ...)`.
 - **ORCH-R66** `build_voice_event(au, room, when)` shall produce a
   `VoiceEvent` whose:
    - `text` follows the template
@@ -355,7 +373,44 @@ Implements `docs/contracts/openclaw-connector.md`.
      transcript, room_id, room_name, captured_at` (ISO-8601). The
      orchestrator does not currently send metadata over the wire,
      but ORCH-R66 locks the in-process shape so a richer connector
-     can use it without touching the builder.
+     can use it without touching the builder. Both providers
+     receive the same `voice_event.text`; only the body wrapping
+     differs (ORCH-R63 vs ORCH-R67).
+- **ORCH-R67** When `gateway_provider == "hermes"` the request
+  shall include headers:
+   - `Authorization: Bearer <gateway_token>`,
+   - `x-hermes-session-key: <session_key>`,
+   - `Content-Type: application/json`.
+  No `x-openclaw-*` header shall be sent. `message_channel` is
+  ignored (the Hermes Gateway does not consume it).
+- **ORCH-R68** When `gateway_provider == "hermes"` the request body
+  shall be `{"model": "<backend_model_override>", "messages":
+  [{"role":"user", "content": "<voice_event.text>\n\n<instruction>"}]}`
+  where `<instruction>` is the same `[VOICE_INTERCOM_INSTRUCTION:]`
+  block produced by ORCH-R6A. The `backend_model_override` field
+  is required for Hermes and shall appear in
+  `RuntimeConfig.required_secrets()` when missing (CORE-R14).
+  Unlike OpenClaw, no `[VOICE_INTERCOM_API]` prefix and no
+  OpenClaw-specific tool-restriction addendum is added; the
+  Hermes deployment may layer additional system-level prompting
+  on top.
+- **ORCH-R69** The connector shall reuse the same `_parse_response`
+  logic for both providers. The `[VOICE_CONTINUE]` marker detection
+  and stripping (CONV-R10..R13, CONV-R51) shall apply uniformly:
+  any provider whose LLM emits the marker triggers conversation
+  mode in the orchestrator.
+- **ORCH-R6A** A shared helper `_voice_intercom_instruction()`
+  shall return the provider-agnostic instruction text appended to
+  every outbound request body (both OpenClaw and Hermes). The
+  helper shall, at minimum, instruct the receiving agent to:
+   - return its reply as plain text only;
+   - not invoke its own TTS tooling (the voice intercom handles
+     playback);
+   - emit the literal `[VOICE_CONTINUE]` token anywhere in the
+     reply when it wants the microphone re-opened for one more
+     turn (conversation mode, CONV-R42).
+  Because both providers share this helper, the `[VOICE_CONTINUE]`
+  protocol works identically regardless of `gateway_provider`.
 
 ### Turn signal sink (`TurnSignalSink`)
 
@@ -425,7 +480,7 @@ request that the microphone re-open immediately after the assistant
 finishes speaking, so the user can continue talking without saying the
 wake word again. The signal is in-band: a literal `[VOICE_CONTINUE]`
 token in the OpenClaw reply text. Companion docs: `docs/state-machine.md
-§Conversation mode`, `docs/contracts/openclaw-connector.md
+§Conversation mode`, `docs/contracts/gateway-connector.md
 §Conversation continuation`.
 
 - **CONV-R10** The orchestrator shall recognize the literal token
@@ -495,19 +550,19 @@ token in the OpenClaw reply text. Companion docs: `docs/state-machine.md
   exactly as for a normal-turn dropped non-command (record + soft-end
   via `ERROR("not_directed_or_unintelligible") → IDLE` with
   `notify_turn_finished()`). The conversation chain ends.
-- **CONV-R40** `OpenClawHttpConnector.submit_voice_event` shall
-  return `OpenClawReply(text: str, conversation_continue: bool)`
+- **CONV-R40** `GatewayHttpConnector.submit_voice_event` shall
+  return `GatewayReply(text: str, conversation_continue: bool)`
   instead of a bare `str`. `text` is the marker-stripped speakable
   reply; `conversation_continue` is `True` iff the original payload
   contained `[VOICE_CONTINUE]` per CONV-R10..R13.
-- **CONV-R41** The `OpenClawConnector` Protocol shall be updated to
-  return `OpenClawReply`. `submit_voice_event` keeps its name and
+- **CONV-R41** The `GatewayConnector` Protocol shall be updated to
+  return `GatewayReply`. `submit_voice_event` keeps its name and
   budget; only the return type changes. This is a breaking interface
   change relative to ORCH-R61; orchestrator code and tests are
   updated in lockstep.
 - **CONV-R42** The OpenClaw outbound envelope (the
   `[VOICE_INTERCOM_INSTRUCTION: ...]` block in
-  `OpenClawHttpConnector._build_request`) shall additionally
+  `GatewayHttpConnector._build_request`) shall additionally
   instruct the LLM that emitting the literal `[VOICE_CONTINUE]`
   token in its reply will keep the microphone open for one more
   turn. The exact wording is implementation detail; the requirement
@@ -516,7 +571,7 @@ token in the OpenClaw reply text. Companion docs: `docs/state-machine.md
   marker-detection path in CONV-R10..R13 shall still run (so the
   marker is stripped from the spoken text and the user never hears
   it) but the connector shall force `conversation_continue = False`
-  in the returned `OpenClawReply`.
+  in the returned `GatewayReply`.
 - **CONV-R60** The follow-up capture shall use
   `signal_sink.notify_capture_started(wake_triggered=True)` so the
   ESPHome bridge emits the standard listening events (RUN_START /

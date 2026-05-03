@@ -10,7 +10,7 @@ Spec reference: §18.
 | `IDLE`           | Listening: ingest active, ring buffer rolling, wake detector running, no active session. |
 | `WAKE_HIT`       | A wake event has fired. Transitional; the orchestrator immediately opens a capture session. |
 | `CAPTURING`      | Active utterance is being assembled (prebuffer + live frames) until silence/timeout. |
-| `PROCESSING`     | Capture finished. Audio-understanding backend call is in flight; on success, voice event built and OpenClaw call is in flight. |
+| `PROCESSING`     | Capture finished. Audio-understanding backend call is in flight; on success, voice event built and gateway call is in flight. |
 | `RESPONDING`     | TTS synthesis + Chromecast playback in flight (until cast device returns to IDLE). |
 | `COOLDOWN`       | Brief window after playback during which wake events are ignored to prevent self-triggering. |
 | `ERROR`          | Something failed (backend, cast, parse, validation). After error handling, returns to `IDLE` (or `UNCONFIGURED` for permanent config errors). |
@@ -43,9 +43,9 @@ CAPTURING ──ws_disconnect──▶ ERROR
 
 PROCESSING ──au_returns AND not_intelligible──▶ ERROR (turn discarded, soft error)
 PROCESSING ──au_returns AND not_directed──▶ ERROR     (turn discarded, soft error)
-PROCESSING ──au_ok AND openclaw_reply_empty_or_NO_REPLY──▶ ERROR (soft end, no TTS)
-PROCESSING ──au_ok AND openclaw_ok──▶ RESPONDING
-PROCESSING ──au_fail OR openclaw_fail──▶ ERROR
+PROCESSING ──au_ok AND gateway_reply_empty_or_NO_REPLY──▶ ERROR (soft end, no TTS)
+PROCESSING ──au_ok AND gateway_ok──▶ RESPONDING
+PROCESSING ──au_fail OR gateway_fail──▶ ERROR
 
 RESPONDING ──playback_ended──▶ COOLDOWN
 RESPONDING ──playback_failed──▶ ERROR
@@ -69,7 +69,7 @@ wake word again to continue speaking.
 | `IDLE → WAKE_HIT` | `not muted` AND `confidence ≥ wake_threshold` AND `time_since_last_cooldown_exit > 0` |
 | `CAPTURING → PROCESSING (silence)` | `smoothed_energy < threshold for ≥ silence_duration` AND `total_speech_duration ≥ min_speech` |
 | `CAPTURING → PROCESSING (timeout)` | `now - capture_start ≥ hard_utterance_timeout` |
-| `PROCESSING → RESPONDING` | `is_intelligible_speech` AND `is_directed_at_assistant` AND `openclaw_reply.text` non-empty |
+| `PROCESSING → RESPONDING` | `is_intelligible_speech` AND `is_directed_at_assistant` AND `gateway_reply.text` non-empty |
 
 ## Side effects per transition (reference)
 
@@ -109,14 +109,14 @@ re-arm ambient streaming.
 
 ## Conversation mode
 
-The LLM (via the OpenClaw connector) may request that the microphone
+The LLM (via the gateway connector) may request that the microphone
 re-open immediately after the assistant finishes speaking. This is the
 "conversation mode" — it lets the user continue the dialogue without
 saying the wake word again.
 
 ### Signal
 
-- The OpenClaw reply contains the literal token `[VOICE_CONTINUE]`
+- The agent reply contains the literal token `[VOICE_CONTINUE]`
   (case-sensitive, exact match) anywhere in the text.
 - The connector strips the marker before returning, so the user never
   hears it.
