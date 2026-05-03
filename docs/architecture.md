@@ -92,7 +92,7 @@ from every package.
 | 4 | Silence detector | `capture/silence.py` | Frame-level energy with EMA smoothing. Supports fixed threshold + dynamic relative threshold after speech peak. |
 | 5 | Capture session | `capture/capture.py` | Owns one in-flight utterance: prebuffer + live frames until silence/timeout. Builds the final clip as a single PCM byte array in memory. |
 | 6 | State machine | `core/state.py` | Explicit `RuntimeState` enum + transition table. Single source of truth for `UNCONFIGURED / IDLE / WAKE_HIT / CAPTURING / PROCESSING / RESPONDING / COOLDOWN / ERROR`. Emits transitions onto an in-process bus. |
-| 7 | Orchestrator | `orchestration/orchestrator.py` | Wires everything together. Drives the state machine on wake hits, silence events, backend results, playback events. The ONLY component that knows the full flow. |
+| 7 | Orchestrator | `orchestration/orchestrator.py` | Wires everything together. Drives the state machine on wake hits, silence events, backend results, playback events. Also handles conversation mode: when the LLM signals `[VOICE_CONTINUE]`, the orchestrator re-opens the microphone after cooldown without waiting for a new wake event (see `docs/state-machine.md §Conversation mode`). The ONLY component that knows the full flow. |
 | 8 | Audio-understanding adapter | `orchestration/backends/audio_understanding/` | Abstract `AudioUnderstandingBackend` + concrete `GeminiAudioUnderstandingBackend`. Submits clip, returns `AudioUnderstanding`. |
 | 9 | Voice-event builder | `orchestration/backends/openclaw/event_builder.py` | Pure function: `(AudioUnderstanding, RoomContext) → VoiceEvent` (string + structured metadata). |
 | 10 | OpenClaw connector | `orchestration/backends/openclaw/connector.py` | HTTP client to the documented OpenClaw Gateway OpenAI-compatible API. Routes via `x-openclaw-session-key`. Returns reply text. |
@@ -168,14 +168,20 @@ of cast devices working on the LAN — see `docs/deployment.md`.
 
 ### 4.4 OpenClaw connector
 
-- Interface: `async def submit_voice_event(session_key, voice_event, *, budget_ms=12000) -> str`.
+- Interface: `async def submit_voice_event(session_key, voice_event, *, budget_ms=12000) -> OpenClawReply`
+  where `OpenClawReply(text: str, conversation_continue: bool)`.
 - HTTP `POST {base_url}/v1/chat/completions`.
 - Bearer auth, explicit session routing via `x-openclaw-session-key`,
   synthetic channel context via `x-openclaw-message-channel`, optional
   backend model override via `x-openclaw-model`.
 - The adapter wraps the voice event in a `[VOICE_INTERCOM_API]` envelope
   so the receiving OpenClaw session treats it the same way as the
-  already-working local voice intercom flow.
+  already-working local voice intercom flow. The envelope also
+  documents the `[VOICE_CONTINUE]` marker the LLM may emit to keep
+  the microphone open for one more turn (conversation mode).
+- The connector strips `[VOICE_CONTINUE]` from the reply text before
+  returning, and sets `conversation_continue=True` whenever the
+  marker is observed. See `docs/state-machine.md §Conversation mode`.
 - Kept in a single adapter file so the wire format can still be swapped
   later without changes elsewhere.
 - See `docs/contracts/openclaw-connector.md`.
@@ -203,6 +209,14 @@ RESPONDING → COOLDOWN → IDLE`.
 `IDLE` after error handling, except permanent config errors which fall
 back to `UNCONFIGURED`.
 
+Conversation mode introduces one extra edge `COOLDOWN → CAPTURING`,
+taken when the LLM emits a `[VOICE_CONTINUE]` marker in its reply.
+The follow-up capture skips wake-word detection but otherwise behaves
+exactly like a wake-triggered capture (same silence detection, same
+`max_utterance_seconds`). The chain is bounded by
+`conversation.max_consecutive_turns`. See `docs/state-machine.md
+§Conversation mode`.
+
 Full transition table, guards, side effects, and which component drives
 each transition: see `docs/state-machine.md`.
 
@@ -228,6 +242,8 @@ Current implementation defaults that materially affect live behavior:
 - `audio.max_utterance_seconds = 10`
 - `audio.prebuffer_seconds = 2.5`
 - `playback.cooldown_seconds = 2.0`
+- `conversation.enabled = true`
+- `conversation.max_consecutive_turns = 8`
 - ESPHome bridge mode re-arms ambient streaming after connect, turn
   finish, turn error, abort, and forced idle reset.
 

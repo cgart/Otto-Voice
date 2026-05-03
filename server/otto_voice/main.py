@@ -128,6 +128,7 @@ class App:
                 agent_target=cfg.openclaw.agent_target,
                 message_channel=cfg.openclaw.message_channel,
                 backend_model_override=cfg.openclaw.backend_model_override,
+                conversation_enabled=cfg.conversation.enabled,
             )
         except Exception as e:
             self.state.set_configured(False, degraded=True)
@@ -152,6 +153,7 @@ class App:
             media=self.media,
             player=self.player,
             signal_sink=self._bridge,
+            conversation_broadcaster=self.api.broadcast_conversation,
         )
         self.state.set_selected_backends(
             audio_understanding=cfg.audio_understanding.backend,

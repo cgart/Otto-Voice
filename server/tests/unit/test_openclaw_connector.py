@@ -71,7 +71,8 @@ async def test_submit_returns_reply(server):
         backend_model_override="anthropic/claude-sonnet-4-6",
     )
     reply = await conn.submit_voice_event("S1", VoiceEvent(text="hello"))
-    assert reply == "hi back"
+    assert reply.text == "hi back"
+    assert reply.conversation_continue is False
     assert state["requests"][0]["session_key"] == "S1"
     assert state["requests"][0]["auth"] == "Bearer tok123"
     assert state["requests"][0]["message_channel"] == "telegram"
@@ -115,4 +116,4 @@ async def test_reply_tags_are_stripped(server):
     state["body"] = {"choices": [{"message": {"content": "[[reply_to_current]] hi there"}}]}
     conn = OpenClawHttpConnector(f"http://127.0.0.1:{port}", "tok")
     reply = await conn.submit_voice_event("S1", VoiceEvent(text="hi"))
-    assert reply == "hi there"
+    assert reply.text == "hi there"

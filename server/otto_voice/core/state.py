@@ -33,7 +33,9 @@ _ALLOWED: dict[RuntimeState, set[RuntimeState]] = {
     RuntimeState.CAPTURING: {RuntimeState.PROCESSING, RuntimeState.ERROR},
     RuntimeState.PROCESSING: {RuntimeState.RESPONDING, RuntimeState.ERROR},
     RuntimeState.RESPONDING: {RuntimeState.COOLDOWN, RuntimeState.ERROR},
-    RuntimeState.COOLDOWN: {RuntimeState.IDLE},
+    # COOLDOWN -> CAPTURING is the conversation-mode follow-up edge
+    # (see docs/state-machine.md §Conversation mode and CONV-R20).
+    RuntimeState.COOLDOWN: {RuntimeState.IDLE, RuntimeState.CAPTURING},
     RuntimeState.ERROR: {RuntimeState.IDLE, RuntimeState.UNCONFIGURED},
 }
 
@@ -60,6 +62,7 @@ class StateSnapshot:
     volume_profile: str
     discovered_devices: list[str]
     uptime_seconds: int
+    conversation_depth: int
 
     def as_json(self) -> dict:
         return {
@@ -80,6 +83,7 @@ class StateSnapshot:
             "volume": self.volume,
             "volume_profile": self.volume_profile,
             "discovered_devices": self.discovered_devices,
+            "conversation_depth": self.conversation_depth,
             "uptime_seconds": self.uptime_seconds,
         }
 
@@ -109,6 +113,7 @@ class StateMachine:
         self._volume: int = 50
         self._volume_profile: str = "normal"
         self._discovered_devices: list[str] = []
+        self._conversation_depth: int = 0
         self._started_at = datetime.now(timezone.utc)
         self._listeners: list[Listener] = []
 
@@ -124,7 +129,24 @@ class StateMachine:
         self._state = target
         if target == RuntimeState.ERROR and reason:
             self._last_error = reason
+        # Any return to IDLE clears the conversation chain (CORE-R28).
+        if target == RuntimeState.IDLE:
+            self._conversation_depth = 0
         self._notify()
+
+    def increment_conversation_depth(self) -> None:
+        """Bump the conversation chain counter by one.
+
+        Called by the orchestrator immediately after taking the
+        `COOLDOWN -> CAPTURING` follow-up edge (CONV-R22 / CONV-R30).
+        Reset to 0 on any transition into IDLE.
+        """
+        self._conversation_depth += 1
+        self._notify()
+
+    @property
+    def conversation_depth(self) -> int:
+        return self._conversation_depth
 
     # -- flags ------------------------------------------------------------
 
@@ -198,6 +220,7 @@ class StateMachine:
             volume=self._volume,
             volume_profile=self._volume_profile,
             discovered_devices=list(self._discovered_devices),
+            conversation_depth=self._conversation_depth,
             uptime_seconds=uptime,
         )
 

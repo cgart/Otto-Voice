@@ -130,7 +130,8 @@ local-control-api, ha-integration}.md`.
 
 - **CORE-R10** `RuntimeConfig` shall carry exactly these top-level
   sections: `openclaw`, `audio_understanding`, `tts`, `playback`,
-  `audio`, `wakeword`, `room`. Adding sections is a breaking change.
+  `audio`, `wakeword`, `room`, `conversation`. Adding sections is
+  a breaking change.
 - **CORE-R11** `RuntimeConfig` shall validate via Pydantic. Unknown
   fields are accepted (forward compat) but unknown enum values for
   `audio_understanding.backend` (`"gemini"`) and `tts.backend`
@@ -144,7 +145,12 @@ local-control-api, ha-integration}.md`.
   `playback.cooldown_seconds=2.0`, `audio.silence.fixed_threshold=520.0`,
   `audio.silence.silence_duration_ms=1500`,
   `audio.silence.smoothing_alpha=0.2`,
-  `wakeword.confidence_threshold=0.5`, `playback.default_profile="normal"`.
+  `wakeword.confidence_threshold=0.5`, `playback.default_profile="normal"`,
+  `conversation.enabled=True`, `conversation.max_consecutive_turns=8`.
+- **CORE-R18** `conversation.enabled` shall be a boolean (default
+  `True`). `conversation.max_consecutive_turns` shall be an integer in
+  `[1, 50]` (default `8`); out-of-range values shall fail Pydantic
+  validation.
 - **CORE-R14** `RuntimeConfig.required_secrets()` shall return the
   list of secret slot names (dotted paths into the config) that are
   unset for the *currently selected* backends. The set of slots
@@ -179,8 +185,10 @@ local-control-api, ha-integration}.md`.
   `CAPTURING→{PROCESSING, ERROR}`,
   `PROCESSING→{RESPONDING, ERROR}`,
   `RESPONDING→{COOLDOWN, ERROR}`,
-  `COOLDOWN→{IDLE}`,
+  `COOLDOWN→{IDLE, CAPTURING}`,
   `ERROR→{IDLE, UNCONFIGURED}`.
+  The `COOLDOWN→CAPTURING` edge exists exclusively for conversation
+  mode (CONV-R20).
 - **CORE-R22** When `target == ERROR` and `reason` is non-empty,
   `transition` shall record `reason` so it appears in
   `StateSnapshot.last_error`.
@@ -202,6 +210,13 @@ local-control-api, ha-integration}.md`.
   `[0, 100]`. `set_volume_profile(name)` shall accept any string;
   validation against `PROFILES` is the API layer's responsibility
   (CORE-R44).
+- **CORE-R28** `StateMachine` shall expose `conversation_depth: int`
+  via the snapshot. The orchestrator shall increment it via
+  `increment_conversation_depth()` immediately after taking the
+  `COOLDOWN → CAPTURING` follow-up edge (per CONV-R30). Any
+  transition into `IDLE` (from any source state) shall reset
+  `conversation_depth` to `0` inside `transition()` so a fresh wake
+  always starts at depth 0.
 
 ### Volume profiles (`profiles.py`)
 
@@ -342,6 +357,16 @@ Implements `docs/contracts/local-control-api.md`.
 - **CORE-R83** All error responses shall use the envelope
   `{"error":{"code":"<CODE>","detail":"<text>"}}` per
   `local-control-api.md` §"Error envelope".
+- **CORE-R84** The WS `/events` stream shall additionally broadcast a
+  `{"type":"conversation","payload":{"phase":"continue"|"end","depth":<int>}}`
+  event when the orchestrator either takes the conversation-continue
+  edge (`phase="continue"`, `depth = new conversation_depth`) or
+  terminates a multi-turn chain (`phase="end"`, `depth = 0`). The
+  broadcast surface used is the same one as `state` events
+  (CORE-R82); failure delivering to one client shall not affect
+  others. The orchestrator emits these via a public method
+  `ControlApi.broadcast_conversation(phase, depth)` so it does not
+  need to construct WebSocket frames itself.
 
 ### PCM ⇄ WAV codec (`wav.py`)
 

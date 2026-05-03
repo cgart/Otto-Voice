@@ -13,9 +13,28 @@ import aiohttp
 from pydantic import BaseModel, Field
 
 
+# Marker the LLM may emit anywhere in its reply to request that the
+# microphone re-open immediately (conversation mode). See
+# `docs/state-machine.md §Conversation mode` and CONV-R10..R13.
+VOICE_CONTINUE_MARKER = "[VOICE_CONTINUE]"
+
+
 class VoiceEvent(BaseModel):
     text: str
     metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class OpenClawReply(BaseModel):
+    """Structured reply from the OpenClaw connector.
+
+    `text` is the speakable reply with the `[VOICE_CONTINUE]` marker
+    stripped (per CONV-R11). `conversation_continue` is True iff the
+    raw payload contained the marker AND `conversation_enabled` was
+    True on the connector (per CONV-R10, CONV-R51).
+    """
+
+    text: str
+    conversation_continue: bool = False
 
 
 class OpenClawError(Exception):
@@ -47,7 +66,7 @@ class OpenClawConnector(Protocol):
         voice_event: VoiceEvent,
         *,
         budget_ms: int = 12000,
-    ) -> str: ...
+    ) -> OpenClawReply: ...
 
 
 class OpenClawHttpConnector:
@@ -61,12 +80,14 @@ class OpenClawHttpConnector:
         agent_target: str = "openclaw/default",
         message_channel: str = "telegram",
         backend_model_override: str | None = None,
+        conversation_enabled: bool = True,
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._token = gateway_token
         self._agent_target = agent_target
         self._message_channel = message_channel
         self._backend_model_override = backend_model_override
+        self._conversation_enabled = conversation_enabled
 
     async def submit_voice_event(
         self,
@@ -74,7 +95,7 @@ class OpenClawHttpConnector:
         voice_event: VoiceEvent,
         *,
         budget_ms: int = 12000,
-    ) -> str:
+    ) -> OpenClawReply:
         url = f"{self._base_url}/v1/chat/completions"
         body = self._build_request(voice_event)
         timeout = aiohttp.ClientTimeout(total=budget_ms / 1000.0)
@@ -113,7 +134,10 @@ class OpenClawHttpConnector:
             "[VOICE_INTERCOM_INSTRUCTION: This message arrived via the voice intercom HTTP API. "
             "Return your reply as plain text ONLY. Do NOT call speak.py, do NOT use exec tools for TTS, "
             "do NOT reply with NO_REPLY. The voice intercom system handles TTS playback independently. "
-            "Just answer the person directly.]"
+            "Just answer the person directly. "
+            "If you want the user to be able to keep talking without saying the wake word again, "
+            f"include the literal token {VOICE_CONTINUE_MARKER} anywhere in your reply; the voice "
+            "intercom will strip it before speaking and re-open the microphone for one more turn.]"
         )
         return {
             "model": self._agent_target,
@@ -125,13 +149,26 @@ class OpenClawHttpConnector:
             ],
         }
 
-    @staticmethod
-    def _parse_response(payload: dict) -> str:
+    def _parse_response(self, payload: dict) -> OpenClawReply:
         try:
             reply = payload["choices"][0]["message"]["content"]
             if not isinstance(reply, str):
                 raise TypeError("choices[0].message.content not string")
-            reply = __import__("re").sub(r"\[\[\s*reply_to[^\]]*\]\]\s*", "", reply).strip()
-            return reply
+            reply = __import__("re").sub(r"\[\[\s*reply_to[^\]]*\]\]\s*", "", reply)
+            # Detect & strip the conversation-continue marker (CONV-R10, R11).
+            marker_seen = VOICE_CONTINUE_MARKER in reply
+            if marker_seen:
+                reply = reply.replace(VOICE_CONTINUE_MARKER, "")
+            reply = reply.strip()
+            # CONV-R13: NO_REPLY wins over [VOICE_CONTINUE].
+            if "NO_REPLY" in reply:
+                marker_seen = False
+            # CONV-R12: marker-only reply collapses to NO_REPLY semantics.
+            if marker_seen and not reply:
+                marker_seen = False
+                reply = "NO_REPLY"
+            # CONV-R51: connector-level kill switch.
+            conversation_continue = marker_seen and self._conversation_enabled
+            return OpenClawReply(text=reply, conversation_continue=conversation_continue)
         except (KeyError, TypeError, IndexError) as e:
             raise OpenClawError("BAD_RESPONSE", str(e)) from e

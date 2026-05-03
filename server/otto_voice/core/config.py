@@ -89,6 +89,11 @@ class RoomConfig(BaseModel):
     name: str = "Default Room"
 
 
+class ConversationConfig(BaseModel):
+    enabled: bool = True
+    max_consecutive_turns: int = Field(8, ge=1, le=50)
+
+
 class RuntimeConfig(BaseModel):
     openclaw: OpenClawConfig
     audio_understanding: AudioUnderstandingConfig
@@ -97,6 +102,7 @@ class RuntimeConfig(BaseModel):
     audio: AudioConfig = Field(default_factory=AudioConfig)
     wakeword: WakeWordConfig = Field(default_factory=WakeWordConfig)
     room: RoomConfig = Field(default_factory=RoomConfig)
+    conversation: ConversationConfig = Field(default_factory=ConversationConfig)
 
     def required_secrets(self) -> list[str]:
         """Return the list of REQUIRED secret slot names for the

@@ -417,3 +417,112 @@ PE device. It is *optional* and activated by `OTTO_ESPHOME_HOST`.
 - **ORCH-R85** Bridge failures (entity discovery, event send, UDP
   listener) shall be logged at WARNING but shall not propagate to
   the orchestrator.
+
+### Conversation mode
+
+A "conversation mode" is the ability of the LLM (via OpenClaw) to
+request that the microphone re-open immediately after the assistant
+finishes speaking, so the user can continue talking without saying the
+wake word again. The signal is in-band: a literal `[VOICE_CONTINUE]`
+token in the OpenClaw reply text. Companion docs: `docs/state-machine.md
+§Conversation mode`, `docs/contracts/openclaw-connector.md
+§Conversation continuation`.
+
+- **CONV-R10** The orchestrator shall recognize the literal token
+  `[VOICE_CONTINUE]` (case-sensitive, exact match) anywhere in the
+  OpenClaw reply text as the conversation-continue signal.
+- **CONV-R11** The marker shall be stripped from the reply text
+  *before* it is passed to `tts.synthesize(...)`. The user must never
+  hear the marker itself.
+- **CONV-R12** A reply that is *only* `[VOICE_CONTINUE]` (i.e. empty
+  after stripping and trimming whitespace) shall be treated as
+  `NO_REPLY` (soft-end the turn) and shall **not** trigger a
+  follow-up capture.
+- **CONV-R13** When the reply contains both `NO_REPLY` and
+  `[VOICE_CONTINUE]`, `NO_REPLY` shall win: the marker is stripped
+  for cleanliness but no follow-up capture is opened.
+- **CONV-R20** A new direct state-machine transition
+  `COOLDOWN → CAPTURING` shall be honoured (added to the table in
+  `core.state` and `docs/state-machine.md`). It is taken **only** on
+  the conversation-continue path; the normal `COOLDOWN → IDLE`
+  remains the default.
+- **CONV-R21** The follow-up capture shall be suppressed when the
+  state machine has `muted == True` or no satellite is currently
+  connected (`satellite_connected == False`). In either case the
+  orchestrator shall log `conversation suppressed (<reason>)` at
+  INFO and route `COOLDOWN → IDLE` as normal.
+- **CONV-R22** The state machine shall expose
+  `conversation_depth: int` (see CORE-R28). The orchestrator shall
+  call `state.increment_conversation_depth()` immediately after
+  transitioning `COOLDOWN → CAPTURING` for a follow-up turn. Any
+  transition into `IDLE` shall reset the counter to `0` (handled in
+  `state.transition()` per CORE-R28).
+- **CONV-R30** After a successful playback in `_respond()` the
+  orchestrator shall, in this order:
+   1. `notify_turn_finished()` and `state.transition(COOLDOWN)`
+      (unchanged from ORCH-R34);
+   2. `await asyncio.sleep(playback.cooldown_seconds)` (unchanged —
+      protects against TTS tail);
+   3. if conversation-continue was signalled by the connector AND
+      `state.snapshot().conversation_depth + 1 <=
+      conversation.max_consecutive_turns` AND the gate in CONV-R21
+      admits: skip the call to `cooldown_gate.force_block()`, open
+      a fresh `CaptureSession` for the original `satellite_id` with
+      a *zero-byte* prebuffer, transition `COOLDOWN → CAPTURING`,
+      call `state.increment_conversation_depth()`, and call
+      `signal_sink.notify_capture_started(wake_triggered=True)`
+      (per CONV-R60);
+   4. otherwise take the existing path: `force_block()` →
+      `transition(IDLE)` → `force_idle_reset()`.
+- **CONV-R31** When the chain breaks because
+  `conversation_depth + 1 > conversation.max_consecutive_turns`
+  the orchestrator shall log `conversation chain limit reached
+  (depth=<n>)` at INFO and route `COOLDOWN → IDLE` normally.
+- **CONV-R32** The follow-up capture shall reuse the existing
+  per-satellite `RingBuffer` and `WakeWordEngine` (no resource
+  churn). The wake engine's `feed()` continues to be called; its
+  emissions are ignored while a `CaptureSession` is in flight (this
+  is already the behaviour per ORCH-R20).
+- **CONV-R33** If the follow-up capture seals as `TOO_SHORT` (user
+  said nothing) the orchestrator shall route to `IDLE` via
+  `ERROR(reason="conversation_too_short")` and shall call
+  `notify_turn_finished()` (NOT `notify_turn_error`) — this is a
+  normal end-of-conversation, not a fault. The `IDLE` transition
+  resets `conversation_depth` to `0` per CORE-R28.
+- **CONV-R34** If the follow-up capture's AU returns
+  `is_directed_at_assistant == False` or
+  `is_intelligible_speech == False` the orchestrator shall behave
+  exactly as for a normal-turn dropped non-command (record + soft-end
+  via `ERROR("not_directed_or_unintelligible") → IDLE` with
+  `notify_turn_finished()`). The conversation chain ends.
+- **CONV-R40** `OpenClawHttpConnector.submit_voice_event` shall
+  return `OpenClawReply(text: str, conversation_continue: bool)`
+  instead of a bare `str`. `text` is the marker-stripped speakable
+  reply; `conversation_continue` is `True` iff the original payload
+  contained `[VOICE_CONTINUE]` per CONV-R10..R13.
+- **CONV-R41** The `OpenClawConnector` Protocol shall be updated to
+  return `OpenClawReply`. `submit_voice_event` keeps its name and
+  budget; only the return type changes. This is a breaking interface
+  change relative to ORCH-R61; orchestrator code and tests are
+  updated in lockstep.
+- **CONV-R42** The OpenClaw outbound envelope (the
+  `[VOICE_INTERCOM_INSTRUCTION: ...]` block in
+  `OpenClawHttpConnector._build_request`) shall additionally
+  instruct the LLM that emitting the literal `[VOICE_CONTINUE]`
+  token in its reply will keep the microphone open for one more
+  turn. The exact wording is implementation detail; the requirement
+  is that the instruction is sent.
+- **CONV-R51** When `conversation.enabled == False` the
+  marker-detection path in CONV-R10..R13 shall still run (so the
+  marker is stripped from the spoken text and the user never hears
+  it) but the connector shall force `conversation_continue = False`
+  in the returned `OpenClawReply`.
+- **CONV-R60** The follow-up capture shall use
+  `signal_sink.notify_capture_started(wake_triggered=True)` so the
+  ESPHome bridge emits the standard listening events (RUN_START /
+  STT_START / STT_VAD_START) and the device LEDs light up — the
+  user gets the same "I'm listening" indicator as after a wake
+  word. This intentionally overrides what would naively be
+  `wake_triggered=False` (since no wake event happened) because the
+  *user-facing* semantics of conversation mode is "the assistant is
+  listening to you again". Bridge code is unchanged.

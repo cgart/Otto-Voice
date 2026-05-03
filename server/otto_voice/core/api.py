@@ -224,6 +224,26 @@ class ControlApi:
         for ws in list(self._ws_clients):
             asyncio.run_coroutine_threadsafe(self._safe_send(ws, payload), loop)
 
+    def broadcast_conversation(self, phase: str, depth: int) -> None:
+        """Push a `conversation` event to every connected /events client.
+
+        Called by the orchestrator on conversation-mode transitions
+        (CORE-R84, CONV-R30..R33). Phase is `"continue"` when a
+        follow-up turn opens, `"end"` when the chain terminates.
+        """
+        try:
+            loop = asyncio.get_event_loop()
+        except RuntimeError:
+            return
+        if not loop.is_running():
+            return
+        payload = {
+            "type": "conversation",
+            "payload": {"phase": phase, "depth": depth},
+        }
+        for ws in list(self._ws_clients):
+            asyncio.run_coroutine_threadsafe(self._safe_send(ws, payload), loop)
+
     @staticmethod
     async def _safe_send(ws: web.WebSocketResponse, payload: dict[str, Any]) -> None:
         try:
