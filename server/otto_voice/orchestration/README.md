@@ -312,7 +312,7 @@ Implements `docs/contracts/gateway-connector.md`. The connector talks
 to one of two upstream gateways selected by
 `openclaw.gateway_provider`:
 
-- `"openclaw"` (default, legacy) — the documented OpenClaw Gateway
+- `"openclaw"` (default) — the documented OpenClaw Gateway
   OpenAI-compatible HTTP API.
 - `"hermes"` — the Hermes Gateway, also OpenAI-compatible but with a
   simpler header surface and no in-band envelope.

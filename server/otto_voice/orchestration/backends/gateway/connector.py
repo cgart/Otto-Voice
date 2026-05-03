@@ -5,7 +5,7 @@ backend* (the LLM-powered system that interprets the user's voice
 turn and produces a spoken reply). Two upstream gateway providers are
 supported, selected at runtime via `gateway.gateway_provider`:
 
-- ``"openclaw"`` (legacy, default) — OpenClaw Gateway
+- ``"openclaw"`` (default) — OpenClaw Gateway
   OpenAI-compatible API. Provider-specific request shape lives in
   `gateway/openclaw.py`.
 - ``"hermes"`` — Hermes Gateway. Provider-specific request shape lives

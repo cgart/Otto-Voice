@@ -172,7 +172,7 @@ of cast devices working on the LAN — see `docs/deployment.md`.
   where `GatewayReply(text: str, conversation_continue: bool)`.
 - HTTP `POST {base_url}/v1/chat/completions` for either provider.
 - The active provider is selected by `gateway.gateway_provider`:
-  - `"openclaw"` (default, legacy): bearer auth, session routing via
+  - `"openclaw"` (default): bearer auth, session routing via
     `x-openclaw-session-key`, channel context via
     `x-openclaw-message-channel`, optional model override via
     `x-openclaw-model`. The body wraps `voice_event.text` in a

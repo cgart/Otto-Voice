@@ -1,22 +1,26 @@
-# Contract: Gateway connector (OpenClaw / Hermes)
+# Contract: Gateway connector
 
 Spec reference: §3.3, §10.
 
-The connector talks to one of two upstream gateways, selected at
-runtime by `openclaw.gateway_provider`:
+The voice server forwards each interpreted voice turn to an **agent
+backend** via an HTTP gateway. The gateway is a thin OpenAI-compatible
+HTTP layer in front of the agent — Otto Voice does not run the agent
+itself. Two gateway providers are currently supported, selected at
+runtime by `gateway.gateway_provider`:
 
-- **`"openclaw"`** (default, legacy) — the documented OpenClaw Gateway
-  OpenAI-compatible HTTP API. Voice turns are routed into an
-  already-existing OpenClaw session with the same behavior as the
-  current local voice-intercom flow.
-- **`"hermes"`** — the Hermes Gateway, also OpenAI-compatible but
-  with a simpler header surface and no in-band envelope: just a
-  `model` + `messages` payload with bearer auth and a single
-  session-key header.
+- **`"openclaw"`** — the OpenClaw Gateway (default). Wire format
+  documented in [`gateway-openclaw.md`](gateway-openclaw.md).
+- **`"hermes"`** — the Hermes Gateway. Wire format documented in
+  [`gateway-hermes.md`](gateway-hermes.md).
 
-The connector is provider-agnostic. The Python package lives at
-`otto_voice.orchestration.backends.gateway`, with provider-specific
-request shapes split into separate modules
+Both providers speak `POST {base_url}/v1/chat/completions` and return
+an OpenAI-compatible JSON response. They differ in headers, body
+shape, and the OpenClaw-specific in-band envelope. The connector
+dispatches on `gateway_provider`; everything below is shared between
+providers.
+
+The Python package lives at `otto_voice.orchestration.backends.gateway`,
+with provider-specific request shapes split into separate modules
 (`gateway/openclaw.py`, `gateway/hermes.py`); shared dispatch,
 response parsing, and the `[VOICE_INTERCOM_INSTRUCTION:]` block live
 in `gateway/connector.py`.
@@ -29,7 +33,7 @@ provider sits in front of it.
 
 ```python
 class VoiceEvent(BaseModel):
-    text: str                    # the human-readable phrasing for OpenClaw
+    text: str                    # the human-readable phrasing for the agent
     metadata: dict[str, Any]     # structured extras
 
 class GatewayReply(BaseModel):
@@ -48,34 +52,44 @@ class GatewayConnector(Protocol):
 
 Returns the final reply (text + flags), or raises.
 
-## HTTP wire format — `gateway_provider: "openclaw"`
+## Voice event builder (spec §10.4)
 
-Request:
+`event_builder.build_voice_event(au: AudioUnderstanding, room: RoomContext, when: datetime) -> VoiceEvent`
+
+`text` follows this template so the receiving agent sees a
+voice-style user turn similar to the current local voice server:
+
 ```
-POST {base_url}/v1/chat/completions
-Authorization: Bearer {gateway_token}
-x-openclaw-session-key: {session_key}
-x-openclaw-message-channel: telegram
-x-openclaw-model: {optional backend model override}
-Content-Type: application/json
-```
-```json
-{
-  "model": "openclaw/default",
-  "messages": [
-    {
-      "role": "user",
-      "content": "[VOICE_INTERCOM_API] [Alex via voice, tone: casual, background: quiet, scene: kitchen]: what time is dinner?\n\n[VOICE_INTERCOM_INSTRUCTION: This message arrived via the voice intercom HTTP API. Return your reply as plain text ONLY. Do NOT call speak.py, do NOT use exec tools for TTS, do NOT reply with NO_REPLY. The voice intercom system handles TTS playback independently. Just answer the person directly. ... [VOICE_CONTINUE] ...]"
-    }
-  ]
-}
+[Speaker via voice, tone: ..., background: ..., actions: ..., scene: ...]: transcript
 ```
 
-The body's `model` field uses `agent_target` from the configuration,
-NOT `backend_model_override`. The override is sent as the optional
-`x-openclaw-model` header when configured.
+Both providers receive the same `voice_event.text`; only the body
+wrapping differs (see provider-specific docs).
 
-Response (200):
+## Shared `[VOICE_INTERCOM_INSTRUCTION:]` block
+
+A provider-agnostic instruction block is appended to the body of
+*every* outbound request, regardless of `gateway_provider`. It tells
+the receiving agent how to behave on the voice channel:
+
+- return its reply as plain text only,
+- not invoke its own TTS tooling (the voice intercom handles
+  playback),
+- emit the literal `[VOICE_CONTINUE]` token anywhere in the reply
+  when it wants the microphone re-opened for one more turn
+  (conversation mode).
+
+This is implemented as `voice_intercom_instruction()` in
+`gateway/connector.py`. Provider-specific addenda (e.g. the
+OpenClaw-only `[VOICE_INTERCOM_OPENCLAW_NOTES:]` block forbidding
+`speak.py` / exec-based TTS / `NO_REPLY`) are layered on top by the
+provider builders and stay out of this generic doc.
+
+## Response shape
+
+Both providers return a standard OpenAI-compatible response on HTTP
+200:
+
 ```json
 {
   "id": "chatcmpl_...",
@@ -83,70 +97,18 @@ Response (200):
     {
       "message": {
         "role": "assistant",
-        "content": "Es gibt später Kartoffeln."
+        "content": "..."
       }
     }
   ]
 }
 ```
 
-## HTTP wire format — `gateway_provider: "hermes"`
-
-Request:
-```
-POST {base_url}/v1/chat/completions
-Authorization: Bearer {gateway_token}
-x-hermes-session-key: {session_key}
-Content-Type: application/json
-```
-```json
-{
-  "model": "google/gemini-2.5-pro",
-  "messages": [
-    {
-      "role": "user",
-      "content": "[Alex via voice, tone: casual, background: quiet, scene: kitchen]: what time is dinner?"
-    }
-  ]
-}
-```
-
-Differences from the OpenClaw shape:
-
-- `x-hermes-session-key` instead of `x-openclaw-session-key`.
-- No `x-openclaw-message-channel`. `message_channel` is still present
-  in the configuration model (the field is shared) but the connector
-  ignores it for Hermes.
-- No `x-openclaw-model`. The model name goes in the body's `model`
-  field instead, where it is sourced from `backend_model_override`.
-  This field is required for Hermes; it is reported via
-  `RuntimeConfig.required_secrets()` when missing.
-- The body's `content` is `voice_event.text` followed by a shared
-  `[VOICE_INTERCOM_INSTRUCTION:]` block — same block as the OpenClaw
-  provider, just without the OpenClaw-specific
-  `[VOICE_INTERCOM_API]` prefix and without the OpenClaw-only
-  tool-restriction addendum. The shared instruction describes the
-  `[VOICE_CONTINUE]` protocol so conversation mode works for either
-  provider regardless of deployment-side system prompting.
-
-Response (200): same OpenAI-compatible shape as OpenClaw. The
-connector's response-parsing path is identical for both providers.
-
-## Voice event builder (spec §10.4)
-
-`event_builder.build(au: AudioUnderstanding, room: RoomContext, when: datetime) -> VoiceEvent`
-
-`text` follows this template so the receiving OpenClaw session sees a
-voice-style user turn similar to the current local voice server:
-
-```
-[Speaker via voice, tone: ..., background: ..., actions: ..., scene: ...]: transcript
-```
-
-The connector prepends `[VOICE_INTERCOM_API]` and appends a short
-instruction block that tells OpenClaw to return plain text only and not
-attempt local TTS. This mirrors the proven behavior of the existing
-voice server used with this OpenClaw instance.
+The connector extracts `choices[0].message.content`, strips any
+leading `[[reply_to_…]]` artifact, runs the conversation-marker
+pipeline (see *Conversation continuation*), and returns a
+`GatewayReply`. Missing or non-string content (including an empty
+`choices` list) raises `GatewayError("BAD_RESPONSE", ...)`.
 
 ## Conversation continuation
 
@@ -171,21 +133,30 @@ The signal is in-band on the reply text:
   connector still strips the marker from the reply (so the user
   never hears it) but always sets `conversation_continue = False`.
 
-The outbound `[VOICE_INTERCOM_INSTRUCTION:]` block in the request
-documents this protocol to the LLM, so the agent knows how to opt in
-to keeping the conversation going.
+The shared `[VOICE_INTERCOM_INSTRUCTION:]` block tells the agent
+this protocol exists, so conversation mode works on either provider
+regardless of deployment-side system prompting.
 
 See `docs/state-machine.md §Conversation mode` for the full state-machine
 contract on the receiving side.
 
 ## Errors
 
-- `GatewayTimeout` — call exceeded budget.
-- `GatewayAuthError` — 401/403.
-- `GatewaySessionError` — 404/409 for missing or unusable target session.
-- `GatewayError(code, detail)` — generic 4xx/5xx.
+Error mapping is identical for both providers:
+
+- `GatewayTimeout` — call exceeded budget (asyncio or aiohttp
+  timeout).
+- `GatewayAuthError` — HTTP 401/403.
+- `GatewaySessionError` — HTTP 404/409 (missing or unusable target
+  session).
+- `GatewayError("HTTP_<status>", body[:300])` — any other `>= 400`.
+- `GatewayError("TRANSPORT", ...)` — `aiohttp.ClientError`.
+- `GatewayError("BAD_RESPONSE", ...)` — malformed 200 payload.
 
 ## Testability
 
 - `FakeGatewayConnector` for unit tests; scripted reply per session_key.
 - Contract tests serialize/deserialize against canonical fixture JSONs.
+- Provider-specific wire-format tests in
+  `server/tests/unit/test_requirements_gateway_providers.py` capture
+  headers + body via a real local aiohttp gateway.
