@@ -57,7 +57,7 @@ from otto_voice.orchestration.backends.gateway import (
 | `backends/audio_understanding/gemini.py`    | `GeminiAudioUnderstandingBackend` — wraps captured PCM into WAV (using `core.wav.pcm16_to_wav`), submits to Gemini, parses JSON response into `AudioUnderstanding`. |
 | `backends/gateway/connector.py`            | `GatewayHttpConnector` — POSTs to `/v1/chat/completions`, dispatching on `gateway.gateway_provider` to the OpenClaw or Hermes request builders. Owns the shared `voice_intercom_instruction()` block, response parsing (`choices[0].message.content`), `[VOICE_CONTINUE]` handling, and the error hierarchy. |
 | `backends/gateway/openclaw.py`             | OpenClaw provider request shape: `x-openclaw-*` headers, `[VOICE_INTERCOM_API]` envelope, OpenClaw-specific notes addendum. See `docs/contracts/gateway-openclaw.md`. |
-| `backends/gateway/hermes.py`               | Hermes provider request shape: `x-hermes-session-key` header, plain OpenAI-compatible body with `backend_model_override` as `model`. See `docs/contracts/gateway-hermes.md`. |
+| `backends/gateway/hermes.py`               | Hermes provider request shape: `x-hermes-session-key` header, plain OpenAI-compatible body with the cosmetic `"hermes-agent"` as `model`. See `docs/contracts/gateway-hermes.md`. |
 | `backends/gateway/event_builder.py`        | `build_voice_event(au, room, when) -> VoiceEvent` — formats the captured turn as `[Speaker via voice, tone: …, scene: …]: transcript` for the agent backend. |
 
 ## How it interplays with the rest
@@ -407,17 +407,22 @@ shapes live in `gateway/openclaw.py` and `gateway/hermes.py`.
 - **ORCH-R67** When `gateway_provider == "hermes"` the request
   shall include headers:
    - `Authorization: Bearer <gateway_token>`,
-   - `x-hermes-session-key: <session_key>`,
+   - `x-hermes-session-key: <session_key>` — the single session
+     routing input: a stable per-channel identifier (e.g.
+     `telegram:<chat-id>`) the Hermes deployment binds to the
+     target agent session,
    - `Content-Type: application/json`.
-  No `x-openclaw-*` header shall be sent. `message_channel` is
-  ignored (the Hermes Gateway does not consume it).
+  No `x-hermes-session-id` and no `x-openclaw-*` header shall be
+  sent. `message_channel` is ignored (the Hermes Gateway does not
+  consume it).
 - **ORCH-R68** When `gateway_provider == "hermes"` the request body
-  shall be `{"model": "<backend_model_override>", "messages":
+  shall be `{"model": "hermes-agent", "messages":
   [{"role":"user", "content": "<voice_event.text>\n\n<instruction>"}]}`
   where `<instruction>` is the same `[VOICE_INTERCOM_INSTRUCTION:]`
-  block produced by ORCH-R6A. The `backend_model_override` field
-  is required for Hermes and shall appear in
-  `RuntimeConfig.required_secrets()` when missing (CORE-R14).
+  block produced by ORCH-R6A. The `model` field is the literal
+  cosmetic identifier `"hermes-agent"` — the Hermes API server
+  selects the actual LLM server-side, so `backend_model_override`
+  is not consumed by this provider.
   Unlike OpenClaw, no `[VOICE_INTERCOM_API]` prefix and no
   OpenClaw-specific tool-restriction addendum is added; the
   Hermes deployment may layer additional system-level prompting

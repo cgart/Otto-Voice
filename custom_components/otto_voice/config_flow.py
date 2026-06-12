@@ -48,29 +48,42 @@ def _password() -> TextSelector:
 SERVER_SCHEMA = vol.Schema({vol.Required(CONF_BASE_URL): str})
 
 
-def _hermes_missing_model(data: dict[str, Any]) -> bool:
-    """Hermes requires `backend_model_override` (used as the body `model`)."""
-    return (
-        data.get(CONF_GATEWAY_PROVIDER) == "hermes"
-        and not (data.get(CONF_GATEWAY_MODEL_OVERRIDE) or "").strip()
+async def _fetch_devices(hass, base_url: str) -> list[str]:
+    """Fetch the server's current cast-device list; discovery rescans
+    continuously, so this is re-queried each time a form is shown."""
+    client = OttoVoiceClient(base_url, async_get_clientsession(hass))
+    try:
+        snap = await client.get_state()
+        return snap.get("discovered_devices", []) or []
+    except Exception:
+        return []
+
+
+def _provider_schema(default: str = "hermes") -> vol.Schema:
+    return vol.Schema(
+        {
+            vol.Required(CONF_GATEWAY_PROVIDER, default=default): SelectSelector(
+                SelectSelectorConfig(options=GATEWAY_PROVIDERS, mode=SelectSelectorMode.DROPDOWN)
+            ),
+        }
     )
 
 
-def _settings_schema(devices: list[str] | None = None) -> vol.Schema:
+def _details_schema(provider: str, devices: list[str] | None = None) -> vol.Schema:
     devices_options = devices or []
-    return vol.Schema(
+    fields: dict[Any, Any] = {
+        vol.Required(CONF_GATEWAY_BASE_URL): str,
+        vol.Required(CONF_GATEWAY_TOKEN): _password(),
+        vol.Required(CONF_GATEWAY_SESSION): _password(),
+    }
+    if provider == "openclaw":
+        fields[vol.Required(CONF_GATEWAY_AGENT_TARGET, default="openclaw/default")] = str
+        fields[vol.Required(CONF_GATEWAY_MESSAGE_CHANNEL, default="telegram")] = str
+        # Optional x-openclaw-model override. Hermes has no model
+        # field at all: its API server selects the LLM server-side.
+        fields[vol.Optional(CONF_GATEWAY_MODEL_OVERRIDE, default="")] = str
+    fields.update(
         {
-            vol.Required(CONF_GATEWAY_PROVIDER, default="openclaw"): SelectSelector(
-                SelectSelectorConfig(options=GATEWAY_PROVIDERS, mode=SelectSelectorMode.DROPDOWN)
-            ),
-            vol.Required(CONF_GATEWAY_BASE_URL): str,
-            vol.Required(CONF_GATEWAY_TOKEN): _password(),
-            vol.Required(CONF_GATEWAY_SESSION): _password(),
-            vol.Required(CONF_GATEWAY_AGENT_TARGET, default="openclaw/default"): str,
-            vol.Required(CONF_GATEWAY_MESSAGE_CHANNEL, default="telegram"): str,
-            # Required for the Hermes provider (sent as the body
-            # `model`); optional x-openclaw-model override for OpenClaw.
-            vol.Optional(CONF_GATEWAY_MODEL_OVERRIDE, default=""): str,
             vol.Required(CONF_AU_BACKEND, default="gemini"): SelectSelector(
                 SelectSelectorConfig(options=AU_BACKENDS, mode=SelectSelectorMode.DROPDOWN)
             ),
@@ -93,6 +106,7 @@ def _settings_schema(devices: list[str] | None = None) -> vol.Schema:
             vol.Optional(CONF_ROOM_NAME, default="Living Room"): str,
         }
     )
+    return vol.Schema(fields)
 
 
 class OttoVoiceConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -100,7 +114,7 @@ class OttoVoiceConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     def __init__(self) -> None:
         self._server_url: str | None = None
-        self._discovered_devices: list[str] = []
+        self._provider: str = "hermes"
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -113,11 +127,6 @@ class OttoVoiceConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 errors["base"] = "cannot_connect"
             else:
                 self._server_url = user_input[CONF_BASE_URL]
-                try:
-                    snap = await client.get_state()
-                    self._discovered_devices = snap.get("discovered_devices", []) or []
-                except Exception:
-                    self._discovered_devices = []
                 return await self.async_step_settings()
         return self.async_show_form(
             step_id="user", data_schema=SERVER_SCHEMA, errors=errors
@@ -126,17 +135,25 @@ class OttoVoiceConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_settings(
         self, user_input: dict[str, Any] | None = None
     ) -> config_entries.ConfigFlowResult:
-        errors: dict[str, str] = {}
         if user_input is not None:
-            if _hermes_missing_model(user_input):
-                errors[CONF_GATEWAY_MODEL_OVERRIDE] = "hermes_model_required"
-            else:
-                data = {CONF_BASE_URL: self._server_url, **user_input}
-                return self.async_create_entry(title="Otto Voice", data=data)
+            self._provider = user_input[CONF_GATEWAY_PROVIDER]
+            return await self.async_step_details()
+        return self.async_show_form(step_id="settings", data_schema=_provider_schema())
+
+    async def async_step_details(
+        self, user_input: dict[str, Any] | None = None
+    ) -> config_entries.ConfigFlowResult:
+        if user_input is not None:
+            data = {
+                CONF_BASE_URL: self._server_url,
+                CONF_GATEWAY_PROVIDER: self._provider,
+                **user_input,
+            }
+            return self.async_create_entry(title="Otto Voice", data=data)
+        devices = await _fetch_devices(self.hass, self._server_url) if self._server_url else []
         return self.async_show_form(
-            step_id="settings",
-            data_schema=_settings_schema(self._discovered_devices),
-            errors=errors,
+            step_id="details",
+            data_schema=_details_schema(self._provider, devices),
         )
 
     @staticmethod
@@ -147,21 +164,31 @@ class OttoVoiceConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 class OttoVoiceOptionsFlow(config_entries.OptionsFlow):
     def __init__(self, entry: config_entries.ConfigEntry) -> None:
         self._entry = entry
+        self._provider: str = entry.data.get(CONF_GATEWAY_PROVIDER, "openclaw")
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> config_entries.ConfigFlowResult:
-        errors: dict[str, str] = {}
         if user_input is not None:
-            if _hermes_missing_model(user_input):
-                errors[CONF_GATEWAY_MODEL_OVERRIDE] = "hermes_model_required"
-            else:
-                new_data = {**self._entry.data, **user_input}
-                self.hass.config_entries.async_update_entry(self._entry, data=new_data)
-                return self.async_create_entry(title="", data={})
+            self._provider = user_input[CONF_GATEWAY_PROVIDER]
+            return await self.async_step_details()
+        return self.async_show_form(
+            step_id="init", data_schema=_provider_schema(self._provider)
+        )
+
+    async def async_step_details(
+        self, user_input: dict[str, Any] | None = None
+    ) -> config_entries.ConfigFlowResult:
+        if user_input is not None:
+            new_data = {
+                **self._entry.data,
+                CONF_GATEWAY_PROVIDER: self._provider,
+                **user_input,
+            }
+            self.hass.config_entries.async_update_entry(self._entry, data=new_data)
+            return self.async_create_entry(title="", data={})
         # Pre-fill with current values where possible.
         defaults = {
-            CONF_GATEWAY_PROVIDER: self._entry.data.get(CONF_GATEWAY_PROVIDER, "openclaw"),
             CONF_GATEWAY_BASE_URL: self._entry.data.get(CONF_GATEWAY_BASE_URL, ""),
             CONF_GATEWAY_TOKEN: self._entry.data.get(CONF_GATEWAY_TOKEN, ""),
             CONF_GATEWAY_SESSION: self._entry.data.get(CONF_GATEWAY_SESSION, ""),
@@ -177,9 +204,10 @@ class OttoVoiceOptionsFlow(config_entries.OptionsFlow):
             CONF_DEFAULT_VOLUME_PROFILE: self._entry.data.get(CONF_DEFAULT_VOLUME_PROFILE, "normal"),
             CONF_ROOM_NAME: self._entry.data.get(CONF_ROOM_NAME, "Living Room"),
         }
-        schema = _settings_schema()
+        base_url = self._entry.data.get(CONF_BASE_URL, "")
+        devices = await _fetch_devices(self.hass, base_url) if base_url else []
+        schema = _details_schema(self._provider, devices)
         return self.async_show_form(
-            step_id="init",
+            step_id="details",
             data_schema=self.add_suggested_values_to_schema(schema, defaults),
-            errors=errors,
         )

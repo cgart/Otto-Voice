@@ -132,10 +132,14 @@ docker-compose.yml
 
 ## Running tests
 
+Requires **Python 3.11** exactly — `openwakeword`'s `tflite-runtime` dependency
+has no wheels for Python 3.12+.
+
 ```sh
 cd server
-pip install -e '.[dev]'
-pytest -q
+python3.11 -m venv .venv
+.venv/bin/pip install -e '.[dev]'
+.venv/bin/pytest -q
 ```
 
 ## Status

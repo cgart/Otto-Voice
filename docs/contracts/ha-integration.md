@@ -77,13 +77,13 @@ to clear them, or use the runbook.
 ## Required config-flow fields (spec §15.5)
 
 - `voice_server_base_url` (string, e.g. `http://otto-voice:8766`)
-- `gateway_provider` (select: `openclaw` / `hermes`, default `openclaw`) — selects which agent gateway the connector talks to. Wire-format details: [`gateway-openclaw.md`](gateway-openclaw.md), [`gateway-hermes.md`](gateway-hermes.md).
+- `gateway_provider` (select: `openclaw` / `hermes`, flow default `hermes`) — selects which agent gateway the connector talks to. The flow always sends the selection explicitly; the server-side `GatewayConfig` default stays `openclaw` for backward compatibility (CORE-R19). Wire-format details: [`gateway-openclaw.md`](gateway-openclaw.md), [`gateway-hermes.md`](gateway-hermes.md).
 - `gateway_base_url` (string)
 - `gateway_token` (password) — Bearer auth for either provider.
 - `gateway_session_key` (password) — sent as `x-openclaw-session-key` (OpenClaw) or `x-hermes-session-key` (Hermes); routes the turn to the named agent session on the gateway.
 - `gateway_agent_target` (string, default `openclaw/default`) — **OpenClaw provider only.** Sent as the OpenAI-compatible body `model` field; OpenClaw routes it to the agent. Ignored by Hermes (which uses `gateway_backend_model_override` for the body `model` instead).
 - `gateway_message_channel` (string, default `telegram`) — **OpenClaw provider only.** Sent as `x-openclaw-message-channel`; pins the synthetic channel context the target session expects. Ignored by Hermes.
-- `gateway_backend_model_override` (string) — **Required for Hermes** (sent as the body `model`, e.g. `google/gemini-2.5-pro`). **Optional for OpenClaw** (sent as `x-openclaw-model` when non-empty; forces a specific underlying LLM without changing the session).
+- `gateway_backend_model_override` (string) — **OpenClaw provider only, optional** (sent as `x-openclaw-model` when non-empty; forces a specific underlying LLM without changing the session). Not consumed by Hermes: its API server selects the actual LLM server-side and the connector always sends the cosmetic `"hermes-agent"` as the body `model`.
 - `audio_understanding_backend` (select: `gemini`)
 - `speech_synthesis_backend` (select: `elevenlabs`/`gemini`/`piper`)
 - `gemini_api_key` (password, conditional)
@@ -94,6 +94,10 @@ to clear them, or use the runbook.
 A second *reconfigure* flow allows updating any of these in place.
 Saving it triggers an immediate config-entry reload, which re-runs
 `POST /bootstrap` — the new settings reach the server right away
-(no manual integration reload needed). When `gateway_provider` is
-`hermes`, the flow validates that `gateway_backend_model_override`
-is set before accepting.
+(no manual integration reload needed).
+
+Both flows present the gateway settings in two steps: a provider
+selection first, then a details form that only shows the fields
+relevant to the chosen provider (`gateway_agent_target`,
+`gateway_message_channel` and `gateway_backend_model_override` are
+OpenClaw-only and hidden for Hermes).

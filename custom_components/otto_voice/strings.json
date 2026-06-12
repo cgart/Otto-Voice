@@ -6,19 +6,31 @@
         "description": "Enter the base URL of your Otto Voice server (e.g. http://otto-voice:8766).",
         "data": {
           "voice_server_base_url": "Voice server URL"
+        },
+        "data_description": {
+          "voice_server_base_url": "Base URL of the Otto Voice server's control API (port 8766 by default)."
         }
       },
       "settings": {
+        "title": "Otto Voice — agent gateway",
+        "description": "Select the agent gateway that answers voice turns. The next step only shows the fields relevant to your choice.",
+        "data": {
+          "gateway_provider": "Agent gateway provider"
+        },
+        "data_description": {
+          "gateway_provider": "Which agent gateway answers voice turns: OpenClaw or Hermes."
+        }
+      },
+      "details": {
         "title": "Otto Voice — configuration",
         "description": "Backends, secrets and defaults are pushed to the server. Secrets are stored privately in HA and never exposed as entities.",
         "data": {
-          "gateway_provider": "Agent gateway provider",
           "gateway_base_url": "Gateway base URL",
           "gateway_token": "Gateway token",
           "gateway_session_key": "Gateway session key",
-          "gateway_agent_target": "Agent target (OpenClaw only)",
-          "gateway_message_channel": "Message channel (OpenClaw only)",
-          "gateway_backend_model_override": "Backend model (required for Hermes)",
+          "gateway_agent_target": "Agent target",
+          "gateway_message_channel": "Message channel",
+          "gateway_backend_model_override": "Backend model override (optional)",
           "audio_understanding_backend": "Audio understanding backend",
           "speech_synthesis_backend": "Speech synthesis backend",
           "gemini_api_key": "Gemini API key",
@@ -27,26 +39,50 @@
           "default_output_device": "Default output device",
           "default_volume_profile": "Default volume profile",
           "room_name": "Room name"
+        },
+        "data_description": {
+          "gateway_base_url": "Base URL of the agent gateway that hosts the AI agent answering voice turns. The Hermes API server listens on port 8642 by default, e.g. http://192.168.1.50:8642. Otto Voice POSTs to /v1/chat/completions under this URL.",
+          "gateway_token": "Token for authenticating with the gateway, sent as 'Authorization: Bearer …'. For Hermes this is the deployment's API_SERVER_KEY.",
+          "gateway_session_key": "Routes each voice turn to a named agent session on the gateway, so spoken questions share that session's full context. Sent as the X-Hermes-Session-Key header (OpenClaw: x-openclaw-session-key). For Hermes use the channel-scoped key of the existing session, e.g. telegram:123456789.",
+          "gateway_agent_target": "Sent as the request body's 'model' field; OpenClaw routes it to the agent. Default: openclaw/default.",
+          "gateway_message_channel": "Sent as the x-openclaw-message-channel header; pins the synthetic channel context the target session expects. Default: telegram.",
+          "gateway_backend_model_override": "Optional: forces a specific underlying LLM on the OpenClaw session (sent as x-openclaw-model). Leave empty to use the session's default.",
+          "audio_understanding_backend": "Multimodal AI that analyzes captured audio (transcript, speaker, tone, whether speech was directed at Otto).",
+          "speech_synthesis_backend": "TTS engine used to speak agent replies on the cast device.",
+          "gemini_api_key": "Used for audio understanding and, if selected, Gemini TTS.",
+          "elevenlabs_api_key": "Only needed when ElevenLabs is the speech synthesis backend.",
+          "elevenlabs_voice_id": "ElevenLabs voice to synthesize replies with.",
+          "default_output_device": "Chromecast / Google Nest device that plays Otto's replies.",
+          "default_volume_profile": "Volume profile applied when a reply starts playing.",
+          "room_name": "Human-readable room label included in voice events sent to the agent."
         }
       }
     },
     "error": {
-      "cannot_connect": "Cannot connect to the Otto Voice server.",
-      "hermes_model_required": "The Hermes provider requires a backend model (sent as the request's `model` field)."
+      "cannot_connect": "Cannot connect to the Otto Voice server."
     }
   },
   "options": {
     "step": {
       "init": {
+        "title": "Otto Voice — agent gateway",
+        "description": "Select the agent gateway that answers voice turns. The next step only shows the fields relevant to your choice.",
+        "data": {
+          "gateway_provider": "Agent gateway provider"
+        },
+        "data_description": {
+          "gateway_provider": "Which agent gateway answers voice turns: OpenClaw or Hermes."
+        }
+      },
+      "details": {
         "title": "Otto Voice — reconfigure",
         "data": {
-          "gateway_provider": "Agent gateway provider",
           "gateway_base_url": "Gateway base URL",
           "gateway_token": "Gateway token",
           "gateway_session_key": "Gateway session key",
-          "gateway_agent_target": "Agent target (OpenClaw only)",
-          "gateway_message_channel": "Message channel (OpenClaw only)",
-          "gateway_backend_model_override": "Backend model (required for Hermes)",
+          "gateway_agent_target": "Agent target",
+          "gateway_message_channel": "Message channel",
+          "gateway_backend_model_override": "Backend model override (optional)",
           "audio_understanding_backend": "Audio understanding backend",
           "speech_synthesis_backend": "Speech synthesis backend",
           "gemini_api_key": "Gemini API key",
@@ -55,11 +91,24 @@
           "default_output_device": "Default output device",
           "default_volume_profile": "Default volume profile",
           "room_name": "Room name"
+        },
+        "data_description": {
+          "gateway_base_url": "Base URL of the agent gateway that hosts the AI agent answering voice turns. The Hermes API server listens on port 8642 by default, e.g. http://192.168.1.50:8642. Otto Voice POSTs to /v1/chat/completions under this URL.",
+          "gateway_token": "Token for authenticating with the gateway, sent as 'Authorization: Bearer …'. For Hermes this is the deployment's API_SERVER_KEY.",
+          "gateway_session_key": "Routes each voice turn to a named agent session on the gateway, so spoken questions share that session's full context. Sent as the X-Hermes-Session-Key header (OpenClaw: x-openclaw-session-key). For Hermes use the channel-scoped key of the existing session, e.g. telegram:123456789.",
+          "gateway_agent_target": "Sent as the request body's 'model' field; OpenClaw routes it to the agent. Default: openclaw/default.",
+          "gateway_message_channel": "Sent as the x-openclaw-message-channel header; pins the synthetic channel context the target session expects. Default: telegram.",
+          "gateway_backend_model_override": "Optional: forces a specific underlying LLM on the OpenClaw session (sent as x-openclaw-model). Leave empty to use the session's default.",
+          "audio_understanding_backend": "Multimodal AI that analyzes captured audio (transcript, speaker, tone, whether speech was directed at Otto).",
+          "speech_synthesis_backend": "TTS engine used to speak agent replies on the cast device.",
+          "gemini_api_key": "Used for audio understanding and, if selected, Gemini TTS.",
+          "elevenlabs_api_key": "Only needed when ElevenLabs is the speech synthesis backend.",
+          "elevenlabs_voice_id": "ElevenLabs voice to synthesize replies with.",
+          "default_output_device": "Chromecast / Google Nest device that plays Otto's replies.",
+          "default_volume_profile": "Volume profile applied when a reply starts playing.",
+          "room_name": "Human-readable room label included in voice events sent to the agent."
         }
       }
-    },
-    "error": {
-      "hermes_model_required": "The Hermes provider requires a backend model (sent as the request's `model` field)."
     }
   }
 }

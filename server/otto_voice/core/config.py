@@ -19,9 +19,9 @@ class GatewayConfig(BaseModel):
 
     Selects which upstream Gateway provider the connector talks to via
     `gateway_provider`. The OpenClaw-specific fields (``agent_target``,
-    ``message_channel``) are ignored by the Hermes provider; the
-    Hermes provider uses ``backend_model_override`` as the body's
-    ``model`` field instead. See ORCH-R60..R69.
+    ``message_channel``, ``backend_model_override``) are ignored by
+    the Hermes provider — the Hermes API server selects the actual
+    LLM server-side. See ORCH-R60..R69.
     """
 
     gateway_provider: Literal["openclaw", "hermes"] = "openclaw"
@@ -137,14 +137,6 @@ class RuntimeConfig(BaseModel):
             missing.append("gateway.gateway_token")
         if not self.gateway.session_key:
             missing.append("gateway.session_key")
-        # Hermes uses the body `model` field sourced from
-        # backend_model_override; when the Hermes provider is selected
-        # the override is required.
-        if (
-            self.gateway.gateway_provider == "hermes"
-            and not self.gateway.backend_model_override
-        ):
-            missing.append("gateway.backend_model_override")
         return missing
 
 

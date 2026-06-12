@@ -6,6 +6,8 @@ Companion to [`gateway-connector.md`](gateway-connector.md), which
 documents the provider-agnostic interface (Python types, response
 parsing, conversation-continuation, errors). This file documents only
 what is Hermes-specific: the headers and body shape sent on the wire.
+It follows the upstream Hermes Agent API-server documentation
+(<https://hermes-agent.nousresearch.com/docs/user-guide/features/api-server>).
 
 ## Request
 
@@ -18,7 +20,7 @@ Content-Type: application/json
 
 ```json
 {
-  "model": "google/gemini-2.5-pro",
+  "model": "hermes-agent",
   "messages": [
     {
       "role": "user",
@@ -32,10 +34,13 @@ Content-Type: application/json
 
 | Header | Source | Purpose |
 |--------|--------|---------|
-| `Authorization` | `gateway.gateway_token` | Bearer auth on the gateway. |
-| `x-hermes-session-key` | `gateway.session_key` (per request) | Routes the turn into the named Hermes session. The single dynamic header. |
+| `Authorization` | `gateway.gateway_token` | Bearer auth on the gateway (the deployment's `API_SERVER_KEY`). |
+| `x-hermes-session-key` | `gateway.session_key` (per request) | The single session routing input: a stable per-channel identifier (e.g. `telegram:123456789`) that the Hermes deployment binds to the target agent session, so voice turns share that session's context and long-term memory scope. |
 
-No `x-openclaw-*` headers are sent. `gateway.message_channel` is
+No `x-hermes-session-id` header is sent — transcript identity is
+left to the gateway, and the channel-scoped session key is what
+binds voice turns to the pre-existing agent session. No
+`x-openclaw-*` headers are sent. `gateway.message_channel` is
 ignored by the Hermes Gateway (the field is shared with the
 OpenClaw provider in the configuration model but is not consumed
 on this wire).
@@ -56,11 +61,11 @@ that history for subsequent Telegram messages. See `README.md
 
 ### Body semantics
 
-- `model` field is `gateway.backend_model_override` (e.g.
-  `"google/gemini-2.5-pro"`). This field is **required** when
-  `gateway_provider == "hermes"`; it is reported via
-  `RuntimeConfig.required_secrets()` when missing. The `agent_target`
-  configuration field is unused by Hermes.
+- `model` field is the literal `"hermes-agent"`. The Hermes API
+  server treats the body `model` as a cosmetic identifier — the
+  actual LLM is configured server-side in the deployment's
+  `config.yaml`. The `backend_model_override` and `agent_target`
+  configuration fields are **not consumed** by this provider.
 - `content` is built from two pieces, in this order:
   1. `voice_event.text` (no `[VOICE_INTERCOM_API]` prefix — that
      envelope is OpenClaw-only).
