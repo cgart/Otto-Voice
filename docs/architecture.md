@@ -5,9 +5,11 @@ Voice PE migration path
 Companion to: `docs/spec-traceability.md` (requirements traceability)
 Audience: implementer / reviewer
 
-This document describes the *how*. The traceability document describes
-the *what* and where it lands in code. Every architectural decision
-below is traceable back to `docs/spec-traceability.md`.
+This document describes the *how*. The project goal and end-to-end
+vision (the *why*) is stated in `README.md §Project goal`. The
+traceability document describes the *what* and where it lands in code.
+Every architectural decision below is traceable back to
+`docs/spec-traceability.md`.
 
 ---
 
