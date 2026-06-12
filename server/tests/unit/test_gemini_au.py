@@ -234,3 +234,26 @@ async def test_gemini_default_budget_used_when_none(fake_genai, wav_silence_file
     monkeypatch.setattr(asyncio, "wait_for", _capture_wait_for)
     await backend.understand(_clip_from_wav(wav_silence_file))
     assert captured["timeout"] == pytest.approx(12.345)
+
+
+@pytest.mark.asyncio
+async def test_client_is_reused_across_calls(fake_genai, tmp_path):
+    """The genai Client is constructed once and reused per backend
+    instance (avoids per-turn client construction overhead)."""
+    response_holder, client_factory = fake_genai
+    from otto_voice.orchestration.backends.audio_understanding.gemini import (
+        GeminiAudioUnderstandingBackend,
+    )
+
+    backend = GeminiAudioUnderstandingBackend(api_key="K")
+    clip = AudioClip(
+        pcm16=b"\x00\x00" * 160,
+        sample_rate_hz=16000,
+        captured_at=datetime.now(timezone.utc),
+        duration_ms=10,
+        satellite_id="sat1",
+        room_id="lr",
+    )
+    await backend.understand(clip)
+    await backend.understand(clip)
+    assert client_factory.call_count == 1

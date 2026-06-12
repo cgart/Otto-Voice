@@ -85,26 +85,24 @@ def test_build_au_backend_gemini(cfg_dict):
     assert au.name == "gemini"
 
 
-def test_build_au_backend_unknown_raises(cfg_dict):
-    """Patch the cfg.audio_understanding.backend value to something the
-    factory hasn't been taught yet, exercising the final ValueError."""
+def test_build_au_backend_empty_api_key_returns_none(cfg_dict):
+    """Empty API key degrades instead of erroring (architecture §7)."""
     from otto_voice.core.config import RuntimeConfig
     from otto_voice.main import _build_au_backend
 
     cfg = RuntimeConfig.model_validate(cfg_dict)
-    cfg.audio_understanding.backend = "unknown-backend"  # type: ignore[assignment]
-    with pytest.raises(ValueError):
-        _build_au_backend(cfg)
+    cfg.audio_understanding.gemini.api_key = ""
+    assert _build_au_backend(cfg) is None
 
 
-def test_build_au_backend_missing_inner_config_raises(cfg_dict):
+def test_build_au_backend_missing_inner_config_returns_none(cfg_dict):
+    """Missing gemini section degrades instead of erroring."""
     from otto_voice.core.config import RuntimeConfig
     from otto_voice.main import _build_au_backend
 
     cfg = RuntimeConfig.model_validate(cfg_dict)
     cfg.audio_understanding.gemini = None
-    with pytest.raises(ValueError):
-        _build_au_backend(cfg)
+    assert _build_au_backend(cfg) is None
 
 
 def test_build_tts_backend_elevenlabs(cfg_dict):
@@ -116,14 +114,13 @@ def test_build_tts_backend_elevenlabs(cfg_dict):
     assert tts.name == "elevenlabs"
 
 
-def test_build_tts_backend_elevenlabs_missing_inner_raises(cfg_dict):
+def test_build_tts_backend_elevenlabs_missing_inner_returns_none(cfg_dict):
     from otto_voice.core.config import RuntimeConfig
     from otto_voice.main import _build_tts_backend
 
     cfg = RuntimeConfig.model_validate(cfg_dict)
     cfg.tts.elevenlabs = None
-    with pytest.raises(ValueError):
-        _build_tts_backend(cfg)
+    assert _build_tts_backend(cfg) is None
 
 
 def test_build_tts_backend_gemini(cfg_dict):
@@ -136,15 +133,14 @@ def test_build_tts_backend_gemini(cfg_dict):
     assert tts.name == "gemini"
 
 
-def test_build_tts_backend_gemini_missing_inner_raises(cfg_dict):
+def test_build_tts_backend_gemini_missing_inner_returns_none(cfg_dict):
     from otto_voice.core.config import RuntimeConfig
     from otto_voice.main import _build_tts_backend
 
     cfg_dict["tts"] = {"backend": "gemini", "gemini": {"api_key": "K"}}
     cfg = RuntimeConfig.model_validate(cfg_dict)
     cfg.tts.gemini = None
-    with pytest.raises(ValueError):
-        _build_tts_backend(cfg)
+    assert _build_tts_backend(cfg) is None
 
 
 def test_build_tts_backend_piper(cfg_dict):
@@ -157,25 +153,27 @@ def test_build_tts_backend_piper(cfg_dict):
     assert tts.name == "piper"
 
 
-def test_build_tts_backend_piper_missing_inner_raises(cfg_dict):
+def test_build_tts_backend_piper_missing_inner_uses_defaults(cfg_dict):
+    """Piper is local: a missing section falls back to default voice path."""
     from otto_voice.core.config import RuntimeConfig
     from otto_voice.main import _build_tts_backend
 
     cfg_dict["tts"] = {"backend": "piper", "piper": {"voice_path": "/x.onnx"}}
     cfg = RuntimeConfig.model_validate(cfg_dict)
     cfg.tts.piper = None
-    with pytest.raises(ValueError):
-        _build_tts_backend(cfg)
+    tts = _build_tts_backend(cfg)
+    assert tts is not None and tts.name == "piper"
 
 
-def test_build_tts_backend_unknown_raises(cfg_dict):
+def test_build_tts_backend_unknown_returns_none(cfg_dict):
+    """Unreachable through Pydantic's Literal, but the factory still
+    degrades (returns None) rather than crashing on a rogue value."""
     from otto_voice.core.config import RuntimeConfig
     from otto_voice.main import _build_tts_backend
 
     cfg = RuntimeConfig.model_validate(cfg_dict)
     cfg.tts.backend = "alien"  # type: ignore[assignment]
-    with pytest.raises(ValueError):
-        _build_tts_backend(cfg)
+    assert _build_tts_backend(cfg) is None
 
 
 # --- App() construction & lifecycle ----------------------------------------
@@ -234,19 +232,27 @@ async def test_bootstrap_happy_creates_orchestrator(monkeypatch, tmp_path, cfg_d
 
 
 @pytest.mark.asyncio
-async def test_bootstrap_failure_in_factory_returns_unconfigured(monkeypatch, tmp_path, cfg_dict):
-    """Force one of the backend factories to raise → state stays UNCONFIGURED."""
+async def test_bootstrap_unusable_backend_degrades_not_unconfigured(monkeypatch, tmp_path, cfg_dict):
+    """An unusable backend degrades the server; it still reaches IDLE
+    and the orchestrator refuses the affected stage (architecture §7)."""
     _set_env(monkeypatch, tmp_path)
     from otto_voice.core.config import RuntimeConfig
     import otto_voice.main as main_mod
     from otto_voice.core.state import RuntimeState
 
-    monkeypatch.setattr(main_mod, "_build_au_backend", lambda _c: (_ for _ in ()).throw(ValueError("nope")))
     app = main_mod.App()
     cfg = RuntimeConfig.model_validate(cfg_dict)
+    cfg.audio_understanding.gemini = None  # unusable AU backend
     await app._on_bootstrap(cfg)  # type: ignore[attr-defined]
-    assert app._orch is None  # type: ignore[attr-defined]
-    assert app.state.state == RuntimeState.UNCONFIGURED
+    assert app._orch is not None  # type: ignore[attr-defined]
+    assert app.state.state == RuntimeState.IDLE
+    snap = app.state.snapshot()
+    assert snap.degraded is True
+    app._orch_task.cancel()  # type: ignore[attr-defined]
+    try:
+        await app._orch_task  # type: ignore[attr-defined]
+    except asyncio.CancelledError:
+        pass
 
 
 @pytest.mark.asyncio
@@ -426,42 +432,26 @@ async def test_internal_frame_callback_dispatches_to_orch(monkeypatch, tmp_path,
 
 
 @pytest.mark.asyncio
-async def test_bridge_start_capture_callback_no_orch_returns_false(monkeypatch, tmp_path):
+async def test_bridge_constructed_without_capture_callback(monkeypatch, tmp_path):
+    """The bridge no longer takes a start-capture callback: server-side
+    wake is the only capture trigger (ORCH-R82)."""
     _set_env(monkeypatch, tmp_path, esphome=True)
     from otto_voice.main import App
 
     app = App()
-    # Pull the closure out of the bridge constructor args
-    cb = app._bridge._on_start_capture  # type: ignore[attr-defined]
-    assert await cb("sat") is False
-
-
-@pytest.mark.asyncio
-async def test_bridge_start_capture_callback_with_orch_invokes_start(monkeypatch, tmp_path, cfg_dict):
-    _set_env(monkeypatch, tmp_path, esphome=True)
-    from otto_voice.core.config import RuntimeConfig
-    from otto_voice.main import App
-
-    app = App()
-    await app._on_bootstrap(RuntimeConfig.model_validate(cfg_dict))  # type: ignore[attr-defined]
-    app._orch.start_capture = AsyncMock(return_value=True)  # type: ignore[attr-defined]
-    cb = app._bridge._on_start_capture  # type: ignore[attr-defined]
-    assert await cb("sat") is True
-    app._orch.start_capture.assert_awaited_once_with("sat")  # type: ignore[attr-defined]
-    app._orch_task.cancel()  # type: ignore[attr-defined]
-    try:
-        await app._orch_task  # type: ignore[attr-defined]
-    except asyncio.CancelledError:
-        pass
+    assert app._bridge is not None  # type: ignore[attr-defined]
+    assert not hasattr(app._bridge, "_on_start_capture")  # type: ignore[attr-defined]
 
 
 # --- _on_bootstrap branch coverage on second call --------------------------
 
 
 @pytest.mark.asyncio
-async def test_second_bootstrap_skips_state_and_task_resets(monkeypatch, tmp_path, cfg_dict):
-    """Second _on_bootstrap call: state already IDLE (skips
-    UNCONFIGURED→IDLE transition), orch_task is alive (skips re-create)."""
+async def test_second_bootstrap_replaces_orchestrator_task(monkeypatch, tmp_path, cfg_dict):
+    """Second _on_bootstrap call: a NEW orchestrator is built, so the
+    wake-event consumer task must be replaced — otherwise the old task
+    keeps draining the previous orchestrator's queue and wake events
+    enqueued on the new one are never handled (regression guard)."""
     _set_env(monkeypatch, tmp_path)
     from otto_voice.core.config import RuntimeConfig
     from otto_voice.main import App
@@ -470,14 +460,18 @@ async def test_second_bootstrap_skips_state_and_task_resets(monkeypatch, tmp_pat
     cfg = RuntimeConfig.model_validate(cfg_dict)
     await app._on_bootstrap(cfg)  # type: ignore[attr-defined]
     first_task = app._orch_task  # type: ignore[attr-defined]
+    first_orch = app._orch  # type: ignore[attr-defined]
     await app._on_bootstrap(cfg)  # type: ignore[attr-defined]
-    # The orchestrator runner task must have been reused.
-    assert app._orch_task is first_task  # type: ignore[attr-defined]
+    # The old runner task was cancelled and replaced.
+    assert app._orch_task is not first_task  # type: ignore[attr-defined]
+    assert app._orch is not first_orch  # type: ignore[attr-defined]
+    assert first_task.cancelled() or first_task.cancelling()
     app._orch_task.cancel()  # type: ignore[attr-defined]
-    try:
-        await app._orch_task  # type: ignore[attr-defined]
-    except asyncio.CancelledError:
-        pass
+    for task in (first_task, app._orch_task):  # type: ignore[attr-defined]
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
 
 
 @pytest.mark.asyncio

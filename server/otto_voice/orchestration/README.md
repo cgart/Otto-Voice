@@ -175,8 +175,10 @@ ESPHome bridge. "Shall" is normative; "may" is permissive. Companion docs:
   alternate, non-wake entrypoint: it shall ensure the satellite's
   resources exist, return `False` when `state.can_accept_wake()` is
   `False`, otherwise extract the prebuffer and begin a capture
-  session marked `wake_triggered=False`. This is the entrypoint used
-  by upstream bridges (e.g. ESPHome) that already decided to record.
+  session marked `wake_triggered=False`. This is a forward-compat
+  seam for upstream surfaces that decide to record themselves; the
+  ESPHome bridge does **not** use it (server-side wake is the only
+  capture trigger in bridge mode, ORCH-R82).
 
 ### Turn lifecycle (state-machine driver)
 
@@ -257,7 +259,31 @@ side effects.
   uncaught exception in handling shall (a) be logged, (b) only
   drive `→ ERROR → IDLE` when the state is *not* already `IDLE`
   (because `IDLE → ERROR` is illegal per CORE-R21), and (c)
-  always call `force_idle_reset()`.
+  always call `force_idle_reset()`. The same recovery applies to
+  uncaught exceptions inside the turn task (ORCH-R37).
+- **ORCH-R37** Turn processing (seal → AU → gateway → TTS →
+  playback → cooldown) shall run on a **dedicated asyncio task**,
+  spawned when the in-flight capture completes. The audio-frame
+  path (`on_audio_frame`) must never block on backend calls
+  (architecture §8): the completed session is detached synchronously
+  and the frame handler returns immediately. `wait_turn()` awaits
+  the in-flight turn task (test/diagnostic surface).
+- **ORCH-R38** When the selected AU or TTS backend is unusable
+  (constructed as `None` because its config section or API key is
+  missing), the server runs **degraded** and the affected stage
+  shall *refuse to run*: the turn aborts with reason
+  `au_unavailable` / `tts_unavailable` without calling any backend
+  (architecture §7). The cooldown gate shall be constructed from
+  `wakeword.cooldown_seconds` (the wake-debounce knob), not
+  `playback.cooldown_seconds` (the post-playback delay).
+- **ORCH-R39** When an `event_broadcaster` is wired (main.App passes
+  `ControlApi.broadcast_event`, CORE-R85), the orchestrator shall
+  emit the documented `/events` types: `wake` (on each admitted
+  wake), `transcript` (after every recorded understanding),
+  `playback` (`phase: start|end|fail` around `player.play`), and
+  `error` (on every hard abort and on internal recovery). Soft ends
+  (dropped non-commands, NO_REPLY, silent follow-up) emit no
+  `error` event. Broadcaster failures never break the turn.
 
 ### Volume profile selection
 

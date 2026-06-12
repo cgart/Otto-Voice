@@ -60,9 +60,12 @@ Spec reference: §6.
 - A frame whose byte-length is not a multiple of 2 is rejected with
   error `FRAME_NOT_PCM16`.
 - A frame whose byte-length corresponds to > `max_frame_ms` is rejected.
-- Backpressure: if internal queue is full, server drops the oldest frame
-  and emits `frames_dropped_total++` metric. Idle audio loss in this
-  case is acceptable; capture sessions take priority.
+- Backpressure: frame handling is synchronous and cheap (ring-buffer
+  append + wake-engine feed); turn processing (AU / gateway / TTS /
+  playback) runs on a dedicated task and never blocks the frame path
+  (ORCH-R37). There is no server-side frame queue in v1 — sustained
+  overload falls back to TCP backpressure on the WebSocket, and idle
+  audio loss in that case is acceptable.
 
 ## Heartbeat
 

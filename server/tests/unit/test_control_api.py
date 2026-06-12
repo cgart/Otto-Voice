@@ -16,6 +16,15 @@ import pytest
 
 from otto_voice.core.api import ControlApi
 from otto_voice.core.config import ConfigStore, RuntimeConfig
+
+
+def _run_coro(coro):
+    """Run a coroutine on a private event loop (order-independent)."""
+    loop = asyncio.new_event_loop()
+    try:
+        return loop.run_until_complete(coro)
+    finally:
+        loop.close()
 from otto_voice.core.state import RuntimeState, StateMachine
 
 
@@ -382,7 +391,7 @@ def test_safe_send_handles_closed_ws(monkeypatch):
         async def send_json(self, payload):
             raise RuntimeError("dead")
 
-    asyncio.get_event_loop().run_until_complete(api._safe_send(_BoomWs(), {"x": 1}))
+    _run_coro(api._safe_send(_BoomWs(), {"x": 1}))
 
 
 def test_safe_send_skips_already_closed_ws():
@@ -402,7 +411,7 @@ def test_safe_send_skips_already_closed_ws():
         async def send_json(self, payload):
             raise AssertionError("send_json must not be called on a closed ws")
 
-    asyncio.get_event_loop().run_until_complete(api._safe_send(_ClosedWs(), {"x": 1}))
+    _run_coro(api._safe_send(_ClosedWs(), {"x": 1}))
 
 
 def test_on_state_change_no_loop_swallowed():

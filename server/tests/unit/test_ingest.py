@@ -243,3 +243,64 @@ async def test_connection_closed_midstream_caught(running_server):
     # Allow the server to reach its finally block.
     await asyncio.sleep(0.1)
     assert ("s", False) in conns
+
+
+# --- hello format validation + same-id duplicate (CORE-R51..R53) -----------
+
+
+async def _hello(ws, payload):
+    await ws.send(json.dumps(payload))
+    return json.loads(await ws.recv())
+
+
+@pytest.mark.asyncio
+async def test_hello_with_valid_format_accepted(running_server):
+    server, port, frames, conns = running_server
+    url = f"ws://127.0.0.1:{port}/v1/audio?satellite_id=sat1"
+    async with websockets.connect(url) as ws:
+        ack = await _hello(ws, {
+            "type": "hello",
+            "satellite_id": "sat1",
+            "format": {"encoding": "pcm16", "sample_rate_hz": 16000, "channels": 1, "frame_ms": 20},
+        })
+        assert ack["accepted"] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fmt", [
+    {"encoding": "opus"},
+    {"sample_rate_hz": 48000},
+    {"channels": 2},
+])
+async def test_hello_with_unsupported_format_rejected(running_server, fmt):
+    """audio-transport.md: only PCM16-LE mono 16 kHz is accepted."""
+    server, port, frames, conns = running_server
+    url = f"ws://127.0.0.1:{port}/v1/audio?satellite_id=sat1"
+    async with websockets.connect(url) as ws:
+        ack = await _hello(ws, {"type": "hello", "satellite_id": "sat1", "format": fmt})
+        assert ack["accepted"] is False
+        assert ack["reason"] == "unsupported_format"
+
+
+@pytest.mark.asyncio
+async def test_hello_with_non_dict_format_ignored(running_server):
+    server, port, frames, conns = running_server
+    url = f"ws://127.0.0.1:{port}/v1/audio?satellite_id=sat1"
+    async with websockets.connect(url) as ws:
+        ack = await _hello(ws, {"type": "hello", "satellite_id": "sat1", "format": "pcm16"})
+        assert ack["accepted"] is True
+
+
+@pytest.mark.asyncio
+async def test_second_connection_same_satellite_id_rejected(running_server):
+    """@req CORE-R53: ANY secondary connection is rejected while one is
+    active — including a duplicate of the same satellite_id."""
+    server, port, frames, conns = running_server
+    url = f"ws://127.0.0.1:{port}/v1/audio?satellite_id=sat1"
+    async with websockets.connect(url) as ws_a:
+        ack = await _hello(ws_a, {"type": "hello", "satellite_id": "sat1"})
+        assert ack["accepted"] is True
+        async with websockets.connect(url) as ws_b:
+            msg = json.loads(await ws_b.recv())
+            assert msg["accepted"] is False
+            assert msg["reason"] == "single_satellite_v1"

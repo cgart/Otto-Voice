@@ -50,10 +50,6 @@ def _make_bridge() -> tuple[ESPHomeVoiceBridge, _StubClient, dict[str, Any]]:
     async def on_frame(sat_id: str, pcm: bytes) -> None:
         frames.append((sat_id, pcm))
 
-    async def on_start_capture(sat_id: str) -> bool:
-        started.append(sat_id)
-        return True
-
     bridge = ESPHomeVoiceBridge(
         host="127.0.0.1",
         port=6053,
@@ -62,7 +58,6 @@ def _make_bridge() -> tuple[ESPHomeVoiceBridge, _StubClient, dict[str, Any]]:
         satellite_id="sat1",
         on_connection=on_connection,
         on_frame=on_frame,
-        on_start_capture=on_start_capture,
     )
     stub = _StubClient()
     bridge._client = stub  # type: ignore[attr-defined]

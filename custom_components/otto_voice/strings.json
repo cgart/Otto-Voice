@@ -12,9 +12,13 @@
         "title": "Otto Voice — configuration",
         "description": "Backends, secrets and defaults are pushed to the server. Secrets are stored privately in HA and never exposed as entities.",
         "data": {
+          "gateway_provider": "Agent gateway provider",
           "gateway_base_url": "Gateway base URL",
           "gateway_token": "Gateway token",
           "gateway_session_key": "Gateway session key",
+          "gateway_agent_target": "Agent target (OpenClaw only)",
+          "gateway_message_channel": "Message channel (OpenClaw only)",
+          "gateway_backend_model_override": "Backend model (required for Hermes)",
           "audio_understanding_backend": "Audio understanding backend",
           "speech_synthesis_backend": "Speech synthesis backend",
           "gemini_api_key": "Gemini API key",
@@ -27,7 +31,8 @@
       }
     },
     "error": {
-      "cannot_connect": "Cannot connect to the Otto Voice server."
+      "cannot_connect": "Cannot connect to the Otto Voice server.",
+      "hermes_model_required": "The Hermes provider requires a backend model (sent as the request's `model` field)."
     }
   },
   "options": {
@@ -35,9 +40,13 @@
       "init": {
         "title": "Otto Voice — reconfigure",
         "data": {
+          "gateway_provider": "Agent gateway provider",
           "gateway_base_url": "Gateway base URL",
           "gateway_token": "Gateway token",
           "gateway_session_key": "Gateway session key",
+          "gateway_agent_target": "Agent target (OpenClaw only)",
+          "gateway_message_channel": "Message channel (OpenClaw only)",
+          "gateway_backend_model_override": "Backend model (required for Hermes)",
           "audio_understanding_backend": "Audio understanding backend",
           "speech_synthesis_backend": "Speech synthesis backend",
           "gemini_api_key": "Gemini API key",
@@ -48,6 +57,9 @@
           "room_name": "Room name"
         }
       }
+    },
+    "error": {
+      "hermes_model_required": "The Hermes provider requires a backend model (sent as the request's `model` field)."
     }
   }
 }

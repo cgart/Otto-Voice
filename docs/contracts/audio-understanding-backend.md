@@ -65,6 +65,12 @@ The orchestrator drops the turn when either of:
   the lever for future longer clips.
 - Model selection is a config knob (`audio_understanding.gemini.model`),
   default `gemini-2.5-pro`.
+- The per-call budget is a config knob
+  (`audio_understanding.gemini.timeout_ms`, default `20000`, range
+  `[1000, 120000]`). The generous default absorbs Gemini latency on
+  long clips in the live Voice PE setup; the interface-level
+  `budget_ms=8000` is only the Protocol default for callers that pass
+  an explicit budget.
 - Prompt template enforces the JSON schema above; the SDK is asked
   for `response_mime_type="application/json"` with low temperature.
   The adapter strips a leading markdown code fence if Gemini returns

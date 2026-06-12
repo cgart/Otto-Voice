@@ -62,19 +62,23 @@ class Orchestrator:
         *,
         state: StateMachine,
         config: RuntimeConfig,
-        wake_engine_factory,            # callable: () -> WakeWordEngine
-        au_backend: AudioUnderstandingBackend,
+        wake_engine_factory,            # callable: (satellite_id) -> WakeWordEngine
+        au_backend: AudioUnderstandingBackend | None,
         gateway: GatewayConnector,
-        tts: TtsBackend,
+        tts: TtsBackend | None,
         media: MediaServer,
         player: Player,
         profile_selector: ProfileSelector | None = None,
         signal_sink: TurnSignalSink | None = None,
         conversation_broadcaster=None,   # callable: (phase: str, depth: int) -> None
+        event_broadcaster=None,          # callable: (event_type: str, payload: dict) -> None
     ) -> None:
         self._state = state
         self._config = config
         self._wake_factory = wake_engine_factory
+        # AU/TTS may be None when the selected backend is unusable
+        # (missing section or secret): the server runs degraded and the
+        # affected pipeline stage refuses to run (architecture §7).
         self._au = au_backend
         self._gateway = gateway
         self._tts = tts
@@ -83,18 +87,22 @@ class Orchestrator:
         self._profiles = profile_selector or ManualProfileSelector()
         self._signals = signal_sink
         self._broadcast_conversation = conversation_broadcaster
+        self._broadcast = event_broadcaster
 
         # Per-satellite resources (v1: max one).
         self._ring: dict[str, RingBuffer] = {}
         self._wake: dict[str, WakeWordEngine] = {}
-        self._cooldown: CooldownGate = CooldownGate(config.playback.cooldown_seconds)
+        self._cooldown: CooldownGate = CooldownGate(config.wakeword.cooldown_seconds)
         self._capture: CaptureSession | None = None
         self._capture_satellite: str | None = None
         self._capture_wake_triggered: bool = False
         # Tracks whether the current capture session is a conversation
-        # follow-up, so `_finalize_capture` can apply the soft-end
+        # follow-up, so turn finalization can apply the soft-end
         # semantics required by CONV-R33 when the user stays silent.
         self._capture_is_conversation_followup: bool = False
+        # The in-flight turn task (ORCH-R37): AU/gateway/TTS/playback
+        # run here so the audio-frame path is never blocked on them.
+        self._turn_task: asyncio.Task | None = None
 
         # In-process events.
         self._wake_q: asyncio.Queue[WakeEvent] = asyncio.Queue(maxsize=8)
@@ -109,18 +117,24 @@ class Orchestrator:
             self._ring.pop(satellite_id, None)
             self._wake.pop(satellite_id, None)
             if self._capture_satellite == satellite_id and self._state.state == RuntimeState.CAPTURING:
-                self._fail_capture("satellite_disconnect")
+                await self._fail_capture("satellite_disconnect")
 
     async def on_audio_frame(self, satellite_id: str, pcm16: bytes) -> None:
         rb = self._ring.get(satellite_id)
         if rb is None:
             return
         rb.append(pcm16)
-        # If capturing, feed the active capture session.
+        # If capturing, feed the active capture session. When the
+        # session completes, the turn (AU → gateway → TTS → playback)
+        # runs on its own task so this frame path never blocks on
+        # backend calls (ORCH-R37, architecture §8).
         if self._capture is not None and self._capture_satellite == satellite_id:
             self._capture.feed(pcm16)
             if self._capture.is_done():
-                await self._finalize_capture()
+                session, was_followup = self._detach_capture()
+                self._turn_task = asyncio.create_task(
+                    self._run_turn(session, was_followup)
+                )
             return
         # Otherwise, run wake-word detection.
         if not self._state.can_accept_wake():
@@ -160,20 +174,43 @@ class Orchestrator:
                 await self._handle_wake(evt)
             except Exception as e:
                 log.exception("wake handling failed: %s", e)
-                # The exception may have fired before state moved off
-                # IDLE; IDLE -> ERROR is not in the allowed transition
-                # table, so only route through ERROR if we're already
-                # in a recoverable mid-turn state.
-                if self._state.state != RuntimeState.IDLE:
-                    self._state.transition(RuntimeState.ERROR, reason=str(e))
-                    self._state.transition(RuntimeState.IDLE)
-                await self._force_idle_reset()
+                await self._recover_from_exception(e)
+
+    async def wait_turn(self) -> None:
+        """Await the in-flight turn task, if any.
+
+        Diagnostic/test helper: turn processing is detached from the
+        frame path (ORCH-R37), so callers that need the turn outcome
+        must await it explicitly.
+        """
+        task = self._turn_task
+        if task is not None:
+            await task
 
     # --- handlers -------------------------------------------------------
+
+    async def _recover_from_exception(self, e: Exception) -> None:
+        # The exception may have fired before state moved off
+        # IDLE; IDLE -> ERROR is not in the allowed transition
+        # table, so only route through ERROR if we're already
+        # in a recoverable mid-turn state.
+        self._broadcast_event("error", {"code": "INTERNAL", "detail": str(e)})
+        if self._state.state != RuntimeState.IDLE:
+            self._state.transition(RuntimeState.ERROR, reason=str(e))
+            self._state.transition(RuntimeState.IDLE)
+        await self._force_idle_reset()
 
     async def _handle_wake(self, evt: WakeEvent) -> None:
         if not self._state.can_accept_wake():
             return
+        self._broadcast_event(
+            "wake",
+            {
+                "phrase": evt.phrase_id,
+                "confidence": evt.confidence,
+                "timestamp": evt.timestamp.isoformat(),
+            },
+        )
         rb = self._ring.get(evt.satellite_id)
         prebuffer = rb.extract_last(self._config.audio.prebuffer_seconds) if rb else b""
         await self._begin_capture(evt.satellite_id, prebuffer, timestamp=evt.timestamp, wake_triggered=True)
@@ -215,52 +252,88 @@ class Orchestrator:
         if self._signals is not None:
             await self._signals.notify_capture_started(wake_triggered=wake_triggered)
 
-    async def _finalize_capture(self) -> None:
-        if self._capture is None:
-            return
-        status, clip = self._capture.seal()
+    def _detach_capture(self) -> tuple[CaptureSession, bool]:
+        """Synchronously take ownership of the completed session.
+
+        Clears all in-flight capture markers before the turn task
+        starts so frames arriving in the interim fall through to the
+        (gated) wake path instead of re-finalizing.
+        """
+        session = self._capture
+        assert session is not None
+        was_followup = self._capture_is_conversation_followup
         self._capture = None
         self._capture_satellite = None
         self._capture_wake_triggered = False
-        was_followup = self._capture_is_conversation_followup
         self._capture_is_conversation_followup = False
+        return session, was_followup
+
+    async def _run_turn(self, session: CaptureSession, was_followup: bool) -> None:
+        """Drive one sealed capture through the full turn (ORCH-R37)."""
+        try:
+            await self._finalize_capture(session, was_followup)
+        except Exception as e:
+            log.exception("turn processing failed: %s", e)
+            await self._recover_from_exception(e)
+
+    async def _finalize_capture(
+        self, session: CaptureSession, was_followup: bool
+    ) -> None:
+        status, clip = session.seal()
         if status == CaptureResult.TOO_SHORT or clip is None:
             if was_followup:
                 # CONV-R33: conversation follow-up that yielded no speech
                 # is the natural end of the chain, not a fault.
-                await self._notify_turn_finished()
-                self._state.transition(
-                    RuntimeState.ERROR, reason="conversation_too_short"
-                )
-                self._state.transition(RuntimeState.IDLE)
+                await self._abort_turn("conversation_too_short", soft=True)
                 self._broadcast_conversation_event("end", 0)
-                await self._force_idle_reset()
                 return
-            await self._notify_error("capture_too_short")
-            self._state.transition(RuntimeState.ERROR, reason="capture_too_short")
-            self._state.transition(RuntimeState.IDLE)
-            await self._force_idle_reset()
+            await self._abort_turn("capture_too_short")
             return
         await self._notify_processing_started()
         self._state.transition(RuntimeState.PROCESSING)
         await self._process_clip(clip)
 
-    def _fail_capture(self, reason: str) -> None:
+    async def _fail_capture(self, reason: str) -> None:
         was_followup = self._capture_is_conversation_followup
         self._capture = None
         self._capture_satellite = None
         self._capture_wake_triggered = False
         self._capture_is_conversation_followup = False
-        self._state.transition(RuntimeState.ERROR, reason=reason)
-        self._state.transition(RuntimeState.IDLE)
+        await self._abort_turn(reason)
         if was_followup:
             self._broadcast_conversation_event("end", 0)
+
+    async def _abort_turn(self, reason: str, *, soft: bool = False) -> None:
+        """Route the in-flight turn through `* → ERROR → IDLE`.
+
+        `soft=True` is for legitimate non-commands (dropped non-directed
+        speech, NO_REPLY, silent conversation follow-up): the signal
+        sink gets `notify_turn_finished` and no `error` event is
+        broadcast. Hard aborts follow ORCH-R35: `notify_turn_error`
+        *before* the ERROR transition, `force_idle_reset` after IDLE.
+        """
+        if soft:
+            await self._notify_turn_finished()
+        else:
+            await self._notify_error(reason)
+            self._broadcast_event("error", {"code": reason, "detail": reason})
+        self._state.transition(RuntimeState.ERROR, reason=reason)
+        self._state.transition(RuntimeState.IDLE)
+        await self._force_idle_reset()
 
     def _broadcast_conversation_event(self, phase: str, depth: int) -> None:
         if self._broadcast_conversation is None:
             return
         try:
             self._broadcast_conversation(phase, depth)
+        except Exception:  # pragma: no cover - broadcaster owns its errors
+            pass
+
+    def _broadcast_event(self, event_type: str, payload: dict) -> None:
+        if self._broadcast is None:
+            return
+        try:
+            self._broadcast(event_type, payload)
         except Exception:  # pragma: no cover - broadcaster owns its errors
             pass
 
@@ -285,6 +358,12 @@ class Orchestrator:
             await self._signals.force_idle_reset()
 
     async def _process_clip(self, clip: CaptureClip) -> None:
+        if self._au is None:
+            # Degraded: the selected AU backend is unusable (missing
+            # section/secret) — the stage refuses to run (architecture §7).
+            log.warning("AU backend unavailable (degraded); dropping turn")
+            await self._abort_turn("au_unavailable")
+            return
         try:
             au_clip = AudioClip(
                 pcm16=clip.pcm16,
@@ -298,11 +377,14 @@ class Orchestrator:
             log.info("Gemini AU parsed=%s", au.model_dump_json())
         except BackendError as e:
             log.warning("AU backend error: %s", e)
-            await self._notify_error(f"au_error:{e.code}")
-            self._state.transition(RuntimeState.ERROR, reason=f"au_error:{e.code}")
-            self._state.transition(RuntimeState.IDLE)
-            await self._force_idle_reset()
+            await self._abort_turn(f"au_error:{e.code}")
             return
+
+        self._state.record_understanding(au.heard, au.speaker, au.scene)
+        self._broadcast_event(
+            "transcript",
+            {"transcript": au.heard, "speaker": au.speaker, "scene": au.scene},
+        )
 
         if not au.is_intelligible_speech or not au.is_directed_at_assistant:
             log.info(
@@ -310,14 +392,8 @@ class Orchestrator:
                 au.is_intelligible_speech,
                 au.is_directed_at_assistant,
             )
-            self._state.record_understanding(au.heard, au.speaker, au.scene)
-            await self._notify_turn_finished()
-            self._state.transition(RuntimeState.ERROR, reason="not_directed_or_unintelligible")
-            self._state.transition(RuntimeState.IDLE)
-            await self._force_idle_reset()
+            await self._abort_turn("not_directed_or_unintelligible", soft=True)
             return
-
-        self._state.record_understanding(au.heard, au.speaker, au.scene)
 
         try:
             ev = build_voice_event(
@@ -330,10 +406,7 @@ class Orchestrator:
             )
         except GatewayError as e:
             log.warning("gateway error: %s", e)
-            await self._notify_error(f"gateway_error:{e.code}")
-            self._state.transition(RuntimeState.ERROR, reason=f"gateway_error:{e.code}")
-            self._state.transition(RuntimeState.IDLE)
-            await self._force_idle_reset()
+            await self._abort_turn(f"gateway_error:{e.code}")
             return
 
         await self._respond(reply, au, satellite_id=clip.satellite_id)
@@ -351,10 +424,13 @@ class Orchestrator:
             # cleanly (notify_turn_finished, not _error) but route the
             # state through ERROR because PROCESSING → IDLE is not an
             # allowed direct transition. See docs/state-machine.md.
-            await self._notify_turn_finished()
-            self._state.transition(RuntimeState.ERROR, reason="no_reply")
-            self._state.transition(RuntimeState.IDLE)
-            await self._force_idle_reset()
+            await self._abort_turn("no_reply", soft=True)
+            return
+        if self._tts is None:
+            # Degraded: the selected TTS backend is unusable — the
+            # stage refuses to run (architecture §7).
+            log.warning("TTS backend unavailable (degraded); dropping turn")
+            await self._abort_turn("tts_unavailable")
             return
         self._state.transition(RuntimeState.RESPONDING)
         log.info("TTS emit text=%r", reply_text)
@@ -363,19 +439,13 @@ class Orchestrator:
             tts = await self._tts.synthesize(TtsRequest(text=reply_text))
         except TtsError as e:
             log.warning("TTS error: %s", e)
-            await self._notify_error(f"tts_error:{e.code}")
-            self._state.transition(RuntimeState.ERROR, reason=f"tts_error:{e.code}")
-            self._state.transition(RuntimeState.IDLE)
-            await self._force_idle_reset()
+            await self._abort_turn(f"tts_error:{e.code}")
             return
 
         url = self._media.publish(tts.audio, tts.mime)
         device = self._state.snapshot().output_device or self._config.playback.default_device
         if not device:
-            await self._notify_error("no_output_device")
-            self._state.transition(RuntimeState.ERROR, reason="no_output_device")
-            self._state.transition(RuntimeState.IDLE)
-            await self._force_idle_reset()
+            await self._abort_turn("no_output_device")
             return
 
         profile_name = await self._profiles.select(
@@ -386,16 +456,16 @@ class Orchestrator:
             )
         )
         profile = get_profile(profile_name)
+        self._broadcast_event("playback", {"phase": "start"})
         result = await self._player.play(
             device, url, content_type=tts.mime, volume=profile.volume
         )
         if not result.ok:
-            await self._notify_error(f"playback_failed:{result.detail}")
-            self._state.transition(RuntimeState.ERROR, reason=f"playback_failed:{result.detail}")
-            self._state.transition(RuntimeState.IDLE)
-            await self._force_idle_reset()
+            self._broadcast_event("playback", {"phase": "fail"})
+            await self._abort_turn(f"playback_failed:{result.detail}")
             return
 
+        self._broadcast_event("playback", {"phase": "end"})
         await self._notify_turn_finished()
         self._state.transition(RuntimeState.COOLDOWN)
         await asyncio.sleep(self._config.playback.cooldown_seconds)

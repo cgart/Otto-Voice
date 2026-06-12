@@ -71,11 +71,15 @@ Body: full effective configuration.
 ```
 Server validates → persists → transitions toward `IDLE`.
 Responses: `200 {"accepted": true, "configured": true, "degraded": <bool>}`
-or `400 {"errors": [...]}`.
+or `400` with the standard error envelope
+(`{"error": {"code": "INVALID_CONFIG", "detail": "..."}}`).
 
 ### `POST /reload`
-Body: `{}` to reload the persisted file, or partial config to merge.
-Same response shape as `/bootstrap`.
+Body: `{}` to reload the persisted file, or a partial config to
+**deep-merge** onto the current one (nested dicts merge key-by-key,
+all other values replace — see CORE-R74). Example:
+`{"tts": {"backend": "piper"}}` switches the TTS backend while
+preserving everything else. Same response shape as `/bootstrap`.
 
 ### `POST /control/mute`
 Body `{"muted": true|false}` → `200 {"muted": ...}`.
@@ -123,7 +127,7 @@ The state snapshot pushed via `state` events also carries
 | 200  | OK |
 | 400  | Validation error (bad payload). |
 | 409  | Server is `UNCONFIGURED` and request requires configured state. |
-| 503  | Server is `ERROR` and not currently serving controls. |
+| 503  | Reserved. Not emitted in v1: `ERROR` is transient (the orchestrator immediately routes back to `IDLE`), so controls stay available. |
 
 ## Error envelope
 

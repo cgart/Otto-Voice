@@ -82,8 +82,10 @@ class IngestServer:
             )
             sat_id = qs.get("satellite_id", "unknown")
 
-        # Single-satellite admission (v1).
-        if self._active_satellite is not None and self._active_satellite != sat_id:
+        # Single-satellite admission (v1): any secondary connection is
+        # rejected while one is active, including a duplicate of the
+        # same satellite_id (CORE-R53).
+        if self._active_satellite is not None:
             await conn.send(json.dumps({"type": "hello_ack", "accepted": False, "reason": "single_satellite_v1"}))
             await conn.close(code=1008, reason="single_satellite_v1")
             return
@@ -105,6 +107,19 @@ class IngestServer:
             await conn.send(json.dumps({"type": "hello_ack", "accepted": False, "reason": str(e)}))
             await conn.close(code=1003, reason="bad_hello")
             return
+
+        # Validate the advertised audio format when present: only
+        # PCM16-LE mono at the configured sample rate is accepted.
+        fmt = hello.get("format")
+        if isinstance(fmt, dict):
+            if (
+                fmt.get("encoding", "pcm16") != "pcm16"
+                or fmt.get("sample_rate_hz", self._cfg.sample_rate_hz) != self._cfg.sample_rate_hz
+                or fmt.get("channels", 1) != 1
+            ):
+                await conn.send(json.dumps({"type": "hello_ack", "accepted": False, "reason": "unsupported_format"}))
+                await conn.close(code=1003, reason="unsupported_format")
+                return
 
         sat_id = hello.get("satellite_id", sat_id)
         await conn.send(json.dumps({"type": "hello_ack", "accepted": True, "server_version": "0.1.0"}))

@@ -132,7 +132,9 @@ def fake_genai_tts(monkeypatch):
 
     client_inst = MagicMock(name="ClientInst")
     client_inst.models.generate_content = _generate
-    mod_genai.Client = MagicMock(return_value=client_inst)  # type: ignore[attr-defined]
+    client_factory = MagicMock(return_value=client_inst)
+    mod_genai.Client = client_factory  # type: ignore[attr-defined]
+    state["client_factory"] = client_factory
     for name in ("GenerateContentConfig", "SpeechConfig", "VoiceConfig", "PrebuiltVoiceConfig"):
         setattr(mod_types, name, MagicMock(name=name))
     mod_genai.types = mod_types  # type: ignore[attr-defined]
@@ -301,3 +303,15 @@ async def test_piper_timeout(monkeypatch):
     backend = PiperTtsBackend(voice_path="/x.onnx")
     with pytest.raises(TtsTimeout):
         await backend.synthesize(TtsRequest(text="hi"))
+
+
+@pytest.mark.asyncio
+async def test_gemini_tts_client_reused_across_calls(monkeypatch, fake_genai_tts):
+    """The genai Client is constructed once per backend instance."""
+    _patch_ffmpeg(monkeypatch, returncode=0, stdout=b"MP3DATA")
+    from otto_voice.media_server.backends.tts.gemini import GeminiTtsBackend
+
+    backend = GeminiTtsBackend(api_key="K", voice="Aoede")
+    await backend.synthesize(TtsRequest(text="one"))
+    await backend.synthesize(TtsRequest(text="two"))
+    assert fake_genai_tts["client_factory"].call_count == 1

@@ -577,7 +577,8 @@ async def test_followup_too_short_calls_finished_not_error():
         orch._capture_satellite = "sat1"  # noqa: SLF001
         orch._capture_is_conversation_followup = True  # noqa: SLF001
 
-        await orch._finalize_capture()  # noqa: SLF001
+        session, was_followup = orch._detach_capture()  # noqa: SLF001
+        await orch._finalize_capture(session, was_followup)  # noqa: SLF001
 
         assert signals.finished == 1  # notify_turn_finished was called
         assert signals.errors == []   # NOT notify_turn_error
@@ -773,7 +774,7 @@ async def test_satellite_disconnect_during_followup_broadcasts_end():
         )
         assert sm.state == RuntimeState.CAPTURING
         # Now simulate satellite disconnect mid-capture.
-        orch._fail_capture("satellite_disconnect")  # noqa: SLF001
+        await orch._fail_capture("satellite_disconnect")  # noqa: SLF001
         assert sm.state == RuntimeState.IDLE
         assert ("end", 0) in broadcasts
     finally:
@@ -835,8 +836,14 @@ async def test_e2e_first_turn_opens_followup_capture():
         await orch.on_audio_frame("sat1", _tone(200))
 
         await _wait_for_state(sm, RuntimeState.CAPTURING)
-        for _ in range(20):
+        # Keep streaming silence like a real satellite: the turn now
+        # runs on its own task (ORCH-R37), so the follow-up capture
+        # only seals if frames keep arriving while it is open.
+        for _ in range(500):
+            if sm.state == RuntimeState.IDLE:
+                break
             await orch.on_audio_frame("sat1", _silence(200))
+            await asyncio.sleep(0.005)
 
         # The follow-up CAPTURING window may be very short (it ends as
         # TOO_SHORT once silence accumulates with no speech). Wait for

@@ -416,11 +416,11 @@ async def test_handle_wake_short_circuits_when_state_changes_after_queue():
 
 
 @pytest.mark.asyncio
-async def test_finalize_capture_short_circuits_with_no_capture():
+async def test_wait_turn_short_circuits_with_no_turn_task():
+    """@req ORCH-R37: wait_turn is a no-op when no turn is in flight."""
     orch, media, _ = await _orch_factory()
     try:
-        # No active capture
-        await orch._finalize_capture()  # type: ignore[attr-defined]
+        await orch.wait_turn()
     finally:
         await media.stop()
 

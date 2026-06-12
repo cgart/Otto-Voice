@@ -361,10 +361,6 @@ async def test_esphome_ambient_start_does_not_start_capture():
     async def on_frame(sat_id: str, pcm: bytes) -> None:
         frames.append((sat_id, pcm))
 
-    async def on_start_capture(sat_id: str) -> bool:
-        started_calls.append(sat_id)
-        return True
-
     bridge = ESPHomeVoiceBridge(
         host="127.0.0.1",
         port=6053,
@@ -373,7 +369,6 @@ async def test_esphome_ambient_start_does_not_start_capture():
         satellite_id="sat1",
         on_connection=on_connection,
         on_frame=on_frame,
-        on_start_capture=on_start_capture,
     )
     bridge._client = _StubClient()  # type: ignore[attr-defined]
 
@@ -395,10 +390,6 @@ async def test_esphome_wake_start_is_ignored_for_server_side_wake_detection():
     async def on_frame(sat_id: str, pcm: bytes) -> None:
         return None
 
-    async def on_start_capture(sat_id: str) -> bool:
-        started_calls.append(sat_id)
-        return True
-
     bridge = ESPHomeVoiceBridge(
         host="127.0.0.1",
         port=6053,
@@ -407,7 +398,6 @@ async def test_esphome_wake_start_is_ignored_for_server_side_wake_detection():
         satellite_id="sat1",
         on_connection=on_connection,
         on_frame=on_frame,
-        on_start_capture=on_start_capture,
     )
     bridge._client = _StubClient()  # type: ignore[attr-defined]
 

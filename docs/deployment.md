@@ -82,10 +82,8 @@ If you must use bridge networking:
 - The media server normally autodetects the host's outbound LAN IP
   (see MS-R12 in `server/otto_voice/media_server/README.md`); under
   bridge networking this detects the *container* IP, which cast
-  devices cannot reach. `MediaConfig.advertise_address` is the code
-  seam for overriding this, but it is **not yet exposed** as a
-  runtime-config or env knob in v1 — another reason host networking
-  is the supported mode.
+  devices cannot reach. Set `OTTO_ADVERTISE_ADDRESS=<host LAN IP>` in
+  `.env` to pin the address cast devices fetch TTS clips from.
 - Use `pychromecast.discovery` with explicit IP list rather than
   zeroconf scanning.
 - Forward UDP 5353 with `--add-host` and a mDNS reflector. Not

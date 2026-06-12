@@ -97,7 +97,7 @@ async def test_start_creates_client_reconnect_and_udp_listener(fake_esphome):
         satellite_id="sat",
         on_connection=AsyncMock(),
         on_frame=AsyncMock(),
-        on_start_capture=AsyncMock(),
+
     )
 
     await b.start()
@@ -121,7 +121,7 @@ async def test_stop_without_start_is_noop(fake_esphome):
     bridge_mod, *_ = fake_esphome
     b = bridge_mod.ESPHomeVoiceBridge(
         host="127.0.0.1", port=6053, password="", noise_psk="", satellite_id="s",
-        on_connection=AsyncMock(), on_frame=AsyncMock(), on_start_capture=AsyncMock(),
+        on_connection=AsyncMock(), on_frame=AsyncMock(),
     )
     await b.stop()  # no client, no transport, no reconnect
 
@@ -153,7 +153,7 @@ async def test_on_connect_discovers_entities_and_subscribes(fake_esphome):
     on_conn = AsyncMock()
     b = bridge_mod.ESPHomeVoiceBridge(
         host="x", port=1, password="", noise_psk="", satellite_id="s",
-        on_connection=on_conn, on_frame=AsyncMock(), on_start_capture=AsyncMock(),
+        on_connection=on_conn, on_frame=AsyncMock(),
     )
     b._client = client  # type: ignore[attr-defined]
     await b._on_connect()  # type: ignore[attr-defined]
@@ -172,7 +172,7 @@ async def test_on_connect_handles_list_entities_failure(fake_esphome):
     client.list_entities_services = AsyncMock(side_effect=RuntimeError("transport down"))
     b = bridge_mod.ESPHomeVoiceBridge(
         host="x", port=1, password="", noise_psk="", satellite_id="s",
-        on_connection=AsyncMock(), on_frame=AsyncMock(), on_start_capture=AsyncMock(),
+        on_connection=AsyncMock(), on_frame=AsyncMock(),
     )
     b._client = client  # type: ignore[attr-defined]
     # Should swallow the error and proceed to subscribe
@@ -191,7 +191,7 @@ async def test_on_disconnect_resets_flags(fake_esphome):
     on_conn = AsyncMock()
     b = bridge_mod.ESPHomeVoiceBridge(
         host="x", port=1, password="", noise_psk="", satellite_id="s",
-        on_connection=on_conn, on_frame=AsyncMock(), on_start_capture=AsyncMock(),
+        on_connection=on_conn, on_frame=AsyncMock(),
     )
     b._connected = True  # type: ignore[attr-defined]
     b._listening_animation_active = True  # type: ignore[attr-defined]
@@ -209,7 +209,7 @@ def test_send_event_no_client_short_circuits(fake_esphome):
     bridge_mod, pkg, _ = fake_esphome
     b = bridge_mod.ESPHomeVoiceBridge(
         host="x", port=1, password="", noise_psk="", satellite_id="s",
-        on_connection=AsyncMock(), on_frame=AsyncMock(), on_start_capture=AsyncMock(),
+        on_connection=AsyncMock(), on_frame=AsyncMock(),
     )
     # Should be safe even with no client.
     b._send_event(pkg.VoiceAssistantEventType.VOICE_ASSISTANT_RUN_START, {})  # type: ignore[attr-defined]
@@ -221,7 +221,7 @@ def test_send_event_swallows_client_exceptions(fake_esphome):
     client.send_voice_assistant_event.side_effect = RuntimeError("boom")
     b = bridge_mod.ESPHomeVoiceBridge(
         host="x", port=1, password="", noise_psk="", satellite_id="s",
-        on_connection=AsyncMock(), on_frame=AsyncMock(), on_start_capture=AsyncMock(),
+        on_connection=AsyncMock(), on_frame=AsyncMock(),
     )
     b._client = client  # type: ignore[attr-defined]
     b._send_event(pkg.VoiceAssistantEventType.VOICE_ASSISTANT_RUN_START, {})  # type: ignore[attr-defined]
@@ -237,7 +237,7 @@ async def test_ensure_ambient_no_client_short_circuits(fake_esphome):
     bridge_mod, *_ = fake_esphome
     b = bridge_mod.ESPHomeVoiceBridge(
         host="x", port=1, password="", noise_psk="", satellite_id="s",
-        on_connection=AsyncMock(), on_frame=AsyncMock(), on_start_capture=AsyncMock(),
+        on_connection=AsyncMock(), on_frame=AsyncMock(),
     )
     await b._ensure_ambient_streaming(reason="x")  # type: ignore[attr-defined]
 
@@ -249,7 +249,7 @@ async def test_ensure_ambient_swallows_switch_failure_then_falls_back_to_button(
     client.switch_command.side_effect = RuntimeError("switch down")
     b = bridge_mod.ESPHomeVoiceBridge(
         host="x", port=1, password="", noise_psk="", satellite_id="s",
-        on_connection=AsyncMock(), on_frame=AsyncMock(), on_start_capture=AsyncMock(),
+        on_connection=AsyncMock(), on_frame=AsyncMock(),
     )
     b._client = client  # type: ignore[attr-defined]
     b._ambient_switch_key = 1  # type: ignore[attr-defined]
@@ -266,7 +266,7 @@ async def test_ensure_ambient_button_failure_swallowed(fake_esphome):
     client.button_command.side_effect = RuntimeError("btn down")
     b = bridge_mod.ESPHomeVoiceBridge(
         host="x", port=1, password="", noise_psk="", satellite_id="s",
-        on_connection=AsyncMock(), on_frame=AsyncMock(), on_start_capture=AsyncMock(),
+        on_connection=AsyncMock(), on_frame=AsyncMock(),
     )
     b._client = client  # type: ignore[attr-defined]
     b._va_button_key = 5  # type: ignore[attr-defined]
@@ -281,7 +281,7 @@ async def test_ensure_ambient_no_keys_at_all_is_noop(fake_esphome):
     client = MagicMock()
     b = bridge_mod.ESPHomeVoiceBridge(
         host="x", port=1, password="", noise_psk="", satellite_id="s",
-        on_connection=AsyncMock(), on_frame=AsyncMock(), on_start_capture=AsyncMock(),
+        on_connection=AsyncMock(), on_frame=AsyncMock(),
     )
     b._client = client  # type: ignore[attr-defined]
     await b._ensure_ambient_streaming(reason="r")  # type: ignore[attr-defined]
@@ -299,7 +299,7 @@ async def test_handle_stop_aborts_active_turn(fake_esphome):
     bridge_mod, *_ = fake_esphome
     b = bridge_mod.ESPHomeVoiceBridge(
         host="x", port=1, password="", noise_psk="", satellite_id="s",
-        on_connection=AsyncMock(), on_frame=AsyncMock(), on_start_capture=AsyncMock(),
+        on_connection=AsyncMock(), on_frame=AsyncMock(),
     )
     b._client = MagicMock()  # type: ignore[attr-defined]
     b._listening_animation_active = True  # type: ignore[attr-defined]
@@ -314,7 +314,7 @@ async def test_handle_stop_graceful_just_re_arms_ambient(fake_esphome):
     bridge_mod, *_ = fake_esphome
     b = bridge_mod.ESPHomeVoiceBridge(
         host="x", port=1, password="", noise_psk="", satellite_id="s",
-        on_connection=AsyncMock(), on_frame=AsyncMock(), on_start_capture=AsyncMock(),
+        on_connection=AsyncMock(), on_frame=AsyncMock(),
     )
     b._client = MagicMock()  # type: ignore[attr-defined]
     b._ambient_switch_key = 7  # type: ignore[attr-defined]
@@ -329,7 +329,7 @@ async def test_handle_stop_abort_with_no_active_turn_just_re_arms(fake_esphome):
     bridge_mod, *_ = fake_esphome
     b = bridge_mod.ESPHomeVoiceBridge(
         host="x", port=1, password="", noise_psk="", satellite_id="s",
-        on_connection=AsyncMock(), on_frame=AsyncMock(), on_start_capture=AsyncMock(),
+        on_connection=AsyncMock(), on_frame=AsyncMock(),
     )
     b._client = MagicMock()  # type: ignore[attr-defined]
     b._ambient_switch_key = 9  # type: ignore[attr-defined]
@@ -348,7 +348,7 @@ async def test_close_turn_skips_tts_end_if_not_started_and_not_forced(fake_espho
     bridge_mod, pkg, _ = fake_esphome
     b = bridge_mod.ESPHomeVoiceBridge(
         host="x", port=1, password="", noise_psk="", satellite_id="s",
-        on_connection=AsyncMock(), on_frame=AsyncMock(), on_start_capture=AsyncMock(),
+        on_connection=AsyncMock(), on_frame=AsyncMock(),
     )
     sent = []
     b._client = MagicMock()  # type: ignore[attr-defined]
@@ -368,7 +368,7 @@ async def test_notify_capture_started_non_wake_does_nothing(fake_esphome):
     bridge_mod, pkg, _ = fake_esphome
     b = bridge_mod.ESPHomeVoiceBridge(
         host="x", port=1, password="", noise_psk="", satellite_id="s",
-        on_connection=AsyncMock(), on_frame=AsyncMock(), on_start_capture=AsyncMock(),
+        on_connection=AsyncMock(), on_frame=AsyncMock(),
     )
     b._client = MagicMock()  # type: ignore[attr-defined]
     await b.notify_capture_started(wake_triggered=False)
@@ -385,7 +385,7 @@ async def test_notify_tts_started_with_no_intent_or_listening_active(fake_esphom
     bridge_mod, pkg, _ = fake_esphome
     b = bridge_mod.ESPHomeVoiceBridge(
         host="x", port=1, password="", noise_psk="", satellite_id="s",
-        on_connection=AsyncMock(), on_frame=AsyncMock(), on_start_capture=AsyncMock(),
+        on_connection=AsyncMock(), on_frame=AsyncMock(),
     )
     sent = []
     b._client = MagicMock()  # type: ignore[attr-defined]
@@ -400,7 +400,7 @@ async def test_notify_processing_started_without_listening_active(fake_esphome):
     bridge_mod, pkg, _ = fake_esphome
     b = bridge_mod.ESPHomeVoiceBridge(
         host="x", port=1, password="", noise_psk="", satellite_id="s",
-        on_connection=AsyncMock(), on_frame=AsyncMock(), on_start_capture=AsyncMock(),
+        on_connection=AsyncMock(), on_frame=AsyncMock(),
     )
     sent = []
     b._client = MagicMock()  # type: ignore[attr-defined]
@@ -421,7 +421,7 @@ async def test_force_idle_reset_no_client_short_circuits(fake_esphome):
     bridge_mod, *_ = fake_esphome
     b = bridge_mod.ESPHomeVoiceBridge(
         host="x", port=1, password="", noise_psk="", satellite_id="s",
-        on_connection=AsyncMock(), on_frame=AsyncMock(), on_start_capture=AsyncMock(),
+        on_connection=AsyncMock(), on_frame=AsyncMock(),
     )
     await b.force_idle_reset()  # client is None
 
@@ -464,7 +464,7 @@ def test_satellite_id_property_returns_configured_value(fake_esphome):
     bridge_mod, *_ = fake_esphome
     b = bridge_mod.ESPHomeVoiceBridge(
         host="x", port=1, password="", noise_psk="", satellite_id="kitchen-pe",
-        on_connection=AsyncMock(), on_frame=AsyncMock(), on_start_capture=AsyncMock(),
+        on_connection=AsyncMock(), on_frame=AsyncMock(),
     )
     assert b.satellite_id == "kitchen-pe"
 
@@ -474,7 +474,7 @@ async def test_close_turn_emits_intent_end_when_intent_active(fake_esphome):
     bridge_mod, pkg, _ = fake_esphome
     b = bridge_mod.ESPHomeVoiceBridge(
         host="x", port=1, password="", noise_psk="", satellite_id="s",
-        on_connection=AsyncMock(), on_frame=AsyncMock(), on_start_capture=AsyncMock(),
+        on_connection=AsyncMock(), on_frame=AsyncMock(),
     )
     sent = []
     b._client = MagicMock()  # type: ignore[attr-defined]
@@ -489,7 +489,7 @@ async def test_handle_start_re_uses_existing_udp_port(fake_esphome):
     bridge_mod, *_ = fake_esphome
     b = bridge_mod.ESPHomeVoiceBridge(
         host="x", port=1, password="", noise_psk="", satellite_id="s",
-        on_connection=AsyncMock(), on_frame=AsyncMock(), on_start_capture=AsyncMock(),
+        on_connection=AsyncMock(), on_frame=AsyncMock(),
     )
     # Pre-create a UDP listener so _ensure_udp_listener short-circuits.
     await b._ensure_udp_listener()  # type: ignore[attr-defined]

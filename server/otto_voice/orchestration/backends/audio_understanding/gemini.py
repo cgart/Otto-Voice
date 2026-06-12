@@ -53,6 +53,7 @@ class GeminiAudioUnderstandingBackend:
         self._api_key = api_key
         self._model = model
         self._timeout_ms = timeout_ms
+        self._client = None  # lazily constructed, reused across turns
 
     async def understand(
         self,
@@ -84,7 +85,9 @@ class GeminiAudioUnderstandingBackend:
             raise BackendError("MISSING_SDK", str(e)) from e
 
         wav = pcm16_to_wav(clip.pcm16, clip.sample_rate_hz, clip.channels)
-        client = genai.Client(api_key=self._api_key)
+        if self._client is None:
+            self._client = genai.Client(api_key=self._api_key)
+        client = self._client
         try:
             resp = await asyncio.to_thread(
                 client.models.generate_content,
