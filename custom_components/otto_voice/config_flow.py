@@ -48,6 +48,17 @@ def _password() -> TextSelector:
 SERVER_SCHEMA = vol.Schema({vol.Required(CONF_BASE_URL): str})
 
 
+async def _fetch_devices(hass, base_url: str) -> list[str]:
+    """Fetch the server's current cast-device list; discovery rescans
+    continuously, so this is re-queried each time a form is shown."""
+    client = OttoVoiceClient(base_url, async_get_clientsession(hass))
+    try:
+        snap = await client.get_state()
+        return snap.get("discovered_devices", []) or []
+    except Exception:
+        return []
+
+
 def _provider_schema(default: str = "openclaw") -> vol.Schema:
     return vol.Schema(
         {
@@ -111,7 +122,6 @@ class OttoVoiceConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     def __init__(self) -> None:
         self._server_url: str | None = None
         self._provider: str = "openclaw"
-        self._discovered_devices: list[str] = []
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -124,11 +134,6 @@ class OttoVoiceConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 errors["base"] = "cannot_connect"
             else:
                 self._server_url = user_input[CONF_BASE_URL]
-                try:
-                    snap = await client.get_state()
-                    self._discovered_devices = snap.get("discovered_devices", []) or []
-                except Exception:
-                    self._discovered_devices = []
                 return await self.async_step_settings()
         return self.async_show_form(
             step_id="user", data_schema=SERVER_SCHEMA, errors=errors
@@ -156,9 +161,10 @@ class OttoVoiceConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     **user_input,
                 }
                 return self.async_create_entry(title="Otto Voice", data=data)
+        devices = await _fetch_devices(self.hass, self._server_url) if self._server_url else []
         return self.async_show_form(
             step_id="details",
-            data_schema=_details_schema(self._provider, self._discovered_devices),
+            data_schema=_details_schema(self._provider, devices),
             errors=errors,
         )
 
@@ -214,7 +220,9 @@ class OttoVoiceOptionsFlow(config_entries.OptionsFlow):
             CONF_DEFAULT_VOLUME_PROFILE: self._entry.data.get(CONF_DEFAULT_VOLUME_PROFILE, "normal"),
             CONF_ROOM_NAME: self._entry.data.get(CONF_ROOM_NAME, "Living Room"),
         }
-        schema = _details_schema(self._provider)
+        base_url = self._entry.data.get(CONF_BASE_URL, "")
+        devices = await _fetch_devices(self.hass, base_url) if base_url else []
+        schema = _details_schema(self._provider, devices)
         return self.async_show_form(
             step_id="details",
             data_schema=self.add_suggested_values_to_schema(schema, defaults),
