@@ -6,6 +6,9 @@
         "description": "Enter the base URL of your Otto Voice server (e.g. http://otto-voice:8766).",
         "data": {
           "voice_server_base_url": "Voice server URL"
+        },
+        "data_description": {
+          "voice_server_base_url": "Base URL of the Otto Voice server's control API (port 8766 by default)."
         }
       },
       "settings": {
@@ -27,6 +30,23 @@
           "default_output_device": "Default output device",
           "default_volume_profile": "Default volume profile",
           "room_name": "Room name"
+        },
+        "data_description": {
+          "gateway_provider": "Which agent gateway answers voice turns: OpenClaw or Hermes.",
+          "gateway_base_url": "Base URL of the agent gateway that hosts the AI agent answering voice turns (e.g. http://192.168.1.50:18789). Otto Voice POSTs to {base_url}/v1/chat/completions.",
+          "gateway_token": "Bearer token for authenticating with the gateway.",
+          "gateway_session_key": "Routes each voice turn to a named agent session on the gateway (e.g. your existing Telegram session), so spoken questions share that session's full context.",
+          "gateway_agent_target": "Sent as the request body's 'model' field; OpenClaw routes it to the agent. Default: openclaw/default. Ignored by Hermes.",
+          "gateway_message_channel": "Pins the synthetic channel context the target session expects. Default: telegram. Ignored by Hermes.",
+          "gateway_backend_model_override": "Hermes: required, sent as the body 'model' (e.g. google/gemini-2.5-pro). OpenClaw: optional, forces a specific underlying LLM without changing the session.",
+          "audio_understanding_backend": "Multimodal AI that analyzes captured audio (transcript, speaker, tone, whether speech was directed at Otto).",
+          "speech_synthesis_backend": "TTS engine used to speak agent replies on the cast device.",
+          "gemini_api_key": "Used for audio understanding and, if selected, Gemini TTS.",
+          "elevenlabs_api_key": "Only needed when ElevenLabs is the speech synthesis backend.",
+          "elevenlabs_voice_id": "ElevenLabs voice to synthesize replies with.",
+          "default_output_device": "Chromecast / Google Nest device that plays Otto's replies.",
+          "default_volume_profile": "Volume profile applied when a reply starts playing.",
+          "room_name": "Human-readable room label included in voice events sent to the agent."
         }
       }
     },
@@ -55,6 +75,23 @@
           "default_output_device": "Default output device",
           "default_volume_profile": "Default volume profile",
           "room_name": "Room name"
+        },
+        "data_description": {
+          "gateway_provider": "Which agent gateway answers voice turns: OpenClaw or Hermes.",
+          "gateway_base_url": "Base URL of the agent gateway that hosts the AI agent answering voice turns (e.g. http://192.168.1.50:18789). Otto Voice POSTs to {base_url}/v1/chat/completions.",
+          "gateway_token": "Bearer token for authenticating with the gateway.",
+          "gateway_session_key": "Routes each voice turn to a named agent session on the gateway (e.g. your existing Telegram session), so spoken questions share that session's full context.",
+          "gateway_agent_target": "Sent as the request body's 'model' field; OpenClaw routes it to the agent. Default: openclaw/default. Ignored by Hermes.",
+          "gateway_message_channel": "Pins the synthetic channel context the target session expects. Default: telegram. Ignored by Hermes.",
+          "gateway_backend_model_override": "Hermes: required, sent as the body 'model' (e.g. google/gemini-2.5-pro). OpenClaw: optional, forces a specific underlying LLM without changing the session.",
+          "audio_understanding_backend": "Multimodal AI that analyzes captured audio (transcript, speaker, tone, whether speech was directed at Otto).",
+          "speech_synthesis_backend": "TTS engine used to speak agent replies on the cast device.",
+          "gemini_api_key": "Used for audio understanding and, if selected, Gemini TTS.",
+          "elevenlabs_api_key": "Only needed when ElevenLabs is the speech synthesis backend.",
+          "elevenlabs_voice_id": "ElevenLabs voice to synthesize replies with.",
+          "default_output_device": "Chromecast / Google Nest device that plays Otto's replies.",
+          "default_volume_profile": "Volume profile applied when a reply starts playing.",
+          "room_name": "Human-readable room label included in voice events sent to the agent."
         }
       }
     },
