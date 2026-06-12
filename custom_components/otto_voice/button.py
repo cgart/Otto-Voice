@@ -1,4 +1,4 @@
-"""Otto Voice buttons: reload, restart, test announcement."""
+"""Otto Voice buttons: reload, restart, test announcement, send test message."""
 from __future__ import annotations
 
 from homeassistant.components.button import ButtonEntity
@@ -19,6 +19,7 @@ async def async_setup_entry(
             ReloadButton(coord),
             RestartButton(coord),
             TestAnnouncementButton(coord),
+            SendTestMessageButton(coord),
         ]
     )
 
@@ -55,3 +56,20 @@ class TestAnnouncementButton(_BaseButton):
 
     async def async_press(self) -> None:
         await self.coordinator.client.test_announcement("Otto announcement test.")
+
+
+class SendTestMessageButton(_BaseButton):
+    """Sends the Test Message draft through the full agent pipeline:
+    gateway → agent session → reply → TTS → cast. Only the audio
+    front end (wake word, capture, AU) is bypassed."""
+
+    _attr_icon = "mdi:send"
+
+    def __init__(self, coord) -> None:
+        super().__init__(coord, key="send_test_message", name="Send Test Message")
+
+    async def async_press(self) -> None:
+        text = (self.coordinator.test_message_draft or "").strip()
+        if not text:
+            return
+        await self.coordinator.client.test_turn(text)

@@ -64,6 +64,16 @@ class OttoVoiceClient:
     async def test_announcement(self, text: str) -> None:
         await self.control("test_announcement", {"text": text})
 
+    async def test_turn(self, text: str) -> dict[str, Any]:
+        """Full-pipeline text turn: gateway -> agent -> TTS -> cast.
+        Generous timeout — the agent leg alone can take many seconds."""
+        url = f"{self._base}/control/test_turn"
+        async with self._session.post(url, json={"text": text}, timeout=90) as r:
+            data = await r.json()
+            if r.status >= 400:
+                raise OttoVoiceApiError(data.get("error", {}).get("detail", "test turn failed"))
+            return data
+
     async def events(self) -> AsyncIterator[dict[str, Any]]:
         url = f"{self._base.replace('http://', 'ws://').replace('https://', 'wss://')}/events"
         while True:

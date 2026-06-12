@@ -98,6 +98,17 @@ Body `{"text": "Hello from Otto"}` — synthesize via current TTS and play
 via current cast device, bypassing the AU/gateway pipeline. Useful for
 end-to-end smoke test from HA.
 
+### `POST /control/test_turn`
+Body `{"text": "what time is it?"}` — runs a text test turn through
+the agent pipeline: the text is submitted to the configured gateway
+session, and the agent's reply is synthesized via the current TTS
+backend and played on the current cast device. Only wake word,
+capture, and AU are bypassed. Response
+`{"accepted": <bool>, "reply": <agent reply | null>}`; `accepted` is
+false when the turn was dropped (gateway error, empty reply,
+`NO_REPLY`). The call is synchronous and can take tens of seconds
+(agent + TTS); clients should use a generous timeout.
+
 ### `POST /control/restart`
 Body `{}` → graceful restart of the asyncio loop. Container itself
 stays up; orchestrator/state are re-initialized.

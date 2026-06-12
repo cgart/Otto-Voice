@@ -43,6 +43,8 @@ to clear them, or use the runbook.
 - `button.otto_voice_reload_configuration` — `POST /reload`.
 - `button.otto_voice_restart` — `POST /control/restart`.
 - `button.otto_voice_test_announcement` — `POST /control/test_announcement`
+- `text.otto_voice_test_message` — local draft for the test turn (not pushed to the server on its own)
+- `button.otto_voice_send_test_message` — sends the draft via `POST /control/test_turn` (gateway → agent → TTS → cast)
   with the text from a service-call data field, or a default.
 
 ### `sensor`

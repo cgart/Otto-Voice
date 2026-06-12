@@ -502,3 +502,104 @@ async def test_ws_events_breaks_on_error_message(api_server, monkeypatch):
 
     monkeypatch.setattr("otto_voice.core.api.web.WebSocketResponse", lambda **k: _WS())
     await api._events_ws(_Req())  # type: ignore[attr-defined]
+
+
+# -------------------- /control/test_turn (CORE-R86) -------------------------
+
+
+@pytest.fixture
+async def turn_api_server(tmp_path: Path, free_tcp_port):
+    """ControlApi with a wired test-turn handler."""
+    state = StateMachine()
+    store = ConfigStore(tmp_path / "runtime_turn.json")
+    turn_calls: list[str] = []
+
+    async def on_bootstrap(cfg):
+        state.set_configured(True, degraded=False)
+        if state.state == RuntimeState.UNCONFIGURED:
+            state.transition(RuntimeState.IDLE)
+
+    async def on_restart():
+        pass
+
+    async def on_test(text):
+        pass
+
+    async def on_test_turn(text: str) -> str | None:
+        turn_calls.append(text)
+        # "drop" simulates a turn the handler dropped (gateway error,
+        # NO_REPLY, ...).
+        return None if text == "drop" else f"echo: {text}"
+
+    api = ControlApi(
+        host="127.0.0.1",
+        port=free_tcp_port(),
+        state=state,
+        config_store=store,
+        on_bootstrap=on_bootstrap,
+        on_restart=on_restart,
+        on_test_announcement=on_test,
+        on_test_turn=on_test_turn,
+    )
+    await api.start()
+    yield api, turn_calls
+    await api.stop()
+
+
+@pytest.mark.asyncio
+async def test_control_test_turn_blocked_when_unconfigured(turn_api_server):
+    """@req CORE-R86: test_turn requires a configured server."""
+    api, _ = turn_api_server
+    async with aiohttp.ClientSession() as s:
+        async with s.post(f"{_base_url(api)}/control/test_turn", json={"text": "hi"}) as r:
+            assert r.status == 409
+
+
+@pytest.mark.asyncio
+async def test_control_test_turn_happy_returns_reply(turn_api_server):
+    """@req CORE-R86: text reaches the handler; the agent reply is returned."""
+    api, turn_calls = turn_api_server
+    async with aiohttp.ClientSession() as s:
+        await s.post(f"{_base_url(api)}/bootstrap", json=_bootstrap_payload())
+        async with s.post(f"{_base_url(api)}/control/test_turn", json={"text": "hi"}) as r:
+            assert r.status == 200
+            payload = await r.json()
+            assert payload == {"accepted": True, "reply": "echo: hi"}
+    assert turn_calls == ["hi"]
+
+
+@pytest.mark.asyncio
+async def test_control_test_turn_dropped_turn_not_accepted(turn_api_server):
+    """@req CORE-R86: a dropped turn reports accepted=False, reply=None."""
+    api, _ = turn_api_server
+    async with aiohttp.ClientSession() as s:
+        await s.post(f"{_base_url(api)}/bootstrap", json=_bootstrap_payload())
+        async with s.post(f"{_base_url(api)}/control/test_turn", json={"text": "drop"}) as r:
+            assert r.status == 200
+            payload = await r.json()
+            assert payload == {"accepted": False, "reply": None}
+
+
+@pytest.mark.asyncio
+async def test_control_test_turn_missing_or_empty_text_400(turn_api_server):
+    """@req CORE-R86: text is required and must be non-empty."""
+    api, turn_calls = turn_api_server
+    async with aiohttp.ClientSession() as s:
+        await s.post(f"{_base_url(api)}/bootstrap", json=_bootstrap_payload())
+        async with s.post(f"{_base_url(api)}/control/test_turn", json={}) as r:
+            assert r.status == 400
+        async with s.post(f"{_base_url(api)}/control/test_turn", json={"text": "   "}) as r:
+            assert r.status == 400
+    assert turn_calls == []
+
+
+@pytest.mark.asyncio
+async def test_control_test_turn_unwired_handler_400(api_server):
+    """@req CORE-R86: without a wired handler the endpoint reports
+    UNSUPPORTED (the default api_server fixture passes no on_test_turn)."""
+    api, *_ = api_server
+    async with aiohttp.ClientSession() as s:
+        await s.post(f"{_base_url(api)}/bootstrap", json=_bootstrap_payload())
+        async with s.post(f"{_base_url(api)}/control/test_turn", json={"text": "hi"}) as r:
+            assert r.status == 400
+            assert (await r.json())["error"]["code"] == "UNSUPPORTED"

@@ -21,6 +21,10 @@ log = logging.getLogger(__name__)
 BootstrapHandler = Callable[[RuntimeConfig], Awaitable[None]]
 RestartHandler = Callable[[], Awaitable[None]]
 TestAnnouncementHandler = Callable[[str], Awaitable[None]]
+# Text test turn: gateway → agent → TTS → cast. Returns the agent's
+# reply text, or None when the turn was dropped (gateway error,
+# NO_REPLY, server not bootstrapped).
+TestTurnHandler = Callable[[str], Awaitable[str | None]]
 
 
 class ControlApi:
@@ -34,6 +38,7 @@ class ControlApi:
         on_bootstrap: BootstrapHandler,
         on_restart: RestartHandler,
         on_test_announcement: TestAnnouncementHandler,
+        on_test_turn: TestTurnHandler | None = None,
     ) -> None:
         self._host = host
         self._port = port
@@ -42,6 +47,7 @@ class ControlApi:
         self._on_bootstrap = on_bootstrap
         self._on_restart = on_restart
         self._on_test = on_test_announcement
+        self._on_test_turn = on_test_turn
         self._app = self._build_app()
         self._runner: web.AppRunner | None = None
         self._site: web.BaseSite | None = None
@@ -59,6 +65,7 @@ class ControlApi:
         app.router.add_post("/control/output_device", self._control_output_device)
         app.router.add_post("/control/volume", self._control_volume)
         app.router.add_post("/control/test_announcement", self._control_test)
+        app.router.add_post("/control/test_turn", self._control_test_turn)
         app.router.add_post("/control/restart", self._control_restart)
         app.router.add_get("/events", self._events_ws)
         return app
@@ -199,6 +206,28 @@ class ControlApi:
             text = "Otto announcement test."
         await self._on_test(text)
         return web.json_response({"queued": True})
+
+    async def _control_test_turn(self, request: web.Request) -> web.Response:
+        """CORE-R86: text test turn through gateway → agent → TTS → cast.
+
+        Unlike `test_announcement` (fixed text straight to TTS), this
+        exercises the agent leg of the pipeline: the text is submitted
+        to the configured gateway session, and the agent's reply is
+        synthesized and played. Only wake/capture/AU are bypassed.
+        """
+        if (resp := self._require_configured()) is not None:
+            return resp
+        try:
+            data = await request.json()
+            text = str(data["text"]).strip()
+        except (KeyError, ValueError, TypeError):
+            return self._bad("text (non-empty string) required")
+        if not text:
+            return self._bad("text (non-empty string) required")
+        if self._on_test_turn is None:
+            return self._bad("test turn handler not wired", code="UNSUPPORTED")
+        reply = await self._on_test_turn(text)
+        return web.json_response({"accepted": reply is not None, "reply": reply})
 
     async def _control_restart(self, _: web.Request) -> web.Response:
         await self._on_restart()
