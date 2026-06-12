@@ -229,10 +229,10 @@ of cast devices working on the LAN — see `docs/deployment.md`.
     `[VOICE_INTERCOM_INSTRUCTION:]` block — including the
     `[VOICE_CONTINUE]` protocol — so the receiving OpenClaw session
     behaves like the local voice intercom flow.
-  - `"hermes"`: bearer auth, transcript continuity via
-    `x-hermes-session-id` and memory scoping via
-    `x-hermes-session-key` (both sourced from the configured
-    session key), no `x-openclaw-*` headers. The body is a plain
+  - `"hermes"`: bearer auth, session routing via
+    `x-hermes-session-key` (a stable per-channel identifier, e.g.
+    `telegram:<chat-id>`, that the Hermes deployment binds to the
+    target agent session), no `x-openclaw-*` headers. The body is a plain
     OpenAI-compatible payload `{"model": "hermes-agent",
     "messages": [{"role": "user", "content":
     "<voice_event.text>\n\n<instruction>"}]}` — the model field is

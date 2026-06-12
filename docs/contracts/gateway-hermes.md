@@ -14,7 +14,6 @@ It follows the upstream Hermes Agent API-server documentation
 ```
 POST {base_url}/v1/chat/completions
 Authorization: Bearer {gateway_token}
-x-hermes-session-id: {session_key}
 x-hermes-session-key: {session_key}
 Content-Type: application/json
 ```
@@ -36,11 +35,11 @@ Content-Type: application/json
 | Header | Source | Purpose |
 |--------|--------|---------|
 | `Authorization` | `gateway.gateway_token` | Bearer auth on the gateway (the deployment's `API_SERVER_KEY`). |
-| `x-hermes-session-id` | `gateway.session_key` (per request) | Transcript continuity: every voice turn carries the same id, so the turns land in one stable Hermes transcript instead of a fresh one per request. |
-| `x-hermes-session-key` | `gateway.session_key` (per request) | Long-term memory scoping (e.g. Honcho): a stable per-channel identifier independent of transcript rotation. |
+| `x-hermes-session-key` | `gateway.session_key` (per request) | The single session routing input: a stable per-channel identifier (e.g. `telegram:123456789`) that the Hermes deployment binds to the target agent session, so voice turns share that session's context and long-term memory scope. |
 
-Both headers are sourced from the same configured `session_key`,
-binding the voice channel to one stable agent session. No
+No `x-hermes-session-id` header is sent — transcript identity is
+left to the gateway, and the channel-scoped session key is what
+binds voice turns to the pre-existing agent session. No
 `x-openclaw-*` headers are sent. `gateway.message_channel` is
 ignored by the Hermes Gateway (the field is shared with the
 OpenClaw provider in the configuration model but is not consumed

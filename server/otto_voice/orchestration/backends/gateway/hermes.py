@@ -24,17 +24,16 @@ def build_headers(
 ) -> dict[str, str]:
     """Return the Hermes-provider HTTP headers (ORCH-R67).
 
-    `x-hermes-session-id` carries transcript continuity (every voice
-    turn lands in the same Hermes transcript) and
-    `x-hermes-session-key` scopes long-term memory providers; both
-    are sourced from the configured ``session_key`` so voice turns
-    bind to one stable agent session. No `x-openclaw-*` headers are
-    sent; `message_channel` is ignored by the Hermes Gateway.
+    `x-hermes-session-key` is the single session routing input: a
+    stable per-channel identifier (e.g. ``telegram:123456789``)
+    that the Hermes deployment binds to the target agent session,
+    so voice turns share that session's context. No
+    `x-hermes-session-id` and no `x-openclaw-*` headers are sent;
+    `message_channel` is ignored by the Hermes Gateway.
     """
     return {
         "Authorization": f"Bearer {token}",
         "Content-Type": "application/json",
-        "x-hermes-session-id": session_key,
         "x-hermes-session-key": session_key,
     }
 

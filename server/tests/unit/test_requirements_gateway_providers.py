@@ -267,15 +267,16 @@ async def test_hermes_sends_x_hermes_session_key(gateway_capture):
 
 
 @pytest.mark.asyncio
-async def test_hermes_sends_x_hermes_session_id(gateway_capture):
-    """@req ORCH-R67: Hermes provider sends x-hermes-session-id for
-    transcript continuity, sourced from the same session_key."""
+async def test_hermes_does_not_send_x_hermes_session_id(gateway_capture):
+    """@req ORCH-R67: the session key is the single routing input —
+    no x-hermes-session-id header is sent (the deployment binds the
+    channel-scoped key, e.g. telegram:<chat-id>, to the session)."""
     port, state = gateway_capture
     conn = GatewayHttpConnector(
         f"http://127.0.0.1:{port}", "tok", gateway_provider="hermes",
     )
     await conn.submit_voice_event("HERMES-SESS", VoiceEvent(text="hi"))
-    assert state["headers"].get("x-hermes-session-id") == "HERMES-SESS"
+    assert "x-hermes-session-id" not in {k.lower() for k in state["headers"]}
 
 
 @pytest.mark.asyncio
