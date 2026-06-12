@@ -30,7 +30,7 @@
           "gateway_session_key": "Gateway-Sitzungsschlüssel",
           "gateway_agent_target": "Agent-Ziel",
           "gateway_message_channel": "Nachrichtenkanal",
-          "gateway_backend_model_override": "Backend-Modell",
+          "gateway_backend_model_override": "Backend-Modell-Override (optional)",
           "audio_understanding_backend": "Audioverständnis-Backend",
           "speech_synthesis_backend": "Sprachsynthese-Backend",
           "gemini_api_key": "Gemini-API-Schlüssel",
@@ -46,7 +46,7 @@
           "gateway_session_key": "Leitet jede Sprachanfrage an eine benannte Agent-Sitzung auf dem Gateway weiter (z. B. die bestehende Telegram-Sitzung), sodass gesprochene Fragen deren vollständigen Kontext teilen.",
           "gateway_agent_target": "Wird als 'model'-Feld im Request-Body gesendet; OpenClaw leitet es an den Agenten weiter. Standard: openclaw/default.",
           "gateway_message_channel": "Legt den synthetischen Kanalkontext fest, den die Ziel-Sitzung erwartet. Standard: telegram.",
-          "gateway_backend_model_override": "OpenClaw: optional, erzwingt ein bestimmtes LLM, ohne die Sitzung zu wechseln. Hermes: erforderlich, wird als 'model' im Body gesendet (z. B. google/gemini-2.5-pro).",
+          "gateway_backend_model_override": "Optional: erzwingt ein bestimmtes LLM für die OpenClaw-Sitzung (gesendet als x-openclaw-model). Leer lassen, um den Standard der Sitzung zu verwenden.",
           "audio_understanding_backend": "Multimodale KI, die aufgenommenes Audio analysiert (Transkript, Sprecher, Tonfall, ob die Äußerung an Otto gerichtet war).",
           "speech_synthesis_backend": "TTS-Engine, die Agent-Antworten auf dem Cast-Gerät ausgibt.",
           "gemini_api_key": "Wird für das Audioverständnis und ggf. Gemini-TTS verwendet.",
@@ -59,8 +59,7 @@
       }
     },
     "error": {
-      "cannot_connect": "Verbindung zum Otto-Voice-Server nicht möglich.",
-      "hermes_model_required": "Der Hermes-Anbieter erfordert ein Backend-Modell (wird als `model`-Feld der Anfrage gesendet)."
+      "cannot_connect": "Verbindung zum Otto-Voice-Server nicht möglich."
     }
   },
   "options": {
@@ -83,7 +82,7 @@
           "gateway_session_key": "Gateway-Sitzungsschlüssel",
           "gateway_agent_target": "Agent-Ziel",
           "gateway_message_channel": "Nachrichtenkanal",
-          "gateway_backend_model_override": "Backend-Modell",
+          "gateway_backend_model_override": "Backend-Modell-Override (optional)",
           "audio_understanding_backend": "Audioverständnis-Backend",
           "speech_synthesis_backend": "Sprachsynthese-Backend",
           "gemini_api_key": "Gemini-API-Schlüssel",
@@ -99,7 +98,7 @@
           "gateway_session_key": "Leitet jede Sprachanfrage an eine benannte Agent-Sitzung auf dem Gateway weiter (z. B. die bestehende Telegram-Sitzung), sodass gesprochene Fragen deren vollständigen Kontext teilen.",
           "gateway_agent_target": "Wird als 'model'-Feld im Request-Body gesendet; OpenClaw leitet es an den Agenten weiter. Standard: openclaw/default.",
           "gateway_message_channel": "Legt den synthetischen Kanalkontext fest, den die Ziel-Sitzung erwartet. Standard: telegram.",
-          "gateway_backend_model_override": "OpenClaw: optional, erzwingt ein bestimmtes LLM, ohne die Sitzung zu wechseln. Hermes: erforderlich, wird als 'model' im Body gesendet (z. B. google/gemini-2.5-pro).",
+          "gateway_backend_model_override": "Optional: erzwingt ein bestimmtes LLM für die OpenClaw-Sitzung (gesendet als x-openclaw-model). Leer lassen, um den Standard der Sitzung zu verwenden.",
           "audio_understanding_backend": "Multimodale KI, die aufgenommenes Audio analysiert (Transkript, Sprecher, Tonfall, ob die Äußerung an Otto gerichtet war).",
           "speech_synthesis_backend": "TTS-Engine, die Agent-Antworten auf dem Cast-Gerät ausgibt.",
           "gemini_api_key": "Wird für das Audioverständnis und ggf. Gemini-TTS verwendet.",
@@ -110,9 +109,6 @@
           "room_name": "Lesbarer Raumname, der in Sprachereignissen an den Agenten mitgesendet wird."
         }
       }
-    },
-    "error": {
-      "hermes_model_required": "Der Hermes-Anbieter erfordert ein Backend-Modell (wird als `model`-Feld der Anfrage gesendet)."
     }
   }
 }

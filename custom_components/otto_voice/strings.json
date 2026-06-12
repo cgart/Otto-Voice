@@ -30,7 +30,7 @@
           "gateway_session_key": "Gateway session key",
           "gateway_agent_target": "Agent target",
           "gateway_message_channel": "Message channel",
-          "gateway_backend_model_override": "Backend model",
+          "gateway_backend_model_override": "Backend model override (optional)",
           "audio_understanding_backend": "Audio understanding backend",
           "speech_synthesis_backend": "Speech synthesis backend",
           "gemini_api_key": "Gemini API key",
@@ -46,7 +46,7 @@
           "gateway_session_key": "Routes each voice turn to a named agent session on the gateway (e.g. your existing Telegram session), so spoken questions share that session's full context.",
           "gateway_agent_target": "Sent as the request body's 'model' field; OpenClaw routes it to the agent. Default: openclaw/default.",
           "gateway_message_channel": "Pins the synthetic channel context the target session expects. Default: telegram.",
-          "gateway_backend_model_override": "OpenClaw: optional, forces a specific underlying LLM without changing the session. Hermes: required, sent as the body 'model' (e.g. google/gemini-2.5-pro).",
+          "gateway_backend_model_override": "Optional: forces a specific underlying LLM on the OpenClaw session (sent as x-openclaw-model). Leave empty to use the session's default.",
           "audio_understanding_backend": "Multimodal AI that analyzes captured audio (transcript, speaker, tone, whether speech was directed at Otto).",
           "speech_synthesis_backend": "TTS engine used to speak agent replies on the cast device.",
           "gemini_api_key": "Used for audio understanding and, if selected, Gemini TTS.",
@@ -59,8 +59,7 @@
       }
     },
     "error": {
-      "cannot_connect": "Cannot connect to the Otto Voice server.",
-      "hermes_model_required": "The Hermes provider requires a backend model (sent as the request's `model` field)."
+      "cannot_connect": "Cannot connect to the Otto Voice server."
     }
   },
   "options": {
@@ -83,7 +82,7 @@
           "gateway_session_key": "Gateway session key",
           "gateway_agent_target": "Agent target",
           "gateway_message_channel": "Message channel",
-          "gateway_backend_model_override": "Backend model",
+          "gateway_backend_model_override": "Backend model override (optional)",
           "audio_understanding_backend": "Audio understanding backend",
           "speech_synthesis_backend": "Speech synthesis backend",
           "gemini_api_key": "Gemini API key",
@@ -99,7 +98,7 @@
           "gateway_session_key": "Routes each voice turn to a named agent session on the gateway (e.g. your existing Telegram session), so spoken questions share that session's full context.",
           "gateway_agent_target": "Sent as the request body's 'model' field; OpenClaw routes it to the agent. Default: openclaw/default.",
           "gateway_message_channel": "Pins the synthetic channel context the target session expects. Default: telegram.",
-          "gateway_backend_model_override": "OpenClaw: optional, forces a specific underlying LLM without changing the session. Hermes: required, sent as the body 'model' (e.g. google/gemini-2.5-pro).",
+          "gateway_backend_model_override": "Optional: forces a specific underlying LLM on the OpenClaw session (sent as x-openclaw-model). Leave empty to use the session's default.",
           "audio_understanding_backend": "Multimodal AI that analyzes captured audio (transcript, speaker, tone, whether speech was directed at Otto).",
           "speech_synthesis_backend": "TTS engine used to speak agent replies on the cast device.",
           "gemini_api_key": "Used for audio understanding and, if selected, Gemini TTS.",
@@ -110,9 +109,6 @@
           "room_name": "Human-readable room label included in voice events sent to the agent."
         }
       }
-    },
-    "error": {
-      "hermes_model_required": "The Hermes provider requires a backend model (sent as the request's `model` field)."
     }
   }
 }

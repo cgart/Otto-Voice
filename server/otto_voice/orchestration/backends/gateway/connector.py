@@ -168,7 +168,6 @@ class GatewayHttpConnector:
             )
             body = hermes_provider.build_body(
                 voice_event=voice_event,
-                model=self._backend_model_override or "",
                 instruction=voice_intercom_instruction(),
             )
         timeout = aiohttp.ClientTimeout(total=budget_ms / 1000.0)

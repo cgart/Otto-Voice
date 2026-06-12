@@ -114,29 +114,18 @@ def test_message_channel_accepts_null():
 
 
 # ---------------------------------------------------------------------------
-# CORE-R14 — required_secrets adds backend_model_override under Hermes
+# CORE-R14 — backend_model_override is never a required secret
 # ---------------------------------------------------------------------------
 
 
-def test_hermes_missing_model_override_appears_in_required_secrets():
-    """@req CORE-R14: Hermes without backend_model_override is reported missing."""
+def test_hermes_does_not_require_model_override():
+    """@req CORE-R14: Hermes does NOT require backend_model_override (the
+    Hermes API server selects the actual LLM server-side)."""
     cfg = RuntimeConfig.model_validate(_min_payload(
         gateway={
             "gateway_provider": "hermes",
             "base_url": "http://x", "gateway_token": "t", "session_key": "s",
             # backend_model_override deliberately omitted.
-        }
-    ))
-    assert "gateway.backend_model_override" in cfg.required_secrets()
-
-
-def test_hermes_with_model_override_does_not_report_missing():
-    """@req CORE-R14: Hermes with a configured override is not reported missing."""
-    cfg = RuntimeConfig.model_validate(_min_payload(
-        gateway={
-            "gateway_provider": "hermes",
-            "base_url": "http://x", "gateway_token": "t", "session_key": "s",
-            "backend_model_override": "google/gemini-2.5-pro",
         }
     ))
     assert "gateway.backend_model_override" not in cfg.required_secrets()
@@ -178,7 +167,7 @@ async def test_hermes_provider_posts_to_chat_completions(gateway_capture):
     port, state = gateway_capture
     conn = GatewayHttpConnector(
         f"http://127.0.0.1:{port}", "tok",
-        gateway_provider="hermes", backend_model_override="google/gemini-2.5-pro",
+        gateway_provider="hermes",
     )
     await conn.submit_voice_event("S", VoiceEvent(text="hi"))
     assert state["body"] is not None
@@ -271,11 +260,22 @@ async def test_hermes_sends_x_hermes_session_key(gateway_capture):
     """@req ORCH-R67: Hermes provider sends x-hermes-session-key header."""
     port, state = gateway_capture
     conn = GatewayHttpConnector(
-        f"http://127.0.0.1:{port}", "tok",
-        gateway_provider="hermes", backend_model_override="google/gemini-2.5-pro",
+        f"http://127.0.0.1:{port}", "tok", gateway_provider="hermes",
     )
     await conn.submit_voice_event("HERMES-SESS", VoiceEvent(text="hi"))
     assert state["headers"].get("x-hermes-session-key") == "HERMES-SESS"
+
+
+@pytest.mark.asyncio
+async def test_hermes_sends_x_hermes_session_id(gateway_capture):
+    """@req ORCH-R67: Hermes provider sends x-hermes-session-id for
+    transcript continuity, sourced from the same session_key."""
+    port, state = gateway_capture
+    conn = GatewayHttpConnector(
+        f"http://127.0.0.1:{port}", "tok", gateway_provider="hermes",
+    )
+    await conn.submit_voice_event("HERMES-SESS", VoiceEvent(text="hi"))
+    assert state["headers"].get("x-hermes-session-id") == "HERMES-SESS"
 
 
 @pytest.mark.asyncio
@@ -284,7 +284,7 @@ async def test_hermes_does_not_send_x_openclaw_headers(gateway_capture):
     port, state = gateway_capture
     conn = GatewayHttpConnector(
         f"http://127.0.0.1:{port}", "tok",
-        gateway_provider="hermes", backend_model_override="google/gemini-2.5-pro",
+        gateway_provider="hermes",
         message_channel="telegram",  # would set x-openclaw-message-channel for OpenClaw
     )
     await conn.submit_voice_event("S", VoiceEvent(text="hi"))
@@ -298,7 +298,7 @@ async def test_hermes_sends_bearer_authorization(gateway_capture):
     port, state = gateway_capture
     conn = GatewayHttpConnector(
         f"http://127.0.0.1:{port}", "my-hermes-token",
-        gateway_provider="hermes", backend_model_override="google/gemini-2.5-pro",
+        gateway_provider="hermes",
     )
     await conn.submit_voice_event("S", VoiceEvent(text="hi"))
     assert state["headers"].get("Authorization") == "Bearer my-hermes-token"
@@ -310,15 +310,17 @@ async def test_hermes_sends_bearer_authorization(gateway_capture):
 
 
 @pytest.mark.asyncio
-async def test_hermes_body_uses_backend_model_override_as_model(gateway_capture):
-    """@req ORCH-R68: Hermes body's `model` is `backend_model_override`."""
+async def test_hermes_body_model_is_hermes_agent_literal(gateway_capture):
+    """@req ORCH-R68: Hermes body's `model` is the cosmetic literal
+    "hermes-agent"; backend_model_override is not consumed."""
     port, state = gateway_capture
     conn = GatewayHttpConnector(
         f"http://127.0.0.1:{port}", "tok",
-        gateway_provider="hermes", backend_model_override="google/gemini-2.5-pro",
+        gateway_provider="hermes",
+        backend_model_override="google/gemini-2.5-pro",  # must be ignored
     )
     await conn.submit_voice_event("S", VoiceEvent(text="hi"))
-    assert state["body"]["model"] == "google/gemini-2.5-pro"
+    assert state["body"]["model"] == "hermes-agent"
 
 
 @pytest.mark.asyncio
@@ -327,7 +329,7 @@ async def test_hermes_body_starts_with_voice_event_text(gateway_capture):
     port, state = gateway_capture
     conn = GatewayHttpConnector(
         f"http://127.0.0.1:{port}", "tok",
-        gateway_provider="hermes", backend_model_override="google/gemini-2.5-pro",
+        gateway_provider="hermes",
     )
     await conn.submit_voice_event("S", VoiceEvent(text="dinner please"))
     content = state["body"]["messages"][0]["content"]
@@ -345,7 +347,7 @@ async def test_hermes_body_includes_shared_instruction_block(gateway_capture):
     port, state = gateway_capture
     conn = GatewayHttpConnector(
         f"http://127.0.0.1:{port}", "tok",
-        gateway_provider="hermes", backend_model_override="google/gemini-2.5-pro",
+        gateway_provider="hermes",
     )
     await conn.submit_voice_event("S", VoiceEvent(text="hi"))
     content = state["body"]["messages"][0]["content"]
@@ -381,7 +383,7 @@ async def test_hermes_response_marker_detection_works(gateway_capture):
     state["reply_text"] = "sure thing [VOICE_CONTINUE]"
     conn = GatewayHttpConnector(
         f"http://127.0.0.1:{port}", "tok",
-        gateway_provider="hermes", backend_model_override="google/gemini-2.5-pro",
+        gateway_provider="hermes",
     )
     reply = await conn.submit_voice_event("S", VoiceEvent(text="hi"))
     assert reply.text == "sure thing"
@@ -424,7 +426,7 @@ async def test_hermes_provider_auth_error(free_tcp_port):
     try:
         conn = GatewayHttpConnector(
             f"http://127.0.0.1:{port}", "tok",
-            gateway_provider="hermes", backend_model_override="x",
+            gateway_provider="hermes",
         )
         with pytest.raises(GatewayAuthError):
             await conn.submit_voice_event("S", VoiceEvent(text="hi"))

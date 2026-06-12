@@ -69,11 +69,6 @@ def _provider_schema(default: str = "openclaw") -> vol.Schema:
     )
 
 
-def _hermes_missing_model(provider: str, data: dict[str, Any]) -> bool:
-    """Hermes requires `backend_model_override` (used as the body `model`)."""
-    return provider == "hermes" and not (data.get(CONF_GATEWAY_MODEL_OVERRIDE) or "").strip()
-
-
 def _details_schema(provider: str, devices: list[str] | None = None) -> vol.Schema:
     devices_options = devices or []
     fields: dict[Any, Any] = {
@@ -84,11 +79,9 @@ def _details_schema(provider: str, devices: list[str] | None = None) -> vol.Sche
     if provider == "openclaw":
         fields[vol.Required(CONF_GATEWAY_AGENT_TARGET, default="openclaw/default")] = str
         fields[vol.Required(CONF_GATEWAY_MESSAGE_CHANNEL, default="telegram")] = str
-        # Optional x-openclaw-model override.
+        # Optional x-openclaw-model override. Hermes has no model
+        # field at all: its API server selects the LLM server-side.
         fields[vol.Optional(CONF_GATEWAY_MODEL_OVERRIDE, default="")] = str
-    else:
-        # Required for the Hermes provider (sent as the body `model`).
-        fields[vol.Required(CONF_GATEWAY_MODEL_OVERRIDE)] = str
     fields.update(
         {
             vol.Required(CONF_AU_BACKEND, default="gemini"): SelectSelector(
@@ -150,22 +143,17 @@ class OttoVoiceConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_details(
         self, user_input: dict[str, Any] | None = None
     ) -> config_entries.ConfigFlowResult:
-        errors: dict[str, str] = {}
         if user_input is not None:
-            if _hermes_missing_model(self._provider, user_input):
-                errors[CONF_GATEWAY_MODEL_OVERRIDE] = "hermes_model_required"
-            else:
-                data = {
-                    CONF_BASE_URL: self._server_url,
-                    CONF_GATEWAY_PROVIDER: self._provider,
-                    **user_input,
-                }
-                return self.async_create_entry(title="Otto Voice", data=data)
+            data = {
+                CONF_BASE_URL: self._server_url,
+                CONF_GATEWAY_PROVIDER: self._provider,
+                **user_input,
+            }
+            return self.async_create_entry(title="Otto Voice", data=data)
         devices = await _fetch_devices(self.hass, self._server_url) if self._server_url else []
         return self.async_show_form(
             step_id="details",
             data_schema=_details_schema(self._provider, devices),
-            errors=errors,
         )
 
     @staticmethod
@@ -191,18 +179,14 @@ class OttoVoiceOptionsFlow(config_entries.OptionsFlow):
     async def async_step_details(
         self, user_input: dict[str, Any] | None = None
     ) -> config_entries.ConfigFlowResult:
-        errors: dict[str, str] = {}
         if user_input is not None:
-            if _hermes_missing_model(self._provider, user_input):
-                errors[CONF_GATEWAY_MODEL_OVERRIDE] = "hermes_model_required"
-            else:
-                new_data = {
-                    **self._entry.data,
-                    CONF_GATEWAY_PROVIDER: self._provider,
-                    **user_input,
-                }
-                self.hass.config_entries.async_update_entry(self._entry, data=new_data)
-                return self.async_create_entry(title="", data={})
+            new_data = {
+                **self._entry.data,
+                CONF_GATEWAY_PROVIDER: self._provider,
+                **user_input,
+            }
+            self.hass.config_entries.async_update_entry(self._entry, data=new_data)
+            return self.async_create_entry(title="", data={})
         # Pre-fill with current values where possible.
         defaults = {
             CONF_GATEWAY_BASE_URL: self._entry.data.get(CONF_GATEWAY_BASE_URL, ""),
@@ -226,5 +210,4 @@ class OttoVoiceOptionsFlow(config_entries.OptionsFlow):
         return self.async_show_form(
             step_id="details",
             data_schema=self.add_suggested_values_to_schema(schema, defaults),
-            errors=errors,
         )
