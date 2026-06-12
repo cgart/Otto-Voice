@@ -97,3 +97,10 @@ Saving it triggers an immediate config-entry reload, which re-runs
 (no manual integration reload needed). When `gateway_provider` is
 `hermes`, the flow validates that `gateway_backend_model_override`
 is set before accepting.
+
+Both flows present the gateway settings in two steps: a provider
+selection first, then a details form that only shows the fields
+relevant to the chosen provider (`gateway_agent_target` and
+`gateway_message_channel` are OpenClaw-only and hidden for Hermes;
+`gateway_backend_model_override` is required for Hermes, optional
+for OpenClaw).
