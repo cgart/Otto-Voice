@@ -6,31 +6,39 @@ v1 specification described in `docs/architecture.md` and traced in
 
 ## System architecture
 
-![Otto Voice architecture](docs/images/architecture.jpeg)
+![Otto Voice architecture](docs/images/architecture.png)
 
-What the diagram shows:
+What the diagram shows (numbers trace one voice turn end to end):
 
 - **Microphone source** — a Home Assistant Voice PE (ESPHome firmware)
   is the only mic in v1. It streams PCM audio either via the optional
   ESPHome compatibility bridge (current migration path) or via the
   long-term WebSocket transport on port 8765.
-- **Otto Voice runtime** — single Docker container, host networking,
+- **Otto Voice server** — single Docker container, host networking,
   hosts three independently-bound services on the LAN:
   - control API on **8766** (REST + WS) for Home Assistant,
   - audio ingest on **8765** (WebSocket) for satellites,
   - media HTTP on **8767** (one-shot MP3 URLs the cast device pulls).
-- **Audio core + Orchestrator** — ring buffer, openWakeWord, silence
-  endpointing, capture, state machine and the signal sink that drives
-  the bridged Voice PE LED phases.
+- **Audio pipeline** — ring buffer, openWakeWord, silence
+  end-pointing and capture feed the **Orchestrator**: the
+  state-machine driver that also builds voice events and runs
+  conversation mode (dashed loop — a `[VOICE_CONTINUE]` marker in
+  the agent reply re-opens the microphone without a new wake word).
 - **Home Assistant** — control plane only. The `otto_voice` custom
-  integration owns the config flow + secrets, exposes the 20 entities
+  integration owns the config flow + secrets, exposes the entities
   required by the spec, and mirrors live state via the WS coordinator.
 - **Cast output** — the Orchestrator publishes a TTS clip to the
   internal media HTTP server, then `pychromecast` tells the
   Chromecast / Google Nest device to play that LAN URL.
-- **Cloud services** — the only outbound traffic: Gemini for audio
-  understanding, the OpenClaw Gateway for the actual reply, and the
-  configured TTS backend (ElevenLabs or Gemini TTS).
+- **Agent & AI services** — the only outbound traffic: Gemini for
+  audio understanding, the **Agent Gateway** (OpenClaw or Hermes,
+  selected by `gateway_provider`) for the actual reply, and the
+  configured TTS backend (ElevenLabs / Gemini TTS; Piper runs
+  locally).
+
+The same diagram is maintained as ASCII art in
+`docs/architecture.md §1`; the PNG is generated from
+`docs/images/architecture_diagram.py`.
 
 Configuration, secrets and runtime controls are owned by the
 **Otto Voice** Home Assistant custom integration
