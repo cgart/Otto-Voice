@@ -83,6 +83,7 @@ class App:
             on_bootstrap=self._on_bootstrap,
             on_restart=self._on_restart,
             on_test_announcement=self._on_test_announcement,
+            on_test_turn=self._on_test_turn,
         )
 
         async def _frame(sat_id: str, pcm16: bytes) -> None:
@@ -226,6 +227,31 @@ class App:
 
         profile = get_profile(snap.volume_profile)
         await self.player.play(device, url, content_type=tts.mime, volume=profile.volume)
+
+    async def _on_test_turn(self, text: str) -> str | None:
+        """Text test turn (CORE-R86): gateway → agent → TTS → cast.
+
+        Exercises the agent leg of the pipeline with typed text,
+        bypassing only wake/capture/AU. Returns the agent's reply
+        text, or None when the turn was dropped.
+        """
+        if self._orch is None:
+            return None
+        from .orchestration.backends.gateway import GatewayError, VoiceEvent
+
+        try:
+            reply = await self._orch._gateway.submit_voice_event(  # type: ignore[reportPrivateUsage]
+                self._orch._config.gateway.session_key,  # type: ignore[reportPrivateUsage]
+                VoiceEvent(text=text),
+            )
+        except GatewayError as e:
+            logging.getLogger(__name__).warning("test turn gateway error: %s", e)
+            return None
+        if not reply.text or "NO_REPLY" in reply.text:
+            return None
+        # Reuse the direct synth + play path for the reply.
+        await self._on_test_announcement(reply.text)
+        return reply.text
 
     # --- orchestration ------------------------------------------------
 

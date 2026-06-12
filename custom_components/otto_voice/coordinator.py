@@ -28,6 +28,8 @@ class OttoVoiceCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         self.client = client
         self._ws_task: asyncio.Task | None = None
+        # Draft shared between text.test_message and the send button.
+        self.test_message_draft: str = ""
 
     async def _async_update_data(self) -> dict[str, Any]:
         try:

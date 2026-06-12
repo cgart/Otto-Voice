@@ -43,6 +43,7 @@ def install_homeassistant_stubs() -> None:
         BUTTON = "button"
         SENSOR = "sensor"
         BINARY_SENSOR = "binary_sensor"
+        TEXT = "text"
 
     const.Platform = _Platform  # type: ignore[attr-defined]
     ha.const = const  # type: ignore[attr-defined]

@@ -582,3 +582,107 @@ def test_main_invokes_asyncio_run(monkeypatch, tmp_path):
     monkeypatch.setattr(main_mod.asyncio, "run", _fake_run)
     main_mod.main()
     assert called["n"] == 1
+
+
+# --- _on_test_turn (CORE-R86) ------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_test_turn_no_orch_returns_none(monkeypatch, tmp_path):
+    _set_env(monkeypatch, tmp_path)
+    from otto_voice.main import App
+
+    app = App()
+    assert await app._on_test_turn("hi") is None  # type: ignore[attr-defined]
+
+
+@pytest.mark.asyncio
+async def test_test_turn_happy_plays_reply(monkeypatch, tmp_path, cfg_dict):
+    _set_env(monkeypatch, tmp_path)
+    from otto_voice.core.config import RuntimeConfig
+    from otto_voice.main import App
+    from otto_voice.media_server.backends.tts import TtsResult
+    from otto_voice.orchestration.backends.gateway import GatewayReply
+
+    app = App()
+    await app._on_bootstrap(RuntimeConfig.model_validate(cfg_dict))  # type: ignore[attr-defined]
+    app._orch._gateway = MagicMock()  # type: ignore[attr-defined]
+    app._orch._gateway.submit_voice_event = AsyncMock(  # type: ignore[attr-defined]
+        return_value=GatewayReply(text="the answer", conversation_continue=False)
+    )
+    app._orch._tts = MagicMock()  # type: ignore[attr-defined]
+    app._orch._tts.synthesize = AsyncMock(  # type: ignore[attr-defined]
+        return_value=TtsResult(audio=b"\xff", mime="audio/mpeg")
+    )
+    app.player = MagicMock()
+    app.player.play = AsyncMock()
+    app.state.set_output_device("Living Room")
+
+    out = await app._on_test_turn("what time is it?")  # type: ignore[attr-defined]
+    assert out == "the answer"
+    # The text was routed to the configured gateway session ...
+    args = app._orch._gateway.submit_voice_event.await_args  # type: ignore[attr-defined]
+    assert args.args[1].text == "what time is it?"
+    # ... and the reply was synthesized and played.
+    app.player.play.assert_awaited_once()
+    app._orch_task.cancel()  # type: ignore[attr-defined]
+    try:
+        await app._orch_task  # type: ignore[attr-defined]
+    except asyncio.CancelledError:
+        pass
+
+
+@pytest.mark.asyncio
+async def test_test_turn_gateway_error_returns_none(monkeypatch, tmp_path, cfg_dict):
+    _set_env(monkeypatch, tmp_path)
+    from otto_voice.core.config import RuntimeConfig
+    from otto_voice.main import App
+    from otto_voice.orchestration.backends.gateway import GatewayError
+
+    app = App()
+    await app._on_bootstrap(RuntimeConfig.model_validate(cfg_dict))  # type: ignore[attr-defined]
+    app._orch._gateway = MagicMock()  # type: ignore[attr-defined]
+    app._orch._gateway.submit_voice_event = AsyncMock(  # type: ignore[attr-defined]
+        side_effect=GatewayError("TRANSPORT", "boom")
+    )
+    app.player = MagicMock()
+    app.player.play = AsyncMock()
+
+    assert await app._on_test_turn("hi") is None  # type: ignore[attr-defined]
+    app.player.play.assert_not_called()
+    app._orch_task.cancel()  # type: ignore[attr-defined]
+    try:
+        await app._orch_task  # type: ignore[attr-defined]
+    except asyncio.CancelledError:
+        pass
+
+
+@pytest.mark.asyncio
+async def test_test_turn_empty_or_no_reply_returns_none(monkeypatch, tmp_path, cfg_dict):
+    _set_env(monkeypatch, tmp_path)
+    from otto_voice.core.config import RuntimeConfig
+    from otto_voice.main import App
+    from otto_voice.orchestration.backends.gateway import GatewayReply
+
+    app = App()
+    await app._on_bootstrap(RuntimeConfig.model_validate(cfg_dict))  # type: ignore[attr-defined]
+    app._orch._gateway = MagicMock()  # type: ignore[attr-defined]
+    app.player = MagicMock()
+    app.player.play = AsyncMock()
+
+    # Empty reply text.
+    app._orch._gateway.submit_voice_event = AsyncMock(  # type: ignore[attr-defined]
+        return_value=GatewayReply(text="", conversation_continue=False)
+    )
+    assert await app._on_test_turn("hi") is None  # type: ignore[attr-defined]
+    # Agent declined with NO_REPLY.
+    app._orch._gateway.submit_voice_event = AsyncMock(  # type: ignore[attr-defined]
+        return_value=GatewayReply(text="NO_REPLY", conversation_continue=False)
+    )
+    assert await app._on_test_turn("hi") is None  # type: ignore[attr-defined]
+    app.player.play.assert_not_called()
+    app._orch_task.cancel()  # type: ignore[attr-defined]
+    try:
+        await app._orch_task  # type: ignore[attr-defined]
+    except asyncio.CancelledError:
+        pass

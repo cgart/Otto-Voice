@@ -376,6 +376,15 @@ Implements `docs/contracts/local-control-api.md`.
   of synthesis outcome.
 - **CORE-R81** `POST /control/restart` shall invoke the injected
   `on_restart()` callback and respond `200 {"restarting": true}`.
+- **CORE-R86** `POST /control/test_turn` shall accept
+  `{"text": "<non-empty string>"}` and run a text test turn through
+  the injected handler: gateway → agent → TTS → cast, bypassing only
+  wake/capture/AU. The response shall be
+  `{"accepted": <bool>, "reply": <agent reply | null>}` where
+  `accepted` is false when the turn was dropped (gateway error,
+  empty reply, `NO_REPLY`). Missing/empty `text` shall return 400;
+  an unconfigured server shall return 409; an API instance without
+  a wired handler shall return 400 with code `UNSUPPORTED`.
 - **CORE-R82** `GET /events` shall upgrade to a WebSocket. The first
   message sent on a new connection shall be
   `{"type":"state","payload": <snapshot>}`. The connection shall use
