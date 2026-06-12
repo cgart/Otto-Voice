@@ -41,11 +41,11 @@
           "room_name": "Raumname"
         },
         "data_description": {
-          "gateway_base_url": "Basis-URL des Agent-Gateways, das den antwortenden KI-Agenten hostet (z. B. http://192.168.1.50:18789). Otto Voice sendet POST an /v1/chat/completions unterhalb dieser URL.",
-          "gateway_token": "Bearer-Token zur Authentifizierung am Gateway.",
-          "gateway_session_key": "Leitet jede Sprachanfrage an eine benannte Agent-Sitzung auf dem Gateway weiter, sodass gesprochene Fragen deren vollständigen Kontext teilen. Bei Hermes der kanalbezogene Schlüssel der bestehenden Sitzung, z. B. telegram:123456789.",
+          "gateway_base_url": "Basis-URL des Agent-Gateways, das den antwortenden KI-Agenten hostet. Der Hermes-API-Server lauscht standardmäßig auf Port 8642, z. B. http://192.168.1.50:8642. Otto Voice sendet POST an /v1/chat/completions unterhalb dieser URL.",
+          "gateway_token": "Token zur Authentifizierung am Gateway, gesendet als 'Authorization: Bearer …'. Bei Hermes ist das der API_SERVER_KEY der Installation.",
+          "gateway_session_key": "Leitet jede Sprachanfrage an eine benannte Agent-Sitzung auf dem Gateway weiter, sodass gesprochene Fragen deren vollständigen Kontext teilen. Gesendet als Header X-Hermes-Session-Key (OpenClaw: x-openclaw-session-key). Bei Hermes den kanalbezogenen Schlüssel der bestehenden Sitzung verwenden, z. B. telegram:123456789.",
           "gateway_agent_target": "Wird als 'model'-Feld im Request-Body gesendet; OpenClaw leitet es an den Agenten weiter. Standard: openclaw/default.",
-          "gateway_message_channel": "Legt den synthetischen Kanalkontext fest, den die Ziel-Sitzung erwartet. Standard: telegram.",
+          "gateway_message_channel": "Gesendet als Header x-openclaw-message-channel; legt den synthetischen Kanalkontext fest, den die Ziel-Sitzung erwartet. Standard: telegram.",
           "gateway_backend_model_override": "Optional: erzwingt ein bestimmtes LLM für die OpenClaw-Sitzung (gesendet als x-openclaw-model). Leer lassen, um den Standard der Sitzung zu verwenden.",
           "audio_understanding_backend": "Multimodale KI, die aufgenommenes Audio analysiert (Transkript, Sprecher, Tonfall, ob die Äußerung an Otto gerichtet war).",
           "speech_synthesis_backend": "TTS-Engine, die Agent-Antworten auf dem Cast-Gerät ausgibt.",
@@ -93,11 +93,11 @@
           "room_name": "Raumname"
         },
         "data_description": {
-          "gateway_base_url": "Basis-URL des Agent-Gateways, das den antwortenden KI-Agenten hostet (z. B. http://192.168.1.50:18789). Otto Voice sendet POST an /v1/chat/completions unterhalb dieser URL.",
-          "gateway_token": "Bearer-Token zur Authentifizierung am Gateway.",
-          "gateway_session_key": "Leitet jede Sprachanfrage an eine benannte Agent-Sitzung auf dem Gateway weiter, sodass gesprochene Fragen deren vollständigen Kontext teilen. Bei Hermes der kanalbezogene Schlüssel der bestehenden Sitzung, z. B. telegram:123456789.",
+          "gateway_base_url": "Basis-URL des Agent-Gateways, das den antwortenden KI-Agenten hostet. Der Hermes-API-Server lauscht standardmäßig auf Port 8642, z. B. http://192.168.1.50:8642. Otto Voice sendet POST an /v1/chat/completions unterhalb dieser URL.",
+          "gateway_token": "Token zur Authentifizierung am Gateway, gesendet als 'Authorization: Bearer …'. Bei Hermes ist das der API_SERVER_KEY der Installation.",
+          "gateway_session_key": "Leitet jede Sprachanfrage an eine benannte Agent-Sitzung auf dem Gateway weiter, sodass gesprochene Fragen deren vollständigen Kontext teilen. Gesendet als Header X-Hermes-Session-Key (OpenClaw: x-openclaw-session-key). Bei Hermes den kanalbezogenen Schlüssel der bestehenden Sitzung verwenden, z. B. telegram:123456789.",
           "gateway_agent_target": "Wird als 'model'-Feld im Request-Body gesendet; OpenClaw leitet es an den Agenten weiter. Standard: openclaw/default.",
-          "gateway_message_channel": "Legt den synthetischen Kanalkontext fest, den die Ziel-Sitzung erwartet. Standard: telegram.",
+          "gateway_message_channel": "Gesendet als Header x-openclaw-message-channel; legt den synthetischen Kanalkontext fest, den die Ziel-Sitzung erwartet. Standard: telegram.",
           "gateway_backend_model_override": "Optional: erzwingt ein bestimmtes LLM für die OpenClaw-Sitzung (gesendet als x-openclaw-model). Leer lassen, um den Standard der Sitzung zu verwenden.",
           "audio_understanding_backend": "Multimodale KI, die aufgenommenes Audio analysiert (Transkript, Sprecher, Tonfall, ob die Äußerung an Otto gerichtet war).",
           "speech_synthesis_backend": "TTS-Engine, die Agent-Antworten auf dem Cast-Gerät ausgibt.",

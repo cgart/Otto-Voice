@@ -59,7 +59,7 @@ async def _fetch_devices(hass, base_url: str) -> list[str]:
         return []
 
 
-def _provider_schema(default: str = "openclaw") -> vol.Schema:
+def _provider_schema(default: str = "hermes") -> vol.Schema:
     return vol.Schema(
         {
             vol.Required(CONF_GATEWAY_PROVIDER, default=default): SelectSelector(
@@ -114,7 +114,7 @@ class OttoVoiceConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     def __init__(self) -> None:
         self._server_url: str | None = None
-        self._provider: str = "openclaw"
+        self._provider: str = "hermes"
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None

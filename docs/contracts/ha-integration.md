@@ -77,7 +77,7 @@ to clear them, or use the runbook.
 ## Required config-flow fields (spec §15.5)
 
 - `voice_server_base_url` (string, e.g. `http://otto-voice:8766`)
-- `gateway_provider` (select: `openclaw` / `hermes`, default `openclaw`) — selects which agent gateway the connector talks to. Wire-format details: [`gateway-openclaw.md`](gateway-openclaw.md), [`gateway-hermes.md`](gateway-hermes.md).
+- `gateway_provider` (select: `openclaw` / `hermes`, flow default `hermes`) — selects which agent gateway the connector talks to. The flow always sends the selection explicitly; the server-side `GatewayConfig` default stays `openclaw` for backward compatibility (CORE-R19). Wire-format details: [`gateway-openclaw.md`](gateway-openclaw.md), [`gateway-hermes.md`](gateway-hermes.md).
 - `gateway_base_url` (string)
 - `gateway_token` (password) — Bearer auth for either provider.
 - `gateway_session_key` (password) — sent as `x-openclaw-session-key` (OpenClaw) or `x-hermes-session-key` (Hermes); routes the turn to the named agent session on the gateway.
