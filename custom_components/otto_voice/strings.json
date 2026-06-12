@@ -41,7 +41,7 @@
           "room_name": "Room name"
         },
         "data_description": {
-          "gateway_base_url": "Base URL of the agent gateway that hosts the AI agent answering voice turns (e.g. http://192.168.1.50:18789). Otto Voice POSTs to {base_url}/v1/chat/completions.",
+          "gateway_base_url": "Base URL of the agent gateway that hosts the AI agent answering voice turns (e.g. http://192.168.1.50:18789). Otto Voice POSTs to /v1/chat/completions under this URL.",
           "gateway_token": "Bearer token for authenticating with the gateway.",
           "gateway_session_key": "Routes each voice turn to a named agent session on the gateway (e.g. your existing Telegram session), so spoken questions share that session's full context.",
           "gateway_agent_target": "Sent as the request body's 'model' field; OpenClaw routes it to the agent. Default: openclaw/default.",
@@ -94,7 +94,7 @@
           "room_name": "Room name"
         },
         "data_description": {
-          "gateway_base_url": "Base URL of the agent gateway that hosts the AI agent answering voice turns (e.g. http://192.168.1.50:18789). Otto Voice POSTs to {base_url}/v1/chat/completions.",
+          "gateway_base_url": "Base URL of the agent gateway that hosts the AI agent answering voice turns (e.g. http://192.168.1.50:18789). Otto Voice POSTs to /v1/chat/completions under this URL.",
           "gateway_token": "Bearer token for authenticating with the gateway.",
           "gateway_session_key": "Routes each voice turn to a named agent session on the gateway (e.g. your existing Telegram session), so spoken questions share that session's full context.",
           "gateway_agent_target": "Sent as the request body's 'model' field; OpenClaw routes it to the agent. Default: openclaw/default.",

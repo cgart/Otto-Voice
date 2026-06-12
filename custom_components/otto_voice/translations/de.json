@@ -41,7 +41,7 @@
           "room_name": "Raumname"
         },
         "data_description": {
-          "gateway_base_url": "Basis-URL des Agent-Gateways, das den antwortenden KI-Agenten hostet (z. B. http://192.168.1.50:18789). Otto Voice sendet POST an {base_url}/v1/chat/completions.",
+          "gateway_base_url": "Basis-URL des Agent-Gateways, das den antwortenden KI-Agenten hostet (z. B. http://192.168.1.50:18789). Otto Voice sendet POST an /v1/chat/completions unterhalb dieser URL.",
           "gateway_token": "Bearer-Token zur Authentifizierung am Gateway.",
           "gateway_session_key": "Leitet jede Sprachanfrage an eine benannte Agent-Sitzung auf dem Gateway weiter (z. B. die bestehende Telegram-Sitzung), sodass gesprochene Fragen deren vollständigen Kontext teilen.",
           "gateway_agent_target": "Wird als 'model'-Feld im Request-Body gesendet; OpenClaw leitet es an den Agenten weiter. Standard: openclaw/default.",
@@ -94,7 +94,7 @@
           "room_name": "Raumname"
         },
         "data_description": {
-          "gateway_base_url": "Basis-URL des Agent-Gateways, das den antwortenden KI-Agenten hostet (z. B. http://192.168.1.50:18789). Otto Voice sendet POST an {base_url}/v1/chat/completions.",
+          "gateway_base_url": "Basis-URL des Agent-Gateways, das den antwortenden KI-Agenten hostet (z. B. http://192.168.1.50:18789). Otto Voice sendet POST an /v1/chat/completions unterhalb dieser URL.",
           "gateway_token": "Bearer-Token zur Authentifizierung am Gateway.",
           "gateway_session_key": "Leitet jede Sprachanfrage an eine benannte Agent-Sitzung auf dem Gateway weiter (z. B. die bestehende Telegram-Sitzung), sodass gesprochene Fragen deren vollständigen Kontext teilen.",
           "gateway_agent_target": "Wird als 'model'-Feld im Request-Body gesendet; OpenClaw leitet es an den Agenten weiter. Standard: openclaw/default.",
