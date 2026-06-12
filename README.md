@@ -1,8 +1,17 @@
 # Otto Voice
 
-Home voice server for an omnipresent assistant ("Otto"). Implements the
-v1 specification described in `docs/architecture.md` and traced in
-`docs/spec-traceability.md`.
+Home voice server for an omnipresent assistant ("Otto").
+
+The normative v1 specification lives **in the source tree**: each
+software unit's README carries stable requirement IDs that tests and
+docs reference —
+`server/otto_voice/core/README.md` (`CORE-R*`),
+`server/otto_voice/capture/README.md` (`CAP-R*`),
+`server/otto_voice/orchestration/README.md` (`ORCH-R*`, `CONV-R*`),
+`server/otto_voice/media_server/README.md` (`MS-R*`).
+`docs/architecture.md` describes the overall design and
+`docs/spec-traceability.md` maps the original spec sections to those
+artifacts.
 
 ## System architecture
 
@@ -63,7 +72,8 @@ Important implementation note:
 - `docs/architecture.md` — system architecture
 - `docs/state-machine.md` — runtime state machine
 - `docs/contracts/*.md` — wire contracts (audio transport, control API,
-  AU backend, OpenClaw connector, TTS, HA integration)
+  AU backend, gateway connector [OpenClaw / Hermes], ESPHome bridge,
+  TTS, HA integration)
 - `docs/spec-traceability.md` — spec → architecture mapping & self-consistency
 - `docs/deployment.md` — Docker / volumes / ports / networking
 - `docs/extensibility.md` — v2 / v3 forward-compat notes

@@ -53,10 +53,15 @@ Healthcheck:
 1. `git clone <repo>`
 2. `cp .env.example .env` and adjust ports if defaults clash.
 3. `mkdir -p config logs models/wakeword`
-4. Drop `ok_nabu.onnx` (and its `.tflite`/`.json` companions if used)
-   into `models/wakeword/`. The openWakeWord pip package ships with
-   `alexa`, `hey_jarvis`, and others; use one of those to start.
-5. `docker compose up -d`
+4. `docker compose up -d` (the server starts `UNCONFIGURED`; the
+   wake-word model can be added before or after first start).
+5. Drop `ok_nabu.onnx` into `models/wakeword/`. The openWakeWord pip
+   package inside the container ships pre-trained models
+   (`ok_nabu`, `alexa`, `hey_jarvis`, …) you can copy out — see
+   `models/wakeword/README.md` for the exact `docker compose cp`
+   command. If you use a phrase other than the default `ok_nabu`,
+   update `wakeword.model_path` / `wakeword.phrase_id` in the HA
+   integration.
 6. In Home Assistant: install the `custom_components/otto_voice/`
    integration (copy the directory into `<ha_config>/custom_components/`
    or add the repo to HACS).
@@ -74,7 +79,13 @@ Healthcheck:
 ## Bridge mode notes (non-default)
 
 If you must use bridge networking:
-- Set `cast.advertise_address` in config to the host LAN IP.
+- The media server normally autodetects the host's outbound LAN IP
+  (see MS-R12 in `server/otto_voice/media_server/README.md`); under
+  bridge networking this detects the *container* IP, which cast
+  devices cannot reach. `MediaConfig.advertise_address` is the code
+  seam for overriding this, but it is **not yet exposed** as a
+  runtime-config or env knob in v1 — another reason host networking
+  is the supported mode.
 - Use `pychromecast.discovery` with explicit IP list rather than
   zeroconf scanning.
 - Forward UDP 5353 with `--add-host` and a mDNS reflector. Not

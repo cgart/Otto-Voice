@@ -54,7 +54,8 @@ Spec reference: §6.
 
 ## Framing rules (server-side)
 
-- Reject text frames after `hello`. (Status frames are server→client only.)
+- Text frames after `hello` are silently ignored (CORE-R56; status
+  frames are server→client only).
 - Reject binary frames before `hello_ack`.
 - A frame whose byte-length is not a multiple of 2 is rejected with
   error `FRAME_NOT_PCM16`.
@@ -66,7 +67,8 @@ Spec reference: §6.
 ## Heartbeat
 
 - Server sends WS PING every 10 s. Satellite must reply PONG within 5 s
-  or the connection is closed and `binary_sensor.connected = off`.
+  or the connection is closed; `/state.satellite_connected` goes
+  `false` and HA's `binary_sensor.otto_voice_connected` turns off.
 
 ## Multi-satellite (v2 forward-compat)
 

@@ -66,9 +66,9 @@ wake word again to continue speaking.
 
 | Transition | Guard |
 |------------|-------|
-| `IDLE → WAKE_HIT` | `not muted` AND `confidence ≥ wake_threshold` AND `time_since_last_cooldown_exit > 0` |
+| `IDLE → WAKE_HIT` | `not muted` AND `confidence ≥ wakeword.confidence_threshold` AND the `CooldownGate` admits (≥ `wakeword.cooldown_seconds` since the last admitted wake or `force_block()`) |
 | `CAPTURING → PROCESSING (silence)` | `smoothed_energy < threshold for ≥ silence_duration` AND `total_speech_duration ≥ min_speech` |
-| `CAPTURING → PROCESSING (timeout)` | `now - capture_start ≥ hard_utterance_timeout` |
+| `CAPTURING → PROCESSING (timeout)` | `now - capture_start ≥ audio.max_utterance_seconds` |
 | `PROCESSING → RESPONDING` | `is_intelligible_speech` AND `is_directed_at_assistant` AND `gateway_reply.text` non-empty |
 
 ## Side effects per transition (reference)
@@ -83,7 +83,7 @@ wake word again to continue speaking.
 | `RESPONDING → COOLDOWN`          | start cooldown timer (default 2 s); call `signal_sink.notify_turn_finished()`. |
 | `COOLDOWN → IDLE`                | clear cooldown; force-block the wake gate one more interval; resume wake processing; call `signal_sink.force_idle_reset()`; reset `conversation_depth = 0`. If the chain ended after at least one follow-up turn, broadcast `{type:"conversation",phase:"end",depth:0}`. |
 | `COOLDOWN → CAPTURING` (conversation continue) | open a fresh capture session for the same satellite with a *zero-byte* prebuffer; do NOT call `cooldown_gate.force_block()`; call `state.increment_conversation_depth()`; call `signal_sink.notify_capture_started(wake_triggered=True)` so the bridge re-flashes the listening LEDs as if a wake had fired; broadcast `{type:"conversation",phase:"continue",depth:<n>}`. |
-| `* → ERROR`                      | log structured error; increment error counter; preserve cause for `/state.last_error`; call `signal_sink.notify_turn_error(detail)`. |
+| `* → ERROR`                      | log structured error; increment error counter; preserve cause for `/state.last_error`; call `signal_sink.notify_turn_error(detail)`. **Exception — soft ends:** the turns that route through `ERROR` only because a direct `→ IDLE` edge does not exist (`not_directed_or_unintelligible`, `no_reply`, `conversation_too_short`) call `signal_sink.notify_turn_finished()` instead of `notify_turn_error()` — they are legitimate non-commands, not faults (see ORCH-R33/R34, CONV-R33 in `server/otto_voice/orchestration/README.md`). |
 | `ERROR → IDLE`                   | call `signal_sink.force_idle_reset()` so any external attached device (ESPHome bridge, etc.) returns to a clean visual state. |
 
 The signal-sink calls are no-ops when no sink is wired (default), and
@@ -195,6 +195,7 @@ follow-up edge.
     "tts": "elevenlabs"
   },
   "output_device": "Living Room speaker",
+  "discovered_devices": ["Living Room speaker", "Kitchen display"],
   "volume": 45,
   "volume_profile": "normal",
   "last_wake_timestamp": "2026-04-26T10:11:12.345Z",
@@ -206,6 +207,11 @@ follow-up edge.
   "uptime_seconds": 12345
 }
 ```
+
+`discovered_devices` is the current cast-device list maintained by the
+periodic Zeroconf rescan (`playback.discover_loop()`); the HA
+`select.output_device` options are populated from it (see
+`docs/contracts/ha-integration.md`).
 
 `conversation_depth` is `0` whenever the system is idle. While a
 conversation chain is in progress, the value increments by 1 each
