@@ -15,6 +15,8 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
+COPY docker/healthcheck.sh /usr/local/bin/otto-healthcheck
+RUN chmod +x /usr/local/bin/otto-healthcheck
 COPY server/pyproject.toml /app/pyproject.toml
 COPY server/otto_voice /app/otto_voice
 RUN pip install --no-cache-dir .
@@ -33,6 +35,6 @@ VOLUME ["/config", "/logs", "/models"]
 EXPOSE 8765 8766 8767
 
 HEALTHCHECK --interval=15s --timeout=5s --start-period=30s --retries=3 \
-    CMD curl -fsS http://localhost:8766/healthz || exit 1
+    CMD ["/usr/local/bin/otto-healthcheck"]
 
 ENTRYPOINT ["otto-voice"]

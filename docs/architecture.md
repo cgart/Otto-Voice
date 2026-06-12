@@ -162,8 +162,12 @@ Single asyncio loop with the following long-lived tasks:
 - `ingest.serve()` — WebSocket audio receiver
 - `api.serve()` — REST + WS control plane (different port)
 - `media_server.serve()` — HTTP for cast playback (different port)
-- `playback.discover_loop()` — periodic Zeroconf rescan of cast devices
-- `orchestrator.run()` — consumes events from internal queues, drives the state machine
+- `App._discover_loop()` — periodic (30 s) cast-device rescan via
+  `player.list_devices()`, feeding `/state.discovered_devices`
+- `orchestrator.run()` — consumes wake events, drives the state machine
+- per-turn task — each sealed capture is processed (AU → gateway →
+  TTS → playback) on its own task so the frame path never blocks
+  (ORCH-R37)
 
 All inter-component communication is via:
 - `asyncio.Queue` for fire-and-forget events (wake hits, frames),

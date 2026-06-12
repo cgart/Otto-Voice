@@ -219,6 +219,11 @@ local-control-api, ha-integration}.md`.
   `[0, 100]`. `set_volume_profile(name)` shall accept any string;
   validation against `PROFILES` is the API layer's responsibility
   (CORE-R44).
+- **CORE-R29** `StateMachine.force_idle()` shall bypass the transition
+  table and set the state to `IDLE` when `configured` is `True`
+  (else `UNCONFIGURED`), resetting `conversation_depth` to `0`. This
+  is the recovery hatch used by `/control/restart` (CORE-R75) so a
+  server wedged in any mid-turn state can always be recovered.
 - **CORE-R28** `StateMachine` shall expose `conversation_depth: int`
   via the snapshot. The orchestrator shall increment it via
   `increment_conversation_depth()` immediately after taking the
@@ -271,11 +276,18 @@ Implements `docs/contracts/audio-transport.md`.
   `{"type":"hello_ack","accepted":true,"server_version":"<x>"}` and
   then accept binary frames. On hello reject, it shall send
   `{"type":"hello_ack","accepted":false,"reason":"<r>"}` then close.
-- **CORE-R53** Only one satellite shall be admitted at a time in v1.
-  A second connection presenting a different `satellite_id` shall be
-  rejected with `reason: "single_satellite_v1"` and closed with code
-  `1008`. The single-satellite gate shall be the *only* code path
-  removed to enable v2 multi-source ingest.
+- **CORE-R53** Only one satellite connection shall be admitted at a
+  time in v1. ANY secondary connection — including a duplicate of the
+  same `satellite_id` — shall be rejected with
+  `reason: "single_satellite_v1"` and closed with code `1008`. The
+  single-satellite gate shall be the *only* code path removed to
+  enable v2 multi-source ingest.
+- **CORE-R53a** When the `hello` payload carries a `format` object,
+  the server shall reject anything other than PCM16 / configured
+  sample rate / mono with
+  `{"type":"hello_ack","accepted":false,"reason":"unsupported_format"}`
+  and close `1003`. A missing or non-dict `format` is accepted as-is
+  (the satellite is assumed conformant).
 - **CORE-R54** Binary frames shall be PCM16-LE mono at
   `IngestConfig.sample_rate_hz` (default 16000). The server shall
   reject any frame whose byte length is not a multiple of 2 with
@@ -322,15 +334,23 @@ Implements `docs/contracts/local-control-api.md`.
   once before responding. The response shall be
   `{"accepted":true,"configured":<bool>,"degraded":<bool>}`.
 - **CORE-R74** `POST /reload` shall (a) when the body is non-empty,
-  validate and apply the payload like `/bootstrap`; (b) when the body
-  is empty or absent, reload the persisted config and re-apply via
-  `on_bootstrap`; and (c) return `400 {"error":{"code":"NO_CONFIG"}}`
-  when no persisted config exists and the body is empty.
+  **deep-merge** the payload onto the current config
+  (`ConfigStore.apply_partial`; nested dicts merge key-by-key, other
+  values replace) so partial payloads like
+  `{"tts": {"backend": "piper"}}` work — falling back to full-config
+  validation when no base config exists yet; (b) when the body is
+  empty or absent, reload the persisted config and re-apply via
+  `on_bootstrap`; (c) return `400 {"error":{"code":"NO_CONFIG"}}`
+  when no persisted config exists and the body is empty; and (d)
+  respond with the same shape as `/bootstrap`
+  (`{"accepted":true,"configured":<bool>,"degraded":<bool>}`).
 - **CORE-R75** Every `POST /control/*` endpoint **except**
   `/control/restart` shall return
   `409 {"error":{"code":"UNCONFIGURED"}}` when the state machine is in
   `UNCONFIGURED`. `/control/restart` shall always be honoured so HA can
-  recover a stuck server.
+  recover a stuck server: the restart handler force-resets the state
+  machine via `StateMachine.force_idle()` (CORE-R29) before
+  re-applying the persisted config.
 - **CORE-R76** `POST /control/mute` shall accept `{"muted": <bool>}`,
   call `state.set_muted()`, and respond `200 {"muted": <bool>}`.
   Missing/invalid body shall return `400 {"error":{"code":"BAD_REQUEST"}}`.
@@ -376,6 +396,13 @@ Implements `docs/contracts/local-control-api.md`.
   others. The orchestrator emits these via a public method
   `ControlApi.broadcast_conversation(phase, depth)` so it does not
   need to construct WebSocket frames itself.
+- **CORE-R85** `ControlApi.broadcast_event(event_type, payload)` shall
+  push `{"type": <event_type>, "payload": <payload>}` to every
+  connected `/events` client. The orchestrator uses it for the
+  documented `wake`, `transcript`, `playback`, and `error` event
+  types (see `local-control-api.md §WS /events`); `broadcast_conversation`
+  (CORE-R84) delegates to it. Calls outside a running event loop
+  shall be silent no-ops.
 
 ### PCM ⇄ WAV codec (`wav.py`)
 

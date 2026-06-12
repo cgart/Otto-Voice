@@ -134,6 +134,20 @@ class StateMachine:
             self._conversation_depth = 0
         self._notify()
 
+    def force_idle(self) -> None:
+        """Restart-recovery hatch (CORE-R29).
+
+        `/control/restart` must be able to recover a server wedged in
+        any mid-turn state, so this bypasses the transition table:
+        configured servers land in IDLE, unconfigured ones stay in
+        UNCONFIGURED. Conversation depth is cleared either way.
+        """
+        self._state = (
+            RuntimeState.IDLE if self._configured else RuntimeState.UNCONFIGURED
+        )
+        self._conversation_depth = 0
+        self._notify()
+
     def increment_conversation_depth(self) -> None:
         """Bump the conversation chain counter by one.
 

@@ -52,7 +52,8 @@ push didn't land — re-run the integration setup.
 |---------|--------------|-----|
 | HA says "Cannot connect" | wrong base URL / firewall | confirm `curl http://<server>:8766/healthz` works from HA |
 | `state.degraded == true` | a backend is missing its API key | re-run the integration's *Reconfigure* and add the missing key |
-| Cast device not in dropdown | mDNS not propagating | switch to host networking (default; see `docs/deployment.md §Networking`) |
+| Cast device not in dropdown | mDNS not propagating | switch to host networking (default; see `docs/deployment.md §Networking`); discovery rescans every 30 s |
+| TTS URL unreachable from cast device | wrong advertise address (bridge networking) | set `OTTO_ADVERTISE_ADDRESS=<host LAN IP>` in `.env` |
 | Wake never triggers | wrong model file or threshold too high | check log line `wakeword loaded`, lower `confidence_threshold` |
 | Voice PE LEDs stay stuck in processing/TTS | bridge and device lifecycle got out of sync | check for `idle_reset`, `turn_finished`, or `stop_abort_True` in the log; Otto Voice should emit `RUN_END` and then re-arm ambient streaming |
 | TTS plays nothing | ffmpeg missing (Gemini/Piper) | `docker compose exec otto-voice ffmpeg -version` |

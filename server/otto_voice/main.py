@@ -9,7 +9,7 @@ from pathlib import Path
 
 from .capture.wakeword import OpenWakeWordEngine, WakeWordEngine
 from .core.api import ControlApi
-from .core.config import ConfigStore, RuntimeConfig
+from .core.config import ConfigStore, PiperTtsConfig, RuntimeConfig
 from .core.ingest import IngestConfig, IngestServer
 from .core.state import RuntimeState, StateMachine
 from .media_server import MediaConfig, MediaServer
@@ -26,32 +26,37 @@ from .orchestration.orchestrator import Orchestrator
 
 
 def _build_au_backend(cfg: RuntimeConfig):
-    if cfg.audio_understanding.backend == "gemini":
-        gem = cfg.audio_understanding.gemini
-        if not gem:
-            raise ValueError("gemini config missing")
-        return GeminiAudioUnderstandingBackend(api_key=gem.api_key, model=gem.model, timeout_ms=20000)
-    raise ValueError(f"unknown AU backend {cfg.audio_understanding.backend}")
+    """Return the configured AU backend, or None when it is unusable.
+
+    A missing section or empty API key degrades the server instead of
+    leaving it UNCONFIGURED; the orchestrator refuses the AU stage
+    until a reload supplies the secret (architecture §7).
+    """
+    gem = cfg.audio_understanding.gemini
+    if not gem or not gem.api_key:
+        return None
+    return GeminiAudioUnderstandingBackend(
+        api_key=gem.api_key, model=gem.model, timeout_ms=gem.timeout_ms
+    )
 
 
 def _build_tts_backend(cfg: RuntimeConfig):
+    """Return the configured TTS backend, or None when it is unusable."""
     match cfg.tts.backend:
         case "elevenlabs":
             el = cfg.tts.elevenlabs
-            if not el:
-                raise ValueError("elevenlabs config missing")
+            if not el or not el.api_key:
+                return None
             return ElevenLabsTtsBackend(api_key=el.api_key, voice_id=el.voice_id)
         case "gemini":
             ge = cfg.tts.gemini
-            if not ge:
-                raise ValueError("gemini tts config missing")
+            if not ge or not ge.api_key:
+                return None
             return GeminiTtsBackend(api_key=ge.api_key, voice=ge.voice)
         case "piper":
-            pi = cfg.tts.piper
-            if not pi:
-                raise ValueError("piper config missing")
+            pi = cfg.tts.piper or PiperTtsConfig()
             return PiperTtsBackend(voice_path=pi.voice_path)
-    raise ValueError(f"unknown TTS backend {cfg.tts.backend}")
+    return None  # unreachable: backend is a validated Literal
 
 
 class App:
@@ -65,7 +70,10 @@ class App:
         control_port = int(os.environ.get("OTTO_CONTROL_PORT", "8766"))
         media_port = int(os.environ.get("OTTO_MEDIA_PORT", "8767"))
 
-        self.media = MediaServer(MediaConfig(port=media_port))
+        advertise = os.environ.get("OTTO_ADVERTISE_ADDRESS", "").strip() or None
+        self.media = MediaServer(
+            MediaConfig(port=media_port, advertise_address=advertise)
+        )
         self.player = ChromecastPlayer()
         self.api = ControlApi(
             host="0.0.0.0",
@@ -94,11 +102,6 @@ class App:
         esphome_host = os.environ.get("OTTO_ESPHOME_HOST", "").strip()
         self._bridge: ESPHomeVoiceBridge | None = None
         if esphome_host:
-            async def _bridge_start_capture(sat_id: str) -> bool:
-                if self._orch is None:
-                    return False
-                return await self._orch.start_capture(sat_id)
-
             self._bridge = ESPHomeVoiceBridge(
                 host=esphome_host,
                 port=int(os.environ.get("OTTO_ESPHOME_PORT", "6053")),
@@ -107,34 +110,33 @@ class App:
                 satellite_id=os.environ.get("OTTO_ESPHOME_SATELLITE_ID", "otto_ai_assistant"),
                 on_connection=_conn,
                 on_frame=_frame,
-                on_start_capture=_bridge_start_capture,
             )
 
         self._orch: Orchestrator | None = None
         self._orch_task: asyncio.Task | None = None
+        self._discover_task: asyncio.Task | None = None
+        self.discover_interval_seconds: float = 30.0
         self._stop = asyncio.Event()
 
     # --- bootstrap / lifecycle ----------------------------------------
 
     async def _on_bootstrap(self, cfg: RuntimeConfig) -> None:
         missing = cfg.required_secrets()
-        degraded = bool(missing)
-        try:
-            au = _build_au_backend(cfg)
-            tts = _build_tts_backend(cfg)
-            gateway = GatewayHttpConnector(
-                base_url=cfg.gateway.base_url,
-                gateway_token=cfg.gateway.gateway_token,
-                agent_target=cfg.gateway.agent_target,
-                message_channel=cfg.gateway.message_channel,
-                backend_model_override=cfg.gateway.backend_model_override,
-                conversation_enabled=cfg.conversation.enabled,
-                gateway_provider=cfg.gateway.gateway_provider,
-            )
-        except Exception as e:
-            self.state.set_configured(False, degraded=True)
-            self.state.transition(RuntimeState.UNCONFIGURED, reason=str(e))
-            return
+        # Unusable backends degrade the server instead of leaving it
+        # UNCONFIGURED; the orchestrator refuses the affected stage
+        # until a reload supplies the missing piece (architecture §7).
+        au = _build_au_backend(cfg)
+        tts = _build_tts_backend(cfg)
+        degraded = bool(missing) or au is None or tts is None
+        gateway = GatewayHttpConnector(
+            base_url=cfg.gateway.base_url,
+            gateway_token=cfg.gateway.gateway_token,
+            agent_target=cfg.gateway.agent_target,
+            message_channel=cfg.gateway.message_channel,
+            backend_model_override=cfg.gateway.backend_model_override,
+            conversation_enabled=cfg.conversation.enabled,
+            gateway_provider=cfg.gateway.gateway_provider,
+        )
 
         def wake_factory(satellite_id: str) -> WakeWordEngine:
             return OpenWakeWordEngine(
@@ -155,6 +157,7 @@ class App:
             player=self.player,
             signal_sink=self._bridge,
             conversation_broadcaster=self.api.broadcast_conversation,
+            event_broadcaster=self.api.broadcast_event,
         )
         self.state.set_selected_backends(
             audio_understanding=cfg.audio_understanding.backend,
@@ -165,16 +168,43 @@ class App:
         self.state.set_configured(True, degraded=degraded)
         if self.state.state == RuntimeState.UNCONFIGURED:
             self.state.transition(RuntimeState.IDLE)
-        if self._orch_task is None or self._orch_task.done():
-            self._orch_task = asyncio.create_task(self._orch.run())
+        # Each bootstrap builds a fresh Orchestrator, so the wake-event
+        # consumer task must be replaced too — the old task would keep
+        # draining the previous orchestrator's queue while frames feed
+        # the new one, silently breaking wake handling after a reload.
+        if self._orch_task is not None and not self._orch_task.done():
+            self._orch_task.cancel()
+        self._orch_task = asyncio.create_task(self._orch.run())
         if self._bridge is not None and self._bridge.is_connected:
             await self._orch.on_satellite_connection(self._bridge.satellite_id, True)
 
     async def _on_restart(self) -> None:
-        # Soft restart: re-apply persisted config if present.
+        """Soft restart: recover state, then re-apply persisted config.
+
+        `/control/restart` is the recovery hatch for a wedged server
+        (CORE-R75), so the state machine is force-reset out of any
+        mid-turn state before the config is re-applied.
+        """
+        if self._orch_task is not None and not self._orch_task.done():
+            self._orch_task.cancel()
+        self.state.force_idle()
         cfg = self.config_store.load()
         if cfg is not None:
             await self._on_bootstrap(cfg)
+
+    async def _discover_loop(self) -> None:
+        """Periodic cast-device rescan feeding `/state.discovered_devices`.
+
+        HA's `select.output_device` options come from this list (see
+        `docs/contracts/ha-integration.md`).
+        """
+        while True:
+            try:
+                names = await self.player.list_devices()
+                self.state.set_discovered_devices(names)
+            except Exception as e:  # CancelledError is BaseException — not caught
+                logging.getLogger(__name__).warning("cast discovery failed: %s", e)
+            await asyncio.sleep(self.discover_interval_seconds)
 
     async def _on_test_announcement(self, text: str) -> None:
         if self._orch is None:
@@ -209,6 +239,8 @@ class App:
         if cfg is not None:
             await self._on_bootstrap(cfg)
         ingest_task = asyncio.create_task(self.ingest.serve())
+        discover_task = asyncio.create_task(self._discover_loop())
+        self._discover_task = discover_task
 
         loop = asyncio.get_running_loop()
         for sig in (signal.SIGINT, signal.SIGTERM):
@@ -220,6 +252,7 @@ class App:
         await self._stop.wait()
         self.ingest.stop()
         await ingest_task
+        discover_task.cancel()
         if self._bridge is not None:
             await self._bridge.stop()
         await self.media.stop()
@@ -228,12 +261,65 @@ class App:
             self._orch_task.cancel()
 
 
-def main() -> None:
-    log_level = os.environ.get("OTTO_LOG_LEVEL", "INFO").upper()
+class _JsonLineFormatter(logging.Formatter):
+    """Structured JSON-lines formatter for the rotating file log.
+
+    Raw audio bytes never pass through logging (privacy rule in
+    docs/deployment.md §Logs); this formats metadata only.
+    """
+
+    def format(self, record: logging.LogRecord) -> str:
+        import json as _json
+
+        entry = {
+            "ts": self.formatTime(record),
+            "level": record.levelname,
+            "logger": record.name,
+            "message": record.getMessage(),
+        }
+        if record.exc_info:
+            entry["exc"] = self.formatException(record.exc_info)
+        return _json.dumps(entry)
+
+
+def setup_logging() -> None:
+    """Configure console + optional rotating JSON file logging.
+
+    - `OTTO_LOG_LEVEL` sets the level (default INFO).
+    - `OTTO_DEBUG=1` forces DEBUG regardless of OTTO_LOG_LEVEL.
+    - When `OTTO_LOGS_DIR` points at a writable directory, a
+      10 × 10 MB rotating `otto-voice.jsonl` is written there
+      (docs/deployment.md §Logs).
+    """
+    level = os.environ.get("OTTO_LOG_LEVEL", "INFO").upper()
+    if os.environ.get("OTTO_DEBUG", "0") == "1":
+        level = "DEBUG"
     logging.basicConfig(
-        level=log_level,
+        level=level,
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
+    # basicConfig is a no-op for the level when handlers already exist;
+    # set it explicitly so OTTO_DEBUG always wins.
+    logging.getLogger().setLevel(level)
+    logs_dir = os.environ.get("OTTO_LOGS_DIR", "").strip()
+    if not logs_dir:
+        return
+    try:
+        from logging.handlers import RotatingFileHandler
+
+        path = Path(logs_dir)
+        path.mkdir(parents=True, exist_ok=True)
+        handler = RotatingFileHandler(
+            path / "otto-voice.jsonl", maxBytes=10 * 1024 * 1024, backupCount=10
+        )
+        handler.setFormatter(_JsonLineFormatter())
+        logging.getLogger().addHandler(handler)
+    except OSError as e:
+        logging.getLogger(__name__).warning("file logging disabled: %s", e)
+
+
+def main() -> None:
+    setup_logging()
     asyncio.run(App().run())
 
 

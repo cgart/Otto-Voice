@@ -83,6 +83,12 @@ def _build_bootstrap_payload(data: dict) -> dict:
     }
 
 
+async def _async_entry_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Reconfigure (options flow) saved: reload so the new settings are
+    pushed to the server via a fresh `/bootstrap` immediately."""
+    await hass.config_entries.async_reload(entry.entry_id)
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     session = async_get_clientsession(hass)
     client = OttoVoiceClient(entry.data[CONF_BASE_URL], session)
@@ -101,6 +107,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await coord.start_event_stream()
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coord
+    entry.async_on_unload(entry.add_update_listener(_async_entry_updated))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 

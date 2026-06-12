@@ -13,6 +13,15 @@ import time
 import aiohttp
 import pytest
 
+
+def _run_coro(coro):
+    """Run a coroutine on a private event loop (order-independent)."""
+    loop = asyncio.new_event_loop()
+    try:
+        return loop.run_until_complete(coro)
+    finally:
+        loop.close()
+
 from otto_voice.media_server import (
     FakePlayer,
     MediaConfig,
@@ -399,7 +408,7 @@ def test_elevenlabs_backend_missing_sdk_raises_tts_error(install_fake_sdk):
 
         import asyncio
         with pytest.raises(TtsError) as exc_info:
-            asyncio.get_event_loop().run_until_complete(_run())
+            _run_coro(_run())
         assert exc_info.value.code == "MISSING_SDK"
     finally:
         del sys.modules["elevenlabs"]
@@ -435,7 +444,7 @@ def test_gemini_tts_backend_missing_sdk_raises_tts_error(install_fake_sdk):
 
         import asyncio
         with pytest.raises(TtsError) as exc_info:
-            asyncio.get_event_loop().run_until_complete(_run())
+            _run_coro(_run())
         assert exc_info.value.code == "MISSING_SDK"
     finally:
         sys.modules.pop("google.generativeai", None)

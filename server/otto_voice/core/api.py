@@ -121,8 +121,10 @@ class ControlApi:
         except Exception as e:
             return self._bad(f"invalid json: {e}")
         if payload:
+            # Partial payloads are deep-merged onto the current config
+            # (CORE-R74); a full payload therefore also works.
             try:
-                cfg = self._config_store.apply(payload)
+                cfg = self._config_store.apply_partial(payload)
             except Exception as e:
                 return self._bad(str(e), code="INVALID_CONFIG")
         else:
@@ -130,7 +132,14 @@ class ControlApi:
             if cfg is None:
                 return self._bad("no persisted config", code="NO_CONFIG")
         await self._on_bootstrap(cfg)
-        return web.json_response({"accepted": True})
+        snap = self._state.snapshot()
+        return web.json_response(
+            {
+                "accepted": True,
+                "configured": snap.configured,
+                "degraded": snap.degraded,
+            }
+        )
 
     async def _control_mute(self, request: web.Request) -> web.Response:
         if (resp := self._require_configured()) is not None:
@@ -224,12 +233,13 @@ class ControlApi:
         for ws in list(self._ws_clients):
             asyncio.run_coroutine_threadsafe(self._safe_send(ws, payload), loop)
 
-    def broadcast_conversation(self, phase: str, depth: int) -> None:
-        """Push a `conversation` event to every connected /events client.
+    def broadcast_event(self, event_type: str, payload: dict[str, Any]) -> None:
+        """Push a typed event to every connected /events client (CORE-R85).
 
-        Called by the orchestrator on conversation-mode transitions
-        (CORE-R84, CONV-R30..R33). Phase is `"continue"` when a
-        follow-up turn opens, `"end"` when the chain terminates.
+        Used by the orchestrator for the documented `wake`,
+        `transcript`, `playback`, `error`, and `conversation` event
+        types (see `docs/contracts/local-control-api.md §WS /events`).
+        Failures sending to one client never affect the others.
         """
         try:
             loop = asyncio.get_event_loop()
@@ -237,12 +247,18 @@ class ControlApi:
             return
         if not loop.is_running():
             return
-        payload = {
-            "type": "conversation",
-            "payload": {"phase": phase, "depth": depth},
-        }
+        message = {"type": event_type, "payload": payload}
         for ws in list(self._ws_clients):
-            asyncio.run_coroutine_threadsafe(self._safe_send(ws, payload), loop)
+            asyncio.run_coroutine_threadsafe(self._safe_send(ws, message), loop)
+
+    def broadcast_conversation(self, phase: str, depth: int) -> None:
+        """Push a `conversation` event to every connected /events client.
+
+        Called by the orchestrator on conversation-mode transitions
+        (CORE-R84, CONV-R30..R33). Phase is `"continue"` when a
+        follow-up turn opens, `"end"` when the chain terminates.
+        """
+        self.broadcast_event("conversation", {"phase": phase, "depth": depth})
 
     @staticmethod
     async def _safe_send(ws: web.WebSocketResponse, payload: dict[str, Any]) -> None:

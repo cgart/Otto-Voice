@@ -29,11 +29,13 @@ from .const import (
     CONF_GATEWAY_BASE_URL,
     CONF_GATEWAY_MESSAGE_CHANNEL,
     CONF_GATEWAY_MODEL_OVERRIDE,
+    CONF_GATEWAY_PROVIDER,
     CONF_GATEWAY_SESSION,
     CONF_GATEWAY_TOKEN,
     CONF_ROOM_NAME,
     CONF_TTS_BACKEND,
     DOMAIN,
+    GATEWAY_PROVIDERS,
     TTS_BACKENDS,
     VOLUME_PROFILES,
 )
@@ -46,15 +48,28 @@ def _password() -> TextSelector:
 SERVER_SCHEMA = vol.Schema({vol.Required(CONF_BASE_URL): str})
 
 
+def _hermes_missing_model(data: dict[str, Any]) -> bool:
+    """Hermes requires `backend_model_override` (used as the body `model`)."""
+    return (
+        data.get(CONF_GATEWAY_PROVIDER) == "hermes"
+        and not (data.get(CONF_GATEWAY_MODEL_OVERRIDE) or "").strip()
+    )
+
+
 def _settings_schema(devices: list[str] | None = None) -> vol.Schema:
     devices_options = devices or []
     return vol.Schema(
         {
+            vol.Required(CONF_GATEWAY_PROVIDER, default="openclaw"): SelectSelector(
+                SelectSelectorConfig(options=GATEWAY_PROVIDERS, mode=SelectSelectorMode.DROPDOWN)
+            ),
             vol.Required(CONF_GATEWAY_BASE_URL): str,
             vol.Required(CONF_GATEWAY_TOKEN): _password(),
             vol.Required(CONF_GATEWAY_SESSION): _password(),
             vol.Required(CONF_GATEWAY_AGENT_TARGET, default="openclaw/default"): str,
             vol.Required(CONF_GATEWAY_MESSAGE_CHANNEL, default="telegram"): str,
+            # Required for the Hermes provider (sent as the body
+            # `model`); optional x-openclaw-model override for OpenClaw.
             vol.Optional(CONF_GATEWAY_MODEL_OVERRIDE, default=""): str,
             vol.Required(CONF_AU_BACKEND, default="gemini"): SelectSelector(
                 SelectSelectorConfig(options=AU_BACKENDS, mode=SelectSelectorMode.DROPDOWN)
@@ -111,12 +126,17 @@ class OttoVoiceConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_settings(
         self, user_input: dict[str, Any] | None = None
     ) -> config_entries.ConfigFlowResult:
+        errors: dict[str, str] = {}
         if user_input is not None:
-            data = {CONF_BASE_URL: self._server_url, **user_input}
-            return self.async_create_entry(title="Otto Voice", data=data)
+            if _hermes_missing_model(user_input):
+                errors[CONF_GATEWAY_MODEL_OVERRIDE] = "hermes_model_required"
+            else:
+                data = {CONF_BASE_URL: self._server_url, **user_input}
+                return self.async_create_entry(title="Otto Voice", data=data)
         return self.async_show_form(
             step_id="settings",
             data_schema=_settings_schema(self._discovered_devices),
+            errors=errors,
         )
 
     @staticmethod
@@ -131,12 +151,17 @@ class OttoVoiceOptionsFlow(config_entries.OptionsFlow):
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> config_entries.ConfigFlowResult:
+        errors: dict[str, str] = {}
         if user_input is not None:
-            new_data = {**self._entry.data, **user_input}
-            self.hass.config_entries.async_update_entry(self._entry, data=new_data)
-            return self.async_create_entry(title="", data={})
+            if _hermes_missing_model(user_input):
+                errors[CONF_GATEWAY_MODEL_OVERRIDE] = "hermes_model_required"
+            else:
+                new_data = {**self._entry.data, **user_input}
+                self.hass.config_entries.async_update_entry(self._entry, data=new_data)
+                return self.async_create_entry(title="", data={})
         # Pre-fill with current values where possible.
         defaults = {
+            CONF_GATEWAY_PROVIDER: self._entry.data.get(CONF_GATEWAY_PROVIDER, "openclaw"),
             CONF_GATEWAY_BASE_URL: self._entry.data.get(CONF_GATEWAY_BASE_URL, ""),
             CONF_GATEWAY_TOKEN: self._entry.data.get(CONF_GATEWAY_TOKEN, ""),
             CONF_GATEWAY_SESSION: self._entry.data.get(CONF_GATEWAY_SESSION, ""),
@@ -156,4 +181,5 @@ class OttoVoiceOptionsFlow(config_entries.OptionsFlow):
         return self.async_show_form(
             step_id="init",
             data_schema=self.add_suggested_values_to_schema(schema, defaults),
+            errors=errors,
         )

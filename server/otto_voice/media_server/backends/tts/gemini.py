@@ -35,6 +35,7 @@ class GeminiTtsBackend:
     def __init__(self, *, api_key: str, voice: str = "Aoede") -> None:
         self._api_key = api_key
         self._voice = voice
+        self._client = None  # lazily constructed, reused across turns
 
     async def synthesize(self, req: TtsRequest, *, budget_ms: int = 8000) -> TtsResult:
         try:
@@ -48,7 +49,9 @@ class GeminiTtsBackend:
             from google.genai import types as gtypes  # type: ignore
         except Exception as e:  # pragma: no cover
             raise TtsError("MISSING_SDK", str(e)) from e
-        client = genai.Client(api_key=self._api_key)
+        if self._client is None:
+            self._client = genai.Client(api_key=self._api_key)
+        client = self._client
         try:
             resp = await asyncio.to_thread(
                 client.models.generate_content,

@@ -92,3 +92,8 @@ to clear them, or use the runbook.
 - `default_volume_profile` (select)
 
 A second *reconfigure* flow allows updating any of these in place.
+Saving it triggers an immediate config-entry reload, which re-runs
+`POST /bootstrap` — the new settings reach the server right away
+(no manual integration reload needed). When `gateway_provider` is
+`hermes`, the flow validates that `gateway_backend_model_override`
+is set before accepting.

@@ -20,7 +20,6 @@ log = logging.getLogger(__name__)
 
 FrameHandler = Callable[[str, bytes], Awaitable[None]]
 ConnectionHandler = Callable[[str, bool], Awaitable[None]]
-CaptureStartHandler = Callable[[str], Awaitable[bool]]
 
 
 class _UdpForwardProtocol(asyncio.DatagramProtocol):
@@ -54,7 +53,6 @@ class ESPHomeVoiceBridge:
         satellite_id: str,
         on_connection: ConnectionHandler,
         on_frame: FrameHandler,
-        on_start_capture: CaptureStartHandler,
     ) -> None:
         self._host = host
         self._port = port
@@ -63,7 +61,6 @@ class ESPHomeVoiceBridge:
         self._satellite_id = satellite_id
         self._on_connection = on_connection
         self._on_frame = on_frame
-        self._on_start_capture = on_start_capture
 
         self._client: APIClient | None = None
         self._reconnect: ReconnectLogic | None = None

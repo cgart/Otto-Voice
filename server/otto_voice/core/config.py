@@ -36,6 +36,9 @@ class GatewayConfig(BaseModel):
 class GeminiAuConfig(BaseModel):
     api_key: str
     model: str = "gemini-2.5-pro"
+    # Per-call budget for the AU request. The default is generous to
+    # absorb Gemini latency on long clips in the live Voice PE setup.
+    timeout_ms: int = Field(20000, ge=1000, le=120000)
 
 
 class AudioUnderstandingConfig(BaseModel):
@@ -145,6 +148,22 @@ class RuntimeConfig(BaseModel):
         return missing
 
 
+def deep_merge(base: dict, override: dict) -> dict:
+    """Recursively merge `override` into `base` (returns a new dict).
+
+    Used by the control API's partial `/reload`: nested dicts are
+    merged key-by-key, everything else (lists, scalars, None) is
+    replaced wholesale by the override value.
+    """
+    merged = dict(base)
+    for key, value in override.items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = deep_merge(merged[key], value)
+        else:
+            merged[key] = value
+    return merged
+
+
 class ConfigStore:
     """Loads, validates, persists the runtime config JSON."""
 
@@ -169,8 +188,11 @@ class ConfigStore:
     def save(self, config: RuntimeConfig) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(config.model_dump(), indent=2))
-        os.chmod(tmp, 0o600)
+        # Create the tmp file 0600 from the start so secrets are never
+        # world-readable, even for an instant (CORE-R15).
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as fh:
+            fh.write(json.dumps(config.model_dump(), indent=2))
         tmp.replace(self.path)
         os.chmod(self.path, 0o600)
         self._config = config
@@ -179,3 +201,14 @@ class ConfigStore:
         config = RuntimeConfig.model_validate(payload)
         self.save(config)
         return config
+
+    def apply_partial(self, payload: dict) -> RuntimeConfig:
+        """Deep-merge `payload` onto the current config and apply.
+
+        Falls back to treating the payload as a full config when no
+        base config exists yet (CORE-R74).
+        """
+        base = self._config or self.load()
+        if base is None:
+            return self.apply(payload)
+        return self.apply(deep_merge(base.model_dump(), payload))
