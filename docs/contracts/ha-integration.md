@@ -56,8 +56,12 @@ to clear them, or use the runbook.
 - `sensor.otto_voice_last_wake_timestamp` — `device_class: timestamp`.
 
 ### `binary_sensor`
-- `binary_sensor.otto_voice_connected` — server reachable.
-- `binary_sensor.otto_voice_listening` — satellite is streaming + state ∈ {IDLE, WAKE_HIT, CAPTURING}.
+- `binary_sensor.otto_voice_connected` — on iff the server is
+  reachable (coordinator updates succeed) **and** a satellite is
+  streaming (`/state.satellite_connected == true`). A satellite
+  WS disconnect therefore flips this sensor off (see
+  `audio-transport.md §Heartbeat`).
+- `binary_sensor.otto_voice_listening` — satellite is streaming + state ∈ {IDLE, WAKE_HIT, CAPTURING} + not muted.
 - `binary_sensor.otto_voice_speaking` — state == RESPONDING.
 
 ## Secrets handling

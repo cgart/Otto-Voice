@@ -15,7 +15,7 @@ What v1 already does:
 What v2 needs to change:
 1. Remove the "single satellite" admission guard in `ingest.py`.
 2. Add per-satellite cooldown bookkeeping.
-3. Track `binary_sensor.connected` per satellite (HA: device-per-satellite).
+3. Track `binary_sensor.otto_voice_connected` per satellite (HA: device-per-satellite).
 4. Optional: cross-satellite barge-in policy (if two satellites trigger
    close in time, prefer the higher-confidence wake).
 

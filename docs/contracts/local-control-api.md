@@ -20,7 +20,7 @@ Returns the runtime snapshot (see `docs/state-machine.md` §Snapshot).
 Body: full effective configuration.
 ```json
 {
-  "openclaw": {
+  "gateway": {
     "gateway_provider": "openclaw",
     "base_url": "https://openclaw.example",
     "gateway_token": "...",
@@ -39,18 +39,21 @@ Body: full effective configuration.
   },
   "playback": {
     "default_device": "Living Room speaker",
-    "default_profile": "normal"
+    "default_profile": "normal",
+    "cooldown_seconds": 2.0
   },
   "audio": {
     "ring_buffer_seconds": 8,
     "prebuffer_seconds": 2.5,
     "min_speech_ms": 300,
     "max_utterance_seconds": 10,
+    "max_frame_ms": 200,
     "silence": {
       "fixed_threshold": 520,
       "speech_peak_threshold": 1500,
       "silence_ratio": 0.20,
-      "silence_duration_ms": 1500
+      "silence_duration_ms": 1500,
+      "smoothing_alpha": 0.2
     }
   },
   "wakeword": {
@@ -88,7 +91,7 @@ Body `{"volume": 45}` (0–100) → `200 {"volume": ...}`.
 
 ### `POST /control/test_announcement`
 Body `{"text": "Hello from Otto"}` — synthesize via current TTS and play
-via current cast device, bypassing the AU/OpenClaw pipeline. Useful for
+via current cast device, bypassing the AU/gateway pipeline. Useful for
 end-to-end smoke test from HA.
 
 ### `POST /control/restart`

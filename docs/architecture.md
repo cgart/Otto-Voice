@@ -5,9 +5,11 @@ Voice PE migration path
 Companion to: `docs/spec-traceability.md` (requirements traceability)
 Audience: implementer / reviewer
 
-This document describes the *how*. The traceability document describes
-the *what* and where it lands in code. Every architectural decision
-below is traceable back to `docs/spec-traceability.md`.
+This document describes the *how*. The project goal and end-to-end
+vision (the *why*) is stated in `README.md §Project goal`. The
+traceability document describes the *what* and where it lands in code.
+Every architectural decision below is traceable back to
+`docs/spec-traceability.md`.
 
 ---
 
@@ -109,7 +111,10 @@ introduced later without breaking any of the contracts in §4.
 ### Components ↔ packages
 
 The runtime is split into four sub-packages under `otto_voice/`. Each
-package has its own `README.md` acting as a software-unit design doc.
+package has its own `README.md` acting as a software-unit design doc
+**and as the normative specification**: the per-package READMEs carry
+the requirement IDs (`CORE-R*`, `CAP-R*`, `ORCH-R*`, `CONV-R*`,
+`MS-R*`) that tests and the documents under `docs/` reference.
 
 | Package         | Owns                                                                                                  | Internal README                          |
 |-----------------|-------------------------------------------------------------------------------------------------------|------------------------------------------|
@@ -241,7 +246,9 @@ of cast devices working on the LAN — see `docs/deployment.md`.
 
 ### 4.5 TTS backend
 
-- Interface: `async def synthesize(text, voice_profile) -> bytes` (MP3).
+- Interface: `async def synthesize(req: TtsRequest, *, budget_ms=8000) -> TtsResult`
+  where `TtsResult` carries the MP3 bytes plus `mime` (always
+  `audio/mpeg` in v1) and an optional duration estimate.
 - See `docs/contracts/tts-backend.md`.
 
 ### 4.6 HA integration ↔ server
@@ -308,10 +315,10 @@ Current implementation defaults that materially affect live behavior:
 |---------|-----------|----------|
 | Missing required secret for selected backend | `config.validate_for(backend)` at bootstrap or reload | `state.degraded = True`, `/state` reports it, HA surfaces a `degraded` status sensor. Affected pipeline stage refuses to run. |
 | AU backend timeout / 5xx | per-call `asyncio.wait_for` with budget | abort turn, transition `PROCESSING → ERROR → IDLE`, log structured error. |
-| OpenClaw 4xx/5xx / timeout | per-call budget | same as above. |
+| Gateway (OpenClaw / Hermes) 4xx/5xx / timeout | per-call budget | same as above. |
 | TTS failure | per-call budget | same as above; optional fallback to a built-in synth in v2. |
 | Cast device unreachable | `pychromecast` connection error | log, keep state `ERROR → IDLE`, surface in HA. No retries on the same turn. |
-| WebSocket satellite disconnect | WS close event | revert to `IDLE` if mid-capture; otherwise no-op. `binary_sensor.connected` flips. |
+| WebSocket satellite disconnect | WS close event | revert to `IDLE` if mid-capture; otherwise no-op. `/state.satellite_connected` flips, mirrored by HA `binary_sensor.otto_voice_connected`. |
 | Configuration push during in-flight turn | bootstrap/reload check | reject with 409 unless `force=true`; default to apply on next idle. |
 
 ### ESPHome bridge-specific lifecycle notes
@@ -371,6 +378,9 @@ otto-voice/
 │       ├── local-control-api.md
 │       ├── audio-understanding-backend.md
 │       ├── gateway-connector.md
+│       ├── gateway-openclaw.md
+│       ├── gateway-hermes.md
+│       ├── esphome-bridge.md
 │       ├── tts-backend.md
 │       └── ha-integration.md
 ├── server/
@@ -419,7 +429,7 @@ otto-voice/
 │   └── tests/
 │       ├── _ha_stubs.py                       # minimal homeassistant.* fakes
 │       ├── conftest.py                        # PCM/WAV fixtures, SDK mock factory
-│       └── unit/                              # 305 tests, 100% line + branch coverage
+│       └── unit/                              # unit tests (100% line+branch enforced via --cov-fail-under=100)
 ├── custom_components/
 │   └── otto_voice/
 │       ├── manifest.json

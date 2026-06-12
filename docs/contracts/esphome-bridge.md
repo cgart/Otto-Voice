@@ -1,0 +1,79 @@
+# Contract: ESPHome compatibility bridge (Voice PE ↔ server)
+
+Normative requirements: ORCH-R80..R85 in
+`server/otto_voice/orchestration/README.md`. Companion docs:
+`docs/architecture.md §2 #19–#20`, `docs/state-machine.md`
+(signal-sink side effects), `docs/runbook.md §Testing with an
+existing Home Assistant Voice PE`.
+
+The bridge (`orchestration/esphome_bridge.py`) is an **optional
+migration aid**: it lets Otto Voice use an unmodified Home Assistant
+Voice PE as its microphone instead of the long-term WebSocket
+transport (`audio-transport.md`). It is intentionally not the final
+architecture (see `spec-traceability.md §C.7`) but preserves the
+long-term direction: wake detection, prebuffer, and the state machine
+stay on the server.
+
+## Activation (environment variables)
+
+The bridge is activated when `OTTO_ESPHOME_HOST` is set (read in
+`main.py`):
+
+| Variable | Default | Purpose |
+|----------|---------|---------|
+| `OTTO_ESPHOME_HOST` | (unset = bridge disabled) | ESPHome device host/IP. |
+| `OTTO_ESPHOME_PORT` | `6053` | ESPHome native API port. |
+| `OTTO_ESPHOME_PASSWORD` | `""` | ESPHome API password, if any. |
+| `OTTO_ESPHOME_NOISE_PSK` | `""` | ESPHome noise-encryption PSK. |
+| `OTTO_ESPHOME_SATELLITE_ID` | `otto_ai_assistant` | The `satellite_id` the bridged audio is attributed to. |
+
+## Transport
+
+- Control: `aioesphomeapi` connection to the device with
+  `ReconnectLogic` (survives device restarts).
+- Audio: the bridge opens a local UDP datagram port and returns it
+  from the ESPHome `voice_assistant_start` handshake; the device then
+  streams PCM16-LE / 16 kHz / mono datagrams to that port. Every
+  datagram is forwarded as a frame to the same orchestrator entry
+  point the WebSocket ingest uses (`on_frame(satellite_id, bytes)`).
+
+## Behavioral rules
+
+- **Server-side wake stays authoritative.** Device-side
+  wake-word starts (`wake_word_phrase` non-empty) are ignored; the
+  bridge keeps the device in ambient-streaming mode and Otto runs
+  openWakeWord on the server, so pre-roll extraction and the
+  canonical state machine apply identically to both transports.
+- **Listening LEDs only on real turns.** LED/listening animations are
+  emitted only for turns Otto itself classifies as wake-triggered
+  (`notify_capture_started(wake_triggered=True)`); ambient streaming
+  must not flash the LEDs.
+- **Hard turn close + re-arm.** On every turn close (success, error,
+  abort, or forced idle reset) the bridge emits any remaining
+  voice-assistant end events and `RUN_END`, then re-arms ambient
+  streaming by toggling the discovered ambient-record switch (or
+  pressing the voice-assistant button as fallback). Without this the
+  Voice PE can remain visually stuck in a processing/TTS phase.
+- **Failures stay local.** Bridge failures (entity discovery, event
+  send, UDP listener) are logged at WARNING and never propagate into
+  the orchestrator's turn handling.
+
+## Turn lifecycle → ESPHome event mapping
+
+The bridge implements the orchestrator's `TurnSignalSink` Protocol
+(architecture §2 #20) and translates each notification into ESPHome
+`voice_assistant_event` types:
+
+| `TurnSignalSink` call | ESPHome events emitted |
+|---|---|
+| `notify_capture_started(wake_triggered=True)` | `RUN_START`, `STT_START`, `STT_VAD_START` |
+| `notify_capture_started(wake_triggered=False)` | (none — ambient streams must not flash LEDs) |
+| `notify_processing_started()` | `STT_VAD_END` (if listening), `STT_END`, `INTENT_START` |
+| `notify_tts_started(text)` | close listening/intent if open, then `TTS_START(text=…)` |
+| `notify_turn_finished()` / `notify_turn_error(detail)` | close any open phase events, then `TTS_END`, `RUN_END` |
+| `force_idle_reset()` | same close-up routine, idempotent even with no turn in flight |
+
+Conversation-mode follow-up turns deliberately call
+`notify_capture_started(wake_triggered=True)` even though no wake
+event fired, so the user gets the same "I'm listening" LEDs
+(CONV-R60).

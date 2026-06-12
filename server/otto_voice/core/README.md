@@ -129,7 +129,7 @@ local-control-api, ha-integration}.md`.
 ### Runtime configuration & persistence (`config.py`)
 
 - **CORE-R10** `RuntimeConfig` shall carry exactly these top-level
-  sections: `openclaw`, `audio_understanding`, `tts`, `playback`,
+  sections: `gateway`, `audio_understanding`, `tts`, `playback`,
   `audio`, `wakeword`, `room`, `conversation`. Adding sections is
   a breaking change.
 - **CORE-R11** `RuntimeConfig` shall validate via Pydantic. Unknown
@@ -157,9 +157,9 @@ local-control-api, ha-integration}.md`.
   considered shall include at minimum:
   `audio_understanding.gemini.api_key`,
   `tts.<active>.api_key` (only for cloud backends; Piper is local and
-  contributes nothing), `openclaw.gateway_token`, `openclaw.session_key`.
-  When `openclaw.gateway_provider == "hermes"`,
-  `openclaw.backend_model_override` shall additionally be considered
+  contributes nothing), `gateway.gateway_token`, `gateway.session_key`.
+  When `gateway.gateway_provider == "hermes"`,
+  `gateway.backend_model_override` shall additionally be considered
   required (the Hermes Gateway requires the model name in the
   request body — see ORCH-R68).
 - **CORE-R19** `GatewayConfig.gateway_provider` shall be a

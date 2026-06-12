@@ -129,6 +129,14 @@ The signal is in-band on the reply text:
 - If both `NO_REPLY` and `[VOICE_CONTINUE]` are present, `NO_REPLY`
   wins (the reply is soft-ended; the marker is still stripped from
   any logged text).
+- **About `NO_REPLY`:** this is a *defensive* token, not part of the
+  advertised protocol. The shared instruction block never tells the
+  agent to use it, and the OpenClaw-specific notes explicitly forbid
+  it (some OpenClaw sessions historically emitted it to mean "nothing
+  to say"). The orchestrator nevertheless recognizes a literal
+  `NO_REPLY` anywhere in the reply — and an empty reply — and
+  soft-ends the turn without TTS (`PROCESSING → ERROR(reason=
+  "no_reply") → IDLE`, with `notify_turn_finished`, see ORCH-R34).
 - When `conversation.enabled = False` in `RuntimeConfig`, the
   connector still strips the marker from the reply (so the user
   never hears it) but always sets `conversation_continue = False`.

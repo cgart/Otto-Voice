@@ -1,8 +1,21 @@
 # Spec → Architecture traceability
 
-Every spec section §1–§22 is mapped to the architecture artifact and
-implementation module that satisfies it. Inconsistencies and assumed
-defaults are flagged at the bottom.
+**Where the spec lives.** The normative v1 requirements are maintained
+*in the source tree*, as stable requirement IDs inside each software
+unit's README:
+
+- `server/otto_voice/core/README.md` — `CORE-R*`
+- `server/otto_voice/capture/README.md` — `CAP-R*`
+- `server/otto_voice/orchestration/README.md` — `ORCH-R*`, `CONV-R*`
+- `server/otto_voice/media_server/README.md` — `MS-R*`
+
+Tests and design docs reference those IDs. The `§N` numbering used
+throughout this document (and in the "Spec reference" headers of the
+other docs) refers to the *original v1 specification* from which those
+per-package requirements were transposed; the table below maps each
+original section to the architecture artifact and implementation
+module that satisfies it. Inconsistencies and assumed defaults are
+flagged at the bottom.
 
 | Spec § | Topic | Architecture artifact | Implementation module | Verified by |
 |--------|-------|------------------------|------------------------|-------------|
@@ -10,7 +23,7 @@ defaults are flagged at the bottom.
 | §2 | Scope (in/out) | `architecture.md §10` | (n/a) | inspection |
 | §3.1 | AU backend def | `contracts/audio-understanding-backend.md` | `backends/audio_understanding/*` | unit + contract |
 | §3.2 | TTS backend def | `contracts/tts-backend.md` | `backends/tts/*` | unit + contract |
-| §3.3 | OpenClaw connector def | `contracts/gateway-connector.md` | `backends/gateway/*` | unit + contract |
+| §3.3 | Gateway connector def (OpenClaw / Hermes) | `contracts/gateway-connector.md` | `backends/gateway/*` | unit + contract |
 | §3.4 | HA control plane | `contracts/ha-integration.md` | `custom_components/otto_voice/*` | manual + integration |
 | §4 | High-level architecture | `architecture.md §1–§3` | `orchestrator.py` | inspection |
 | §5 | Required end-to-end flow | `state-machine.md` | `orchestrator.py` | E2E test |
@@ -26,8 +39,8 @@ defaults are flagged at the bottom.
 | §9.1–9.3 | AU role + fields | `contracts/audio-understanding-backend.md` | `backends/audio_understanding/base.py` | contract |
 | §9.4 | Decision rule | `state-machine.md` guard `PROCESSING → RESPONDING` | `orchestrator.py` | unit |
 | §9.5 | Gemini recommended | `contracts/audio-understanding-backend.md` | `backends/audio_understanding/gemini.py` | manual |
-| §10.1–10.3 | OpenClaw responsibility + connector model + session | `contracts/gateway-connector.md` | `backends/openclaw/connector.py` | unit + contract |
-| §10.4 | Voice-event format | `contracts/gateway-connector.md` | `backends/openclaw/event_builder.py` | unit |
+| §10.1–10.3 | Agent-backend responsibility + connector model + session | `contracts/gateway-connector.md` | `backends/gateway/connector.py` (+ `openclaw.py` / `hermes.py`) | unit + contract |
+| §10.4 | Voice-event format | `contracts/gateway-connector.md` | `backends/gateway/event_builder.py` | unit |
 | §10.5 | Suggested API behavior | `contracts/gateway-connector.md` | (assumption documented) | inspection |
 | §11 | TTS backends | `contracts/tts-backend.md` | `backends/tts/*` | unit |
 | §12.1 | Output device | `architecture.md §2 #13` | `playback.py` | unit (mocked) |

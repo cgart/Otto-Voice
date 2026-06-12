@@ -40,6 +40,20 @@ ignored by the Hermes Gateway (the field is shared with the
 OpenClaw provider in the configuration model but is not consumed
 on this wire).
 
+### Session binding (deployment intent)
+
+The intended deployment routes voice turns into a **pre-existing
+Telegram session where a Hermes agent bot already runs**. The
+`session_key` is the only routing input on this wire: binding that
+key to the right Telegram chat/context is the **Hermes deployment's
+responsibility**, not Otto Voice's (there is no channel header like
+OpenClaw's `x-openclaw-message-channel`). When configured this way,
+Telegram and the voice intercom become two interfaces to the *same*
+agent session — a spoken question is answered with the full context
+of the prior chat history, and replies given by voice are part of
+that history for subsequent Telegram messages. See `README.md
+§Project goal`.
+
 ### Body semantics
 
 - `model` field is `gateway.backend_model_override` (e.g.

@@ -1,8 +1,56 @@
 # Otto Voice
 
-Home voice server for an omnipresent assistant ("Otto"). Implements the
-v1 specification described in `docs/architecture.md` and traced in
-`docs/spec-traceability.md`.
+Home voice server for an omnipresent assistant ("Otto").
+
+## Project goal
+
+Otto is a **seamless, omnipresent home voice assistant**: one always-on
+microphone in the room, streaming continuously to a home server, that
+only ever speaks up when the family actually addresses it — and when it
+does, it answers as an agent that already knows everything.
+
+The flow this project implements end to end:
+
+1. A Home Assistant Voice PE device streams its microphone to the Otto
+   Voice server **continuously** (ambient streaming — no button, no
+   device-side wake handling).
+2. The **server** detects the wake word, then records until silence,
+   prepending a few seconds of pre-wake audio from a rolling buffer so
+   nothing said before the trigger is lost.
+3. The sealed clip goes to a multimodal AI (Gemini) for **full audio
+   understanding**: it returns a structured JSON analysis — verbatim
+   transcript, who spoke, tone, background sounds, acoustic scene, and
+   crucially whether the speech was *directed at the assistant* at all.
+   Overheard family conversation that wasn't meant for Otto is silently
+   dropped here; nothing is stored.
+4. Turns that pass the filter are fed into a **known, pre-existing
+   agent session** — in the primary deployment, a Telegram session
+   where a Hermes agent bot already runs. Voice and Telegram are two
+   interfaces to the *same* session: the agent answers a spoken
+   question with the full context of everything previously discussed
+   in that chat, and vice versa.
+5. The agent's reply is synthesized to speech (ElevenLabs / Gemini
+   TTS / local Piper) and played on the room's Chromecast / Google
+   Nest device. If the agent asks to keep listening
+   (`[VOICE_CONTINUE]`), the microphone re-opens without a new wake
+   word — a natural back-and-forth conversation.
+
+Home Assistant is deliberately **control plane only**: a custom
+integration owns configuration, secrets, and runtime controls
+(mute, volume, output device), but never touches the audio path.
+
+## Specification
+
+The normative v1 specification lives **in the source tree**: each
+software unit's README carries stable requirement IDs that tests and
+docs reference —
+`server/otto_voice/core/README.md` (`CORE-R*`),
+`server/otto_voice/capture/README.md` (`CAP-R*`),
+`server/otto_voice/orchestration/README.md` (`ORCH-R*`, `CONV-R*`),
+`server/otto_voice/media_server/README.md` (`MS-R*`).
+`docs/architecture.md` describes the overall design and
+`docs/spec-traceability.md` maps the original spec sections to those
+artifacts.
 
 ## System architecture
 
@@ -63,7 +111,8 @@ Important implementation note:
 - `docs/architecture.md` — system architecture
 - `docs/state-machine.md` — runtime state machine
 - `docs/contracts/*.md` — wire contracts (audio transport, control API,
-  AU backend, OpenClaw connector, TTS, HA integration)
+  AU backend, gateway connector [OpenClaw / Hermes], ESPHome bridge,
+  TTS, HA integration)
 - `docs/spec-traceability.md` — spec → architecture mapping & self-consistency
 - `docs/deployment.md` — Docker / volumes / ports / networking
 - `docs/extensibility.md` — v2 / v3 forward-compat notes
