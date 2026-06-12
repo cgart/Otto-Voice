@@ -13,49 +13,83 @@ below is traceable back to `docs/spec-traceability.md`.
 
 ## 1. System diagram
 
+All components below sit on the trusted LAN. Three calls leave the
+LAN over HTTPS — audio understanding (Gemini), the agent gateway
+(OpenClaw / Hermes), and cloud TTS; Piper TTS stays local. The
+numbers (1)–(10) trace one voice turn end to end.
+
 ```
-                  ┌──────────────────────────────────────────────┐
-                  │                LAN (trusted)                 │
-                  │                                              │
-   ┌──────────┐   │   ┌──────────────────────────────────────┐   │   ┌───────────┐
-   │  Voice   │   │   │            Voice Server              │   │   │ OpenClaw  │
-   │ Satellite│ ──┼──▶│ ws://…/v1/audio   (PCM16/16k/mono)   │   │   │  Gateway  │
-   │ (Home    │   │   │                                      │──┐│   │  (HTTPS)  │
-   │ Assistant│   │   │  ┌─Ingest──┐ ┌─Ringbuf─┐ ┌─Wake─┐    │  │└──▶│           │
-   │ Voice PE)│   │   │  │ async   │ │ 8 s     │ │ oWW  │    │  │    └───────────┘
-   └──────────┘   │   │  └────┬────┘ └────┬────┘ └──┬───┘    │  │
-                  │   │       └───────────┴─────────┘        │  │    ┌───────────┐
-                  │   │             │                        │  └───▶│ Gemini    │
-                  │   │             ▼                        │       │ multimodal│
-                  │   │       ┌───────────┐                  │       └───────────┘
-                  │   │       │ Capture / │ ─audio clip──────┼──┐
-                  │   │       │ Endpoint  │                  │  │    ┌───────────┐
-                  │   │       └─────┬─────┘                  │  └───▶│ TTS       │
-                  │   │             │                        │       │ (EL/Gem/  │
-                  │   │             ▼                        │       │  Piper)   │
-                  │   │       ┌───────────┐                  │       └─────┬─────┘
-                  │   │       │ Orchestr. │ ──reply text──   │             │
-                  │   │       │ + Voice-  │                  │             │ MP3
-                  │   │       │ event bld │                  │             │
-                  │   │       └─────┬─────┘                  │             ▼
-                  │   │             │                        │      ┌─────────────┐
-                  │   │             ▼                        │      │ Internal    │
-                  │   │       ┌───────────┐ ──http url────── │ ────▶│ media HTTP  │
-                  │   │       │ Playback  │                  │      │ (one-shot)  │
-                  │   │       └─────┬─────┘                  │      └──────┬──────┘
-                  │   │             │ pychromecast           │             │
-                  │   │             ▼                        │             ▼
-                  │   │       ┌───────────┐                  │      ┌─────────────┐
-                  │   │       │  Cast/    │ ◀── plays ───────┴──────│  HTTP GET   │
-                  │   │       │  Nest     │                         │  /media/x   │
-                  │   │       └───────────┘                         └─────────────┘
-                  │   │                                              │
-                  │   │  ┌─REST + WS────────────────────────┐       │
-                  │   │  │ /healthz /state /bootstrap /…    │◀──────┤  Home Assist.
-                  │   │  └──────────────────────────────────┘       │  custom_comp
-                  │   └──────────────────────────────────────┘       │  otto_voice
-                  └──────────────────────────────────────────────────┘
+         ┌─────────────────┐
+         │ Voice Satellite │
+         │  (HA Voice PE)  │
+         └────────┬────────┘
+                  │  (1) audio in: ws://<server>:8765/v1/audio
+                  │      PCM16-LE / 16 kHz / mono frames
+                  ▼
+        ┌───────────────────┐
+        │      Ingest       │  hello handshake, single-satellite gate
+        └─────────┬─────────┘
+                  │ every accepted frame
+                  ▼
+        ┌───────────────────┐
+        │ RingBuffer (8 s)  │  rolling prebuffer
+        │ WakeWord (oWW)    │  wake-phrase detection
+        └─────────┬─────────┘
+                  │ (2) wake hit → prebuffer + live frames
+                  ▼
+        ┌───────────────────┐
+        │  CaptureSession   │  silence / timeout end-pointing
+        └─────────┬─────────┘
+                  │ (3) sealed audio clip
+                  ▼
+        ┌───────────────────┐    (4) clip (WAV)        ┌────────────────────────┐
+        │                   │ ───────────────────────▶ │ Gemini multimodal      │
+        │                   │ ◀─────────────────────── │ (audio understanding)  │
+        │   Orchestrator    │    understanding JSON    └────────────────────────┘
+        │  (state machine   │
+        │   driver, voice-  │    (5) voice event       ┌────────────────────────┐
+        │   event builder,  │ ───────────────────────▶ │ Agent Gateway          │
+        │   conversation)   │ ◀─────────────────────── │ (OpenClaw / Hermes)    │
+        │                   │    reply text, may       └────────────────────────┘
+        │                   │    contain [VOICE_CONTINUE]
+        │                   │
+        │                   │    (6) reply text        ┌────────────────────────┐
+        │                   │ ───────────────────────▶ │ TTS backend            │
+        │                   │ ◀─────────────────────── │ (ElevenLabs / Gemini / │
+        └─────────┬─────────┘    MP3 bytes             │  Piper)                │
+                  │                                    └────────────────────────┘
+                  │ (7) publish(MP3) → one-shot URL
+                  ▼
+        ┌───────────────────┐
+        │    MediaServer    │ ◀─────────────────────────────┐
+        │   (HTTP :8767)    │  (9) HTTP GET /media/<id>.mp3 │
+        └─────────┬─────────┘                               │
+                  │ (8) play(device, url, volume)           │
+                  ▼                                         │
+        ┌───────────────────┐                     ┌─────────┴─────────┐
+        │     Playback      │ ── (10) cast ─────▶ │    Cast device    │
+        │  (pychromecast)   │                     │ (Chromecast/Nest) │
+        └───────────────────┘                     └───────────────────┘
+
+        ┌───────────────────┐   control plane :8766    ┌────────────────────────┐
+        │    Control API    │ ◀──────────────────────▶ │ Home Assistant         │
+        │    (core.api)     │   REST: /bootstrap,      │ custom component       │
+        └───────────────────┘   /control/*; WS /events │ (otto_voice)           │
+                                                       └────────────────────────┘
 ```
+
+Notes:
+
+- The **conversation-mode loop** is not drawn: when the gateway reply
+  contains `[VOICE_CONTINUE]`, the orchestrator re-enters capture
+  directly after cooldown (`COOLDOWN → CAPTURING`) without a new wake
+  hit — see `docs/state-machine.md §Conversation mode`.
+- The **ESPHome bridge** (`orchestration/esphome_bridge.py`) is an
+  alternative ingest path for a Voice PE during migration: same PCM16
+  frames, delivered over UDP via `aioesphomeapi`, feeding the same
+  orchestrator entry point as the WebSocket ingest.
+- The **Control API** is the only surface Home Assistant talks to; it
+  never touches the audio path.
 
 ---
 
