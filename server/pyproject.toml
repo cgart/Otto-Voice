@@ -2,7 +2,7 @@
 name = "otto-voice"
 version = "0.1.0"
 description = "Home voice server for an omnipresent assistant (Otto)"
-requires-python = ">=3.11"
+requires-python = ">=3.11,<3.12"
 license = { text = "MIT" }
 authors = [{ name = "Otto Voice contributors" }]
 
