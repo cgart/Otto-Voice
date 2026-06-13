@@ -46,13 +46,13 @@ CONSOLE_HTML = """<!doctype html>
   .pctl button { flex: 0 0 auto; padding: 4px 10px; }
   .pctl .eye { background: #334155; border-color: #334155; padding: 4px 8px; }
   #params-section { margin: 0 16px 16px; }
-  .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
-  .tab { cursor: pointer; padding: 4px 12px; border-radius: 6px; background: #334155; border: 1px solid #334155; font-size: 13px; }
-  .tab.active { background: #2563eb; border-color: #2563eb; }
-  /* Folder-style tabs for the Live controls / Test message box. */
-  .lctabs { display: flex; gap: 4px; align-items: flex-end; margin: -14px -14px 14px; padding: 10px 12px 0; background: #0b1220; border-radius: 10px 10px 0 0; }
-  .lctab { clip-path: polygon(11px 0, calc(100% - 11px) 0, 100% 100%, 0 100%); padding: 8px 22px; background: #1a2336; color: #94a3b8; cursor: pointer; font-size: 13px; user-select: none; }
-  .lctab.active { background: #1e293b; color: #e2e8f0; font-weight: 600; padding-bottom: 11px; }
+  /* Card tabs — used by the Live controls / Test message box and the
+     Configuration section. The active tab takes the card body colour so
+     it reads as connected to the panel below. */
+  .lctabs { display: flex; flex-wrap: wrap; gap: 4px; align-items: flex-end; margin: -14px -14px 14px; padding: 10px 12px 0; background: #0b1220; border-radius: 10px 10px 0 0; }
+  .lctab { padding: 8px 18px; background: #1a2336; color: #94a3b8; cursor: pointer; font-size: 13px; user-select: none; border-radius: 7px 7px 0 0; }
+  .lctab:hover { color: #cbd5e1; }
+  .lctab.active { background: #1e293b; color: #e2e8f0; font-weight: 600; }
   details { margin-top: 10px; }
   summary { cursor: pointer; color: #cbd5e1; font-size: 13px; margin-bottom: 6px; }
   @media (max-width: 760px) { main { grid-template-columns: 1fr; } #logs { height: 45vh; } }
@@ -134,8 +134,8 @@ CONSOLE_HTML = """<!doctype html>
   </section>
 </main>
 <section id="params-section">
-  <h2>Configuration <small>— pick a subsystem; changes are saved and survive a restart</small></h2>
-  <div id="param-tabs" class="tabs"></div>
+  <div class="lctabs" id="param-tabs"></div>
+  <small style="display:block; margin-bottom:12px">Configuration — pick a subsystem; changes are saved and survive a restart.</small>
   <div id="params"></div>
 </section>
 <script>
@@ -236,7 +236,7 @@ function renderParamTabs(groups){
   const tabs = $('param-tabs'); tabs.innerHTML = '';
   for (const g of groups){
     const b = document.createElement('div');
-    b.className = 'tab' + (g === activeTab ? ' active' : '');
+    b.className = 'lctab' + (g === activeTab ? ' active' : '');
     b.textContent = g;
     b.onclick = () => { activeTab = g; renderParamTabs(groups); renderParamsForTab(); };
     tabs.appendChild(b);
