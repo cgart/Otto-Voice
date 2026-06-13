@@ -28,17 +28,18 @@ CONSOLE_HTML = """<!doctype html>
   input, select, button { font: inherit; background: #0f172a; color: inherit; border: 1px solid #334155; border-radius: 6px; padding: 4px 8px; }
   button { cursor: pointer; background: #2563eb; border-color: #2563eb; }
   button.secondary { background: #334155; border-color: #334155; }
-  #params { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 2px 18px; }
-  .prow { display: flex; align-items: center; gap: 8px; margin: 3px 0; }
-  .pname { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 6px; }
-  .plabel { min-width: 0; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #params { display: grid; grid-template-columns: repeat(auto-fill, minmax(460px, 1fr)); gap: 16px 28px; align-content: start; }
+  .prow { display: flex; flex-direction: column; gap: 5px; }
+  .pname { display: flex; align-items: center; gap: 6px; }
+  .plabel { font-size: 13px; color: #cbd5e1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .prov { flex: 0 0 auto; font-size: 10px; text-transform: uppercase; letter-spacing: .03em; padding: 1px 6px; border-radius: 4px; color: #fff; }
   .prov.openclaw { background: #7c3aed; }
   .prov.hermes { background: #0891b2; }
   .help { flex: 0 0 auto; cursor: help; width: 16px; height: 16px; line-height: 16px; text-align: center; border-radius: 50%; background: #334155; font-size: 11px; color: #cbd5e1; }
-  .prow input, .prow select { flex: 0 0 130px; min-width: 0; box-sizing: border-box; }
-  .prow button { flex: 0 0 auto; padding: 3px 8px; }
-  .prow .eye { background: #334155; border-color: #334155; padding: 3px 7px; }
+  .pctl { display: flex; align-items: center; gap: 8px; }
+  .pctl input, .pctl select { flex: 1 1 auto; min-width: 0; box-sizing: border-box; }
+  .pctl button { flex: 0 0 auto; padding: 4px 10px; }
+  .pctl .eye { background: #334155; border-color: #334155; padding: 4px 8px; }
   #params-section { margin: 0 16px 16px; }
   .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
   .tab { cursor: pointer; padding: 4px 12px; border-radius: 6px; background: #334155; border: 1px solid #334155; font-size: 13px; }
@@ -161,6 +162,7 @@ function renderParamsForTab(){
     if (p.provider){ const chip=document.createElement('span'); chip.className='prov '+p.provider; chip.textContent=p.provider; chip.title='Only used by the '+p.provider+' gateway'; name.appendChild(chip); }
     if (p.help){ const q=document.createElement('span'); q.className='help'; q.textContent='?'; q.title=p.help; name.appendChild(q); }
     row.appendChild(name);
+    const ctl = document.createElement('div'); ctl.className = 'pctl';
     let inp;
     if (p.type==='enum'){ inp=document.createElement('select'); inp.innerHTML=p.options.map(o=>`<option>${o}</option>`).join(''); }
     else if (p.type==='bool'){ inp=document.createElement('input'); inp.type='checkbox'; }
@@ -172,7 +174,7 @@ function renderParamsForTab(){
       inp.type='password'; inp.placeholder='•••• (set to change)';
     } else if (p.type==='bool'){ inp.checked=!!cur; }
     else if (cur!=null){ inp.value=cur; }
-    row.appendChild(inp);
+    ctl.appendChild(inp);
 
     if (p.secret){
       const eye=document.createElement('button'); eye.className='eye'; eye.textContent='👁'; eye.title='show / hide';
@@ -185,7 +187,7 @@ function renderParamsForTab(){
           inp.type='text'; eye.textContent='🙈';
         } else { inp.type='password'; eye.textContent='👁'; }
       };
-      row.appendChild(eye);
+      ctl.appendChild(eye);
     }
 
     const btn=document.createElement('button'); btn.textContent='set';
@@ -195,7 +197,7 @@ function renderParamsForTab(){
       if (p.type==='int') v=parseInt(v,10); if (p.type==='float') v=parseFloat(v);
       await postJSON('/api/config',{path:p.path, value:v}); await loadParams();
     };
-    row.appendChild(btn); box.appendChild(row);
+    ctl.appendChild(btn); row.appendChild(ctl); box.appendChild(row);
   }
 }
 
