@@ -89,6 +89,18 @@ Returns `{"config": null, "configured": false}` when nothing is
 persisted yet. Secret slots (`api_key`, `gateway_token`,
 `session_key`) are masked to `"***"` when set, left empty when unset.
 
+### `GET /api/secret`
+Reveals one secret value on demand (the console's per-field "eye"
+toggle), since `GET /api/config` masks secrets. Query parameter `path`
+must reference a secret leaf (`api_key`, `gateway_token`,
+`session_key`):
+```json
+{ "path": "gateway.gateway_token", "value": "the-real-token" }
+```
+Returns `400` for a missing path or a non-secret leaf, `409` when the
+server is unconfigured, and `404` for an unknown path. Restricted to
+secret leaves so it cannot be used as a generic config reader.
+
 ### `POST /api/config`
 Switches one or more runtime parameters. Two accepted body shapes:
 

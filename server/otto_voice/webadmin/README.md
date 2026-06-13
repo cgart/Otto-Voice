@@ -131,9 +131,9 @@ Companion document: `docs/contracts/control-web-console.md`.
 - **WEB-R40** `WebAdminServer.start()` shall bind an `aiohttp` server to
   the configured host/port and register: `GET /`, `GET /api/health`,
   `GET /api/state`, `GET /api/subsystems`, `GET /api/parameters`,
-  `GET /api/config`, `POST /api/config`, `GET /api/logs`, every
-  `POST /api/control/*`, and `GET /api/ws`. `stop()` before `start()`
-  shall be a no-op.
+  `GET /api/config`, `GET /api/secret`, `POST /api/config`,
+  `GET /api/logs`, every `POST /api/control/*`, and `GET /api/ws`.
+  `stop()` before `start()` shall be a no-op.
 - **WEB-R41** `GET /` shall serve the bundled single-page console as
   `text/html`.
 - **WEB-R42** `GET /api/health` shall return `200 {"status":"ok"}`.
@@ -176,6 +176,13 @@ Companion document: `docs/contracts/control-web-console.md`.
   cleanly when the client disconnects.
 - **WEB-R51** All error responses shall use the envelope
   `{"error":{"code":"<CODE>","detail":"<text>"}}`.
+- **WEB-R52** `GET /api/secret?path=<dotted>` shall return
+  `{"path":<path>,"value":<unredacted value>}` for a secret leaf
+  (last path segment in `SECRET_FIELD_NAMES`), powering the console's
+  per-field "eye" reveal. A missing path or a non-secret leaf shall
+  return `400`; an unconfigured server `409`; an unknown path `404`. It
+  is restricted to secret leaves so it cannot serve as a generic
+  config-read bypass.
 
 ### Wiring (`main.py`)
 

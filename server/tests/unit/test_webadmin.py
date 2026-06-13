@@ -238,6 +238,43 @@ async def test_set_config_invalid_value_reports_invalid_config(web):
             assert (await r.json())["error"]["code"] == "INVALID_CONFIG"
 
 
+# -------------------- secret reveal -----------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_get_secret_reveals_value_for_eye_toggle(web):
+    server, *_ = web
+    async with aiohttp.ClientSession() as s:
+        await _configure(s, server)
+        async with s.get(f"{_url(server)}/api/secret?path=gateway.gateway_token") as r:
+            assert r.status == 200
+            assert (await r.json()) == {"path": "gateway.gateway_token", "value": "T"}
+
+
+@pytest.mark.asyncio
+async def test_get_secret_rejects_non_secret_and_empty_path(web):
+    server, *_ = web
+    async with aiohttp.ClientSession() as s:
+        await _configure(s, server)
+        async with s.get(f"{_url(server)}/api/secret?path=gateway.base_url") as r:
+            assert r.status == 400  # not a secret field
+        async with s.get(f"{_url(server)}/api/secret") as r:
+            assert r.status == 400  # no path
+
+
+@pytest.mark.asyncio
+async def test_get_secret_unconfigured_and_unknown_path(web):
+    server, *_ = web
+    async with aiohttp.ClientSession() as s:
+        # Unconfigured server -> 409.
+        async with s.get(f"{_url(server)}/api/secret?path=gateway.gateway_token") as r:
+            assert r.status == 409
+        await _configure(s, server)
+        # Secret leaf under an absent section (tts.gemini is None) -> 404.
+        async with s.get(f"{_url(server)}/api/secret?path=tts.gemini.api_key") as r:
+            assert r.status == 404
+
+
 # -------------------- logs ---------------------------------------------------
 
 

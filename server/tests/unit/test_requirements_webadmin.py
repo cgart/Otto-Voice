@@ -341,6 +341,22 @@ async def test_control_mirrors_core_api(server):
 
 
 @pytest.mark.asyncio
+async def test_secret_reveal_restricted_to_secret_leaves(server):
+    """@req WEB-R52."""
+    srv, *_ = server
+    async with aiohttp.ClientSession() as s:
+        # Unconfigured -> 409.
+        async with s.get(f"{_u(srv)}/api/secret?path=gateway.gateway_token") as r:
+            assert r.status == 409
+        await s.post(f"{_u(srv)}/api/control/reload", json=_bootstrap_payload())
+        async with s.get(f"{_u(srv)}/api/secret?path=gateway.gateway_token") as r:
+            assert (await r.json())["value"] == "T"
+        # Non-secret leaf is refused.
+        async with s.get(f"{_u(srv)}/api/secret?path=gateway.base_url") as r:
+            assert r.status == 400
+
+
+@pytest.mark.asyncio
 async def test_ws_streams_state_first(server):
     """@req WEB-R50."""
     srv, *_ = server

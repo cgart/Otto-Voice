@@ -33,6 +33,7 @@ CONSOLE_HTML = """<!doctype html>
   .prow label { flex: 1 1 auto; min-width: 0; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .prow input, .prow select { flex: 0 0 130px; min-width: 0; box-sizing: border-box; }
   .prow button { flex: 0 0 auto; padding: 3px 8px; }
+  .prow .eye { background: #334155; border-color: #334155; padding: 3px 7px; }
   #params-section { margin: 0 16px 16px; }
   .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
   .tab { cursor: pointer; padding: 4px 12px; border-radius: 6px; background: #334155; border: 1px solid #334155; font-size: 13px; }
@@ -156,14 +157,36 @@ function renderParamsForTab(){
     else if (p.type==='bool'){ inp=document.createElement('input'); inp.type='checkbox'; }
     else { inp=document.createElement('input'); inp.type=(p.type==='int'||p.type==='float')?'number':'text'; }
     const cur = get(p.path);
-    if (p.type==='bool') inp.checked=!!cur; else if (cur!=null) inp.value=cur;
+    if (p.secret){
+      // Secrets arrive masked ("***"); never prefill that. An empty box
+      // means "leave unchanged"; the eye reveals the real value on demand.
+      inp.type='password'; inp.placeholder='•••• (set to change)';
+    } else if (p.type==='bool'){ inp.checked=!!cur; }
+    else if (cur!=null){ inp.value=cur; }
+    row.appendChild(inp);
+
+    if (p.secret){
+      const eye=document.createElement('button'); eye.className='eye'; eye.textContent='👁'; eye.title='show / hide';
+      eye.onclick = async ()=>{
+        if (inp.type==='password'){
+          if (!inp.dataset.loaded){
+            try { const r=await getJSON('/api/secret?path='+encodeURIComponent(p.path)); inp.value=r.value||''; } catch(e){}
+            inp.dataset.loaded='1';
+          }
+          inp.type='text'; eye.textContent='🙈';
+        } else { inp.type='password'; eye.textContent='👁'; }
+      };
+      row.appendChild(eye);
+    }
+
     const btn=document.createElement('button'); btn.textContent='set';
     btn.onclick = async ()=>{
+      if (p.secret && inp.value===''){ return; }  // empty secret = unchanged
       let v = p.type==='bool'? inp.checked : inp.value;
       if (p.type==='int') v=parseInt(v,10); if (p.type==='float') v=parseFloat(v);
       await postJSON('/api/config',{path:p.path, value:v}); await loadParams();
     };
-    row.appendChild(inp); row.appendChild(btn); box.appendChild(row);
+    row.appendChild(btn); box.appendChild(row);
   }
 }
 

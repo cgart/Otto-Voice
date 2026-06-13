@@ -28,7 +28,7 @@ from ..core.profiles import PROFILES
 from ..core.state import RuntimeState, StateMachine
 from .console import CONSOLE_HTML
 from .logbuffer import SUBSYSTEMS, LogRingBuffer
-from .params import describe_parameters, nest_path, redact
+from .params import SECRET_FIELD_NAMES, describe_parameters, nest_path, redact
 
 log = logging.getLogger(__name__)
 
@@ -76,6 +76,7 @@ class WebAdminServer:
         r.add_get("/api/subsystems", self._get_subsystems)
         r.add_get("/api/parameters", self._get_parameters)
         r.add_get("/api/config", self._get_config)
+        r.add_get("/api/secret", self._get_secret)
         r.add_post("/api/config", self._set_config)
         r.add_get("/api/logs", self._get_logs)
         r.add_post("/api/control/mute", self._ctl_mute)
@@ -147,6 +148,27 @@ class WebAdminServer:
         if cfg is None:
             return web.json_response({"config": None, "configured": False})
         return web.json_response({"config": redact(cfg.model_dump()), "configured": True})
+
+    async def _get_secret(self, request: web.Request) -> web.Response:
+        """Reveal a single secret leaf for the console's eye toggle.
+
+        Restricted to known secret fields (`api_key`, `gateway_token`,
+        `session_key`) so it cannot be used as a generic config-read
+        bypass — `GET /api/config` already returns everything else
+        unredacted. LAN-trust still applies; do not expose 8768 off-LAN.
+        """
+        path = request.query.get("path", "")
+        if not path or path.split(".")[-1] not in SECRET_FIELD_NAMES:
+            return self._bad("path must reference a secret field")
+        cfg = self._config_store.config or self._config_store.load()
+        if cfg is None:
+            return self._bad("server not yet configured", code="UNCONFIGURED", status=409)
+        cursor: Any = cfg.model_dump()
+        for part in path.split("."):
+            if not isinstance(cursor, dict) or part not in cursor:
+                return self._bad("unknown path", code="NOT_FOUND", status=404)
+            cursor = cursor[part]
+        return web.json_response({"path": path, "value": cursor})
 
     async def _set_config(self, request: web.Request) -> web.Response:
         try:
