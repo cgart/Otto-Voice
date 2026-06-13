@@ -49,6 +49,12 @@ CONSOLE_HTML = """<!doctype html>
   .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
   .tab { cursor: pointer; padding: 4px 12px; border-radius: 6px; background: #334155; border: 1px solid #334155; font-size: 13px; }
   .tab.active { background: #2563eb; border-color: #2563eb; }
+  /* Folder-style tabs for the Live controls / Test message box. */
+  .lctabs { display: flex; gap: 4px; align-items: flex-end; margin: -14px -14px 14px; padding: 10px 12px 0; background: #0b1220; border-radius: 10px 10px 0 0; }
+  .lctab { clip-path: polygon(11px 0, calc(100% - 11px) 0, 100% 100%, 0 100%); padding: 8px 22px; background: #1a2336; color: #94a3b8; cursor: pointer; font-size: 13px; user-select: none; }
+  .lctab.active { background: #1e293b; color: #e2e8f0; font-weight: 600; padding-bottom: 11px; }
+  details { margin-top: 10px; }
+  summary { cursor: pointer; color: #cbd5e1; font-size: 13px; margin-bottom: 6px; }
   @media (max-width: 760px) { main { grid-template-columns: 1fr; } #logs { height: 45vh; } }
   #logs { font-family: ui-monospace, monospace; font-size: 12px; height: 50vh; overflow: auto; background: #020617; border-radius: 8px; padding: 8px; }
   .log { white-space: pre-wrap; padding: 1px 0; }
@@ -80,34 +86,33 @@ CONSOLE_HTML = """<!doctype html>
       <small id="status-extra"></small>
     </section>
     <section>
-      <h2>Live controls</h2>
-      <div class="row"><label>Mute</label><input type="checkbox" id="mute"></div>
-      <div class="row"><label>Volume</label><input type="range" id="volume" min="0" max="100"><span id="volume-v"></span></div>
-      <div class="row"><label>Profile</label><select id="profile"></select></div>
-      <div class="row"><label>Output device</label><select id="device"></select></div>
-      <div class="row">
-        <button class="secondary" onclick="ctl('reload',{})">Reload</button>
-        <button class="secondary" onclick="ctl('restart',{})">Restart</button>
+      <div class="lctabs" id="lc-tabs">
+        <div class="lctab active" data-lc="controls" onclick="lcTab('controls')">Live controls</div>
+        <div class="lctab" data-lc="test" onclick="lcTab('test')">Test message</div>
       </div>
-      <div class="row"><button onclick="ctl('test_announcement',{text:'Otto announcement test.'})">Test announcement</button></div>
-    </section>
-    <section>
-      <h2>Test message</h2>
-      <div class="tabs" id="tt-tabs">
-        <div class="tab active" data-tt="msg" onclick="ttTab('msg')">Message</div>
-        <div class="tab" data-tt="fmt" onclick="ttTab('fmt')">Detection format</div>
+      <div id="lc-controls">
+        <div class="row"><label>Mute</label><input type="checkbox" id="mute"></div>
+        <div class="row"><label>Volume</label><input type="range" id="volume" min="0" max="100"><span id="volume-v"></span></div>
+        <div class="row"><label>Profile</label><select id="profile"></select></div>
+        <div class="row"><label>Output device</label><select id="device"></select></div>
+        <div class="row">
+          <button class="secondary" onclick="ctl('reload',{})">Reload</button>
+          <button class="secondary" onclick="ctl('restart',{})">Restart</button>
+        </div>
+        <div class="row"><button onclick="ctl('test_announcement',{text:'Otto announcement test.'})">Test announcement</button></div>
       </div>
-      <div id="tt-msg">
+      <div id="lc-test" style="display:none">
         <div class="row">
           <input id="testmsg" placeholder="Type a message…" style="flex:1">
           <button onclick="sendTest()">Send turn</button>
         </div>
         <small>Injected as if speech detection produced it — runs the full state machine (wake/capture/AU bypassed).</small>
         <div id="tt-result"></div>
-      </div>
-      <div id="tt-fmt" style="display:none">
-        <small>Detection-format JSON the analyzer returns. <code>[text]</code> is replaced by your message; edit only to change tone, directedness, speaker, etc.</small>
-        <textarea id="tt-template" rows="11" spellcheck="false"></textarea>
+        <details>
+          <summary>Detection format</summary>
+          <small>JSON the analyzer returns; <code>[text]</code> is replaced by your message. Edit only to change tone, directedness, speaker, etc.</small>
+          <textarea id="tt-template" rows="10" spellcheck="false"></textarea>
+        </details>
       </div>
     </section>
   </div>
@@ -142,10 +147,10 @@ async function postJSON(u, b){ const r = await fetch(u,{method:'POST',headers:{'
 
 function ctl(name, body){ return postJSON('/api/control/'+name, body).then(loadState); }
 
-function ttTab(which){
-  document.querySelectorAll('#tt-tabs .tab').forEach(t=>t.classList.toggle('active', t.dataset.tt===which));
-  $('tt-msg').style.display = which==='msg' ? '' : 'none';
-  $('tt-fmt').style.display = which==='fmt' ? '' : 'none';
+function lcTab(which){
+  document.querySelectorAll('#lc-tabs .lctab').forEach(t=>t.classList.toggle('active', t.dataset.lc===which));
+  $('lc-controls').style.display = which==='controls' ? '' : 'none';
+  $('lc-test').style.display = which==='test' ? '' : 'none';
 }
 async function loadTestTemplate(){
   try { const r = await getJSON('/api/test_template'); $('tt-template').value = r.template; } catch(e){}
