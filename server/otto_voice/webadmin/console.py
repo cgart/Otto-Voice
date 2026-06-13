@@ -28,7 +28,13 @@ CONSOLE_HTML = """<!doctype html>
   input, select, button { font: inherit; background: #0f172a; color: inherit; border: 1px solid #334155; border-radius: 6px; padding: 4px 8px; }
   button { cursor: pointer; background: #2563eb; border-color: #2563eb; }
   button.secondary { background: #334155; border-color: #334155; }
-  #params { max-height: 320px; overflow:auto; }
+  #params { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 2px 18px; }
+  .prow { display: flex; align-items: center; gap: 8px; margin: 3px 0; }
+  .prow label { flex: 1 1 auto; min-width: 0; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .prow input, .prow select { flex: 0 0 120px; min-width: 0; box-sizing: border-box; }
+  .prow button { flex: 0 0 auto; padding: 3px 8px; }
+  #params-section { margin: 0 16px 16px; }
+  @media (max-width: 760px) { main { grid-template-columns: 1fr; } #logs { height: 45vh; } }
   #logs { font-family: ui-monospace, monospace; font-size: 12px; height: 60vh; overflow: auto; background: #020617; border-radius: 8px; padding: 8px; }
   .log { white-space: pre-wrap; padding: 1px 0; }
   .lvl-WARNING { color: #fbbf24; } .lvl-ERROR, .lvl-CRITICAL { color: #f87171; } .lvl-DEBUG { color: #64748b; }
@@ -61,10 +67,6 @@ CONSOLE_HTML = """<!doctype html>
       </div>
       <div class="row"><button onclick="ctl('test_announcement',{text:'Otto announcement test.'})">Test announcement</button></div>
     </section>
-    <section>
-      <h2>Parameters</h2>
-      <div id="params"></div>
-    </section>
   </div>
   <section>
     <h2>Subsystem logs</h2>
@@ -83,6 +85,10 @@ CONSOLE_HTML = """<!doctype html>
     <div id="logs"></div>
   </section>
 </main>
+<section id="params-section">
+  <h2>Parameters <small>— change any value and press “set”; changes are saved and survive a restart</small></h2>
+  <div id="params"></div>
+</section>
 <script>
 const $ = (id) => document.getElementById(id);
 let cursor = 0;
@@ -113,8 +119,8 @@ async function loadParams(){
   const get = (p) => p.split('.').reduce((o,k)=> (o||{})[k], config);
   $('params').innerHTML = '';
   for (const p of parameters){
-    const row = document.createElement('div'); row.className='row';
-    const lab = document.createElement('label'); lab.textContent = p.path; row.appendChild(lab);
+    const row = document.createElement('div'); row.className='prow';
+    const lab = document.createElement('label'); lab.textContent = p.path; lab.title = p.path; row.appendChild(lab);
     let inp;
     if (p.type==='enum'){ inp=document.createElement('select'); inp.innerHTML=p.options.map(o=>`<option>${o}</option>`).join(''); }
     else if (p.type==='bool'){ inp=document.createElement('input'); inp.type='checkbox'; }
