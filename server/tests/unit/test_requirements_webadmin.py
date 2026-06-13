@@ -208,7 +208,7 @@ def test_describe_types_constraints_defaults():
 
 def test_secret_names_and_redaction():
     """@req WEB-R32."""
-    assert SECRET_FIELD_NAMES == frozenset({"api_key", "gateway_token", "session_key"})
+    assert SECRET_FIELD_NAMES == frozenset({"api_key", "gateway_token"})
     out = redact({"api_key": "K", "gateway_token": "", "n": 1})
     assert out == {"api_key": "***", "gateway_token": "", "n": 1}
 
@@ -216,6 +216,14 @@ def test_secret_names_and_redaction():
 def test_nest_path():
     """@req WEB-R33."""
     assert nest_path("a.b", 1) == {"a": {"b": 1}}
+
+
+def test_param_metadata_help_and_provider():
+    """@req WEB-R34."""
+    params = {p["path"]: p for p in describe_parameters(RuntimeConfig)}
+    assert all(p.get("help") for p in params.values())
+    assert params["gateway.message_channel"]["provider"] == "openclaw"
+    assert "provider" not in params["gateway.session_key"]
 
 
 # ---------------------------------------------------------------------------

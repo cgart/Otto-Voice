@@ -20,7 +20,9 @@ CONSOLE_HTML = """<!doctype html>
   header { padding: 12px 20px; background: #1e293b; display: flex; align-items: center; gap: 16px; }
   header h1 { font-size: 18px; margin: 0; }
   #state-pill { font-size: 13px; padding: 3px 10px; border-radius: 999px; background: #334155; }
-  main { display: grid; grid-template-columns: 520px 1fr; gap: 16px; padding: 16px; }
+  main { display: grid; grid-template-columns: 520px 1fr; gap: 16px; padding: 16px; align-items: stretch; }
+  .leftcol { display: flex; flex-direction: column; gap: 24px; }
+  .leftcol > section:last-child { flex: 1 1 auto; }
   section { background: #1e293b; border-radius: 10px; padding: 14px; }
   h2 { font-size: 14px; text-transform: uppercase; letter-spacing: .05em; color: #94a3b8; margin: 0 0 10px; }
   .row { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
@@ -28,12 +30,18 @@ CONSOLE_HTML = """<!doctype html>
   input, select, button { font: inherit; background: #0f172a; color: inherit; border: 1px solid #334155; border-radius: 6px; padding: 4px 8px; }
   button { cursor: pointer; background: #2563eb; border-color: #2563eb; }
   button.secondary { background: #334155; border-color: #334155; }
-  #params { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 2px 18px; }
-  .prow { display: flex; align-items: center; gap: 8px; margin: 3px 0; }
-  .prow label { flex: 1 1 auto; min-width: 0; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .prow input, .prow select { flex: 0 0 130px; min-width: 0; box-sizing: border-box; }
-  .prow button { flex: 0 0 auto; padding: 3px 8px; }
-  .prow .eye { background: #334155; border-color: #334155; padding: 3px 7px; }
+  #params { display: grid; grid-template-columns: repeat(auto-fill, minmax(460px, 1fr)); gap: 16px 28px; align-content: start; }
+  .prow { display: flex; flex-direction: column; gap: 5px; }
+  .pname { display: flex; align-items: center; gap: 6px; }
+  .plabel { font-size: 13px; color: #cbd5e1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .prov { flex: 0 0 auto; font-size: 10px; text-transform: uppercase; letter-spacing: .03em; padding: 1px 6px; border-radius: 4px; color: #fff; }
+  .prov.openclaw { background: #7c3aed; }
+  .prov.hermes { background: #0891b2; }
+  .help { flex: 0 0 auto; cursor: help; width: 16px; height: 16px; line-height: 16px; text-align: center; border-radius: 50%; background: #334155; font-size: 11px; color: #cbd5e1; }
+  .pctl { display: flex; align-items: center; gap: 8px; }
+  .pctl input, .pctl select { flex: 1 1 auto; min-width: 0; box-sizing: border-box; }
+  .pctl button { flex: 0 0 auto; padding: 4px 10px; }
+  .pctl .eye { background: #334155; border-color: #334155; padding: 4px 8px; }
   #params-section { margin: 0 16px 16px; }
   .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
   .tab { cursor: pointer; padding: 4px 12px; border-radius: 6px; background: #334155; border: 1px solid #334155; font-size: 13px; }
@@ -45,6 +53,14 @@ CONSOLE_HTML = """<!doctype html>
   .sub { color: #38bdf8; }
   .toolbar { display:flex; gap:8px; margin-bottom:8px; flex-wrap: wrap; }
   small { color:#94a3b8; }
+  #status .srow { display: flex; align-items: center; gap: 8px; margin: 5px 0; font-size: 13px; }
+  #status .dot { width: 9px; height: 9px; border-radius: 50%; flex: 0 0 auto; background: #64748b; }
+  #status .dot.ok { background: #22c55e; }
+  #status .dot.bad { background: #ef4444; }
+  #status .dot.warn { background: #fbbf24; }
+  #status .slabel { flex: 0 0 165px; color: #94a3b8; }
+  #status .sval { min-width: 0; color: #e2e8f0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #status-extra { display: block; margin-top: 10px; line-height: 1.6; }
 </style>
 </head>
 <body>
@@ -54,7 +70,12 @@ CONSOLE_HTML = """<!doctype html>
   <small id="uptime"></small>
 </header>
 <main>
-  <div>
+  <div class="leftcol">
+    <section>
+      <h2>Status</h2>
+      <div id="status"></div>
+      <small id="status-extra"></small>
+    </section>
     <section>
       <h2>Live controls</h2>
       <div class="row"><label>Mute</label><input type="checkbox" id="mute"></div>
@@ -114,6 +135,49 @@ function renderState(s){
   if (s.output_device && !devs.includes(s.output_device)) devs.push(s.output_device);
   dev.innerHTML = devs.map(d=>`<option ${d===s.output_device?'selected':''}>${d}</option>`).join('');
   $('profile').value = s.volume_profile;
+  renderStatus(s);
+}
+
+function statusItems(s){
+  const st = (s.state||'').toUpperCase();
+  const capturing = st==='WAKE_HIT' || st==='CAPTURING';
+  const inTurn = capturing || st==='PROCESSING' || st==='RESPONDING';
+  const castFound = !!s.output_device && (s.discovered_devices||[]).includes(s.output_device);
+  const items = [
+    {label:'State machine', val:(s.state||'?')+(s.degraded?' (degraded)':''),
+     cls:(st==='ERROR'||st==='UNCONFIGURED')?'bad':(inTurn?'warn':'ok')},
+  ];
+  if ('ha_connected' in s) items.push({label:'Home Assistant', val:s.ha_connected?'connected':'disconnected', cls:s.ha_connected?'ok':'bad'});
+  items.push({label:'Microphone (satellite)', val:s.satellite_connected?'streaming':'offline', cls:s.satellite_connected?'ok':'bad'});
+  items.push({label:'Audio capture', val:capturing?'capturing':'idle', cls:capturing?'warn':''});
+  // Prefer the server's reachability signal (from cast discovery); fall
+  // back to membership in the discovered list when it is absent.
+  const available = ('cast_available' in s) ? s.cast_available : castFound;
+  let castVal, castCls;
+  if (!s.output_device){ castVal='none selected'; castCls=''; }
+  else if (available){ castVal=s.output_device+' — available'; castCls='ok'; }
+  else { castVal=s.output_device+' — unavailable'; castCls='bad'; }
+  items.push({label:'Cast device', val:castVal, cls:castCls});
+  items.push({label:'Configured', val:s.configured?'yes':'no', cls:s.configured?'ok':'bad'});
+  items.push({label:'Muted', val:s.muted?'yes':'no', cls:s.muted?'warn':'ok'});
+  return items;
+}
+
+function renderStatus(s){
+  const box=$('status'); box.innerHTML='';
+  for (const it of statusItems(s)){
+    const row=document.createElement('div'); row.className='srow';
+    const dot=document.createElement('span'); dot.className='dot'+(it.cls?(' '+it.cls):'');
+    const lab=document.createElement('span'); lab.className='slabel'; lab.textContent=it.label;
+    const val=document.createElement('span'); val.className='sval'; val.textContent=it.val; val.title=it.val;
+    row.appendChild(dot); row.appendChild(lab); row.appendChild(val); box.appendChild(row);
+  }
+  const b=s.selected_backends||{};
+  $('status-extra').textContent =
+    'AU: '+(b.audio_understanding||'—')+' · TTS: '+(b.tts||'—')+
+    ' · profile: '+(s.volume_profile||'—')+' · vol '+(s.volume??'—')+
+    ' · cast scan: '+((s.discovered_devices||[]).length)+' found'+
+    ' · conv depth '+(s.conversation_depth??0)+' · up '+(s.uptime_seconds??0)+'s';
 }
 
 async function loadState(){ renderState(await getJSON('/api/state')); }
@@ -151,7 +215,12 @@ function renderParamsForTab(){
     // Drop the leading "<subsystem>." from the displayed name; the full
     // dotted path is kept for the API call and the hover tooltip.
     const shortName = p.path.substring(p.path.indexOf('.') + 1);
-    const lab = document.createElement('label'); lab.textContent = shortName; lab.title = p.path; row.appendChild(lab);
+    const name = document.createElement('div'); name.className = 'pname';
+    const lab = document.createElement('span'); lab.className = 'plabel'; lab.textContent = shortName; lab.title = p.path; name.appendChild(lab);
+    if (p.provider){ const chip=document.createElement('span'); chip.className='prov '+p.provider; chip.textContent=p.provider; chip.title='Only used by the '+p.provider+' gateway'; name.appendChild(chip); }
+    if (p.help){ const q=document.createElement('span'); q.className='help'; q.textContent='?'; q.title=p.help; name.appendChild(q); }
+    row.appendChild(name);
+    const ctl = document.createElement('div'); ctl.className = 'pctl';
     let inp;
     if (p.type==='enum'){ inp=document.createElement('select'); inp.innerHTML=p.options.map(o=>`<option>${o}</option>`).join(''); }
     else if (p.type==='bool'){ inp=document.createElement('input'); inp.type='checkbox'; }
@@ -163,7 +232,7 @@ function renderParamsForTab(){
       inp.type='password'; inp.placeholder='•••• (set to change)';
     } else if (p.type==='bool'){ inp.checked=!!cur; }
     else if (cur!=null){ inp.value=cur; }
-    row.appendChild(inp);
+    ctl.appendChild(inp);
 
     if (p.secret){
       const eye=document.createElement('button'); eye.className='eye'; eye.textContent='👁'; eye.title='show / hide';
@@ -176,7 +245,7 @@ function renderParamsForTab(){
           inp.type='text'; eye.textContent='🙈';
         } else { inp.type='password'; eye.textContent='👁'; }
       };
-      row.appendChild(eye);
+      ctl.appendChild(eye);
     }
 
     const btn=document.createElement('button'); btn.textContent='set';
@@ -186,7 +255,7 @@ function renderParamsForTab(){
       if (p.type==='int') v=parseInt(v,10); if (p.type==='float') v=parseFloat(v);
       await postJSON('/api/config',{path:p.path, value:v}); await loadParams();
     };
-    row.appendChild(btn); box.appendChild(row);
+    ctl.appendChild(btn); row.appendChild(ctl); box.appendChild(row);
   }
 }
 

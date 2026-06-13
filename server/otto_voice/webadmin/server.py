@@ -51,6 +51,7 @@ class WebAdminServer:
         on_restart: RestartHandler,
         on_test_announcement: TestAnnouncementHandler,
         on_test_turn: TestTurnHandler | None = None,
+        extra_status: Callable[[], dict[str, Any]] | None = None,
         poll_interval: float = 1.0,
     ) -> None:
         self._host = host
@@ -62,6 +63,7 @@ class WebAdminServer:
         self._on_restart = on_restart
         self._on_test = on_test_announcement
         self._on_test_turn = on_test_turn
+        self._extra_status = extra_status
         self._poll_interval = poll_interval
         self._app = self._build_app()
         self._runner: web.AppRunner | None = None
@@ -134,8 +136,16 @@ class WebAdminServer:
     async def _health(self, _: web.Request) -> web.Response:
         return web.json_response({"status": "ok"})
 
+    def _state_payload(self) -> dict[str, Any]:
+        """State snapshot merged with any injected extra status (e.g.
+        `ha_connected`) so the console's status panel has one source."""
+        payload = self._state.snapshot().as_json()
+        if self._extra_status is not None:
+            payload.update(self._extra_status())
+        return payload
+
     async def _get_state(self, _: web.Request) -> web.Response:
-        return web.json_response(self._state.snapshot().as_json())
+        return web.json_response(self._state_payload())
 
     async def _get_subsystems(self, _: web.Request) -> web.Response:
         return web.json_response({"subsystems": list(SUBSYSTEMS)})
@@ -152,8 +162,8 @@ class WebAdminServer:
     async def _get_secret(self, request: web.Request) -> web.Response:
         """Reveal a single secret leaf for the console's eye toggle.
 
-        Restricted to known secret fields (`api_key`, `gateway_token`,
-        `session_key`) so it cannot be used as a generic config-read
+        Restricted to known credential fields (`api_key`,
+        `gateway_token`) so it cannot be used as a generic config-read
         bypass — `GET /api/config` already returns everything else
         unredacted. LAN-trust still applies; do not expose 8768 off-LAN.
         """
@@ -311,7 +321,7 @@ class WebAdminServer:
         ws = web.WebSocketResponse(heartbeat=20.0)
         await ws.prepare(request)
         cursor = self._logs.last_seq()
-        ok = await self._send(ws, {"type": "state", "payload": self._state.snapshot().as_json()})
+        ok = await self._send(ws, {"type": "state", "payload": self._state_payload()})
         while ok and not ws.closed:
             await asyncio.sleep(self._poll_interval)
             entries = self._logs.since(cursor)
@@ -319,9 +329,7 @@ class WebAdminServer:
                 cursor = entries[-1]["seq"]
                 ok = await self._send(ws, {"type": "logs", "payload": entries})
             if ok:
-                ok = await self._send(
-                    ws, {"type": "state", "payload": self._state.snapshot().as_json()}
-                )
+                ok = await self._send(ws, {"type": "state", "payload": self._state_payload()})
         return ws
 
     @staticmethod

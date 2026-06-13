@@ -237,7 +237,8 @@ of cast devices working on the LAN — see `docs/deployment.md`.
 
 ### 4.4 Gateway connector (OpenClaw / Hermes)
 
-- Interface: `async def submit_voice_event(session_key, voice_event, *, budget_ms=12000) -> GatewayReply`
+- Interface: `async def submit_voice_event(session_key, voice_event, *, budget_ms=None) -> GatewayReply`
+  (a `None` budget uses the configured `gateway.timeout_ms`, default 12000 ms)
   where `GatewayReply(text: str, conversation_continue: bool)`.
 - HTTP `POST {base_url}/v1/chat/completions` for either provider.
 - The active provider is selected by `gateway.gateway_provider`:
@@ -343,6 +344,7 @@ Current implementation defaults that materially affect live behavior:
 - `audio.max_utterance_seconds = 10`
 - `audio.prebuffer_seconds = 2.5`
 - `playback.cooldown_seconds = 2.0`
+- `gateway.timeout_ms = 12000` (per-call agent-reply budget)
 - `conversation.enabled = true`
 - `conversation.max_consecutive_turns = 8`
 - ESPHome bridge mode re-arms ambient streaming after connect, turn

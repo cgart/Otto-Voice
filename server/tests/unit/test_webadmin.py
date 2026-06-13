@@ -118,7 +118,34 @@ async def test_health_and_state(web):
         async with s.get(f"{_url(server)}/api/health") as r:
             assert (await r.json()) == {"status": "ok"}
         async with s.get(f"{_url(server)}/api/state") as r:
-            assert (await r.json())["state"] == "UNCONFIGURED"
+            payload = await r.json()
+            assert payload["state"] == "UNCONFIGURED"
+            # No extra_status provider in this fixture -> no merged keys.
+            assert "ha_connected" not in payload
+
+
+@pytest.mark.asyncio
+async def test_state_merges_extra_status(tmp_path, free_tcp_port):
+    """/api/state merges the injected extra_status (e.g. ha_connected)."""
+    state = StateMachine()
+    server = WebAdminServer(
+        host="127.0.0.1",
+        port=free_tcp_port(),
+        state=state,
+        config_store=ConfigStore(tmp_path / "r.json"),
+        log_buffer=LogRingBuffer(),
+        on_reload=lambda _c: asyncio.sleep(0),
+        on_restart=lambda: asyncio.sleep(0),
+        on_test_announcement=lambda _t: asyncio.sleep(0),
+        extra_status=lambda: {"ha_connected": True},
+    )
+    await server.start()
+    try:
+        async with aiohttp.ClientSession() as s:
+            async with s.get(f"http://127.0.0.1:{server._port}/api/state") as r:  # type: ignore[attr-defined]
+                assert (await r.json())["ha_connected"] is True
+    finally:
+        await server.stop()
 
 
 @pytest.mark.asyncio

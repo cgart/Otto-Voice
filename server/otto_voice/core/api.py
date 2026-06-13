@@ -81,6 +81,16 @@ class ControlApi:
         if self._runner:
             await self._runner.cleanup()
 
+    @property
+    def is_ha_connected(self) -> bool:
+        """True while at least one client holds the `/events` WebSocket.
+
+        Home Assistant keeps a long-lived `/events` connection open via
+        its coordinator, so a live client is a good proxy for "HA is
+        connected". Surfaced to the Control Web Console status panel.
+        """
+        return len(self._ws_clients) > 0
+
     # ---- helpers --------------------------------------------------------
 
     def _require_configured(self) -> web.Response | None:

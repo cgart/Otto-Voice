@@ -31,6 +31,11 @@ class GatewayConfig(BaseModel):
     agent_target: str = "openclaw/default"
     message_channel: str | None = "telegram"
     backend_model_override: str | None = None
+    # Per-call budget for the agent reply. The agent (LLM) leg is the
+    # slowest part of a turn — context recall + generation — so this is
+    # generous and tunable. A turn is aborted (GatewayTimeout) if the
+    # gateway does not reply within it.
+    timeout_ms: int = Field(12000, ge=1000, le=120000)
 
 
 class GeminiAuConfig(BaseModel):

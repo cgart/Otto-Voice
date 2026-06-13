@@ -53,7 +53,19 @@ Returns `200 {"status": "ok"}`.
 
 ### `GET /api/state`
 Returns the runtime snapshot (same shape as Control API `GET /state`,
-see `docs/state-machine.md §Snapshot`).
+see `docs/state-machine.md §Snapshot`), merged with a few console-only
+status fields:
+- `ha_connected` — whether Home Assistant currently holds the control
+  API's `/events` WebSocket.
+- `cast_available` — whether the selected output device appeared in the
+  most recent cast-discovery scan. Otto already polls the LAN for cast
+  devices on an interval (`_discover_loop` → `pychromecast`), so this
+  reuses that ongoing probe as a reachability signal rather than opening
+  a separate per-device connection.
+
+The console's left-pane **status panel** renders these alongside the
+state machine status, satellite/microphone, audio-capture activity,
+configured/degraded, and mute.
 
 ### `GET /api/subsystems`
 Returns `{"subsystems": ["audio_processing", "ingest", …]}`.
@@ -66,18 +78,26 @@ parameter, derived from the Pydantic model:
   "parameters": [
     {"path": "tts.backend", "type": "enum",
      "options": ["elevenlabs", "gemini", "piper"], "default": "elevenlabs",
-     "optional": false, "secret": false},
-    {"path": "audio.max_utterance_seconds", "type": "int",
-     "minimum": 5, "maximum": 60, "default": 10,
-     "optional": false, "secret": false},
+     "optional": false, "secret": false,
+     "help": "Text-to-speech backend for the spoken reply: …"},
+    {"path": "gateway.message_channel", "type": "str", "optional": true,
+     "secret": false, "default": "telegram", "provider": "openclaw",
+     "help": "Channel-context label sent to OpenClaw … Hermes ignores it."},
     {"path": "gateway.gateway_token", "type": "str",
-     "optional": false, "secret": true}
+     "optional": false, "secret": true,
+     "help": "Bearer token authenticating the voice server … Secret."}
   ]
 }
 ```
 `type` is one of `enum` / `int` / `float` / `str` / `bool`. Numeric
 bounds appear as `minimum` / `maximum` / `exclusive_minimum` /
-`exclusive_maximum` when the field defines them.
+`exclusive_maximum` when the field defines them. Every parameter carries
+a `help` string (shown as a `?` hover tooltip in the console). A
+`provider` field (`"openclaw"` / `"hermes"`) appears **only** on
+settings specific to one gateway provider — the console highlights these
+so an operator can tell, at a glance, which apply to their selected
+`gateway.gateway_provider`; settings used by both carry no `provider`
+key.
 
 ### `GET /api/config`
 Returns the persisted effective config with secrets masked:
@@ -86,14 +106,14 @@ Returns the persisted effective config with secrets masked:
   "configured": true }
 ```
 Returns `{"config": null, "configured": false}` when nothing is
-persisted yet. Secret slots (`api_key`, `gateway_token`,
-`session_key`) are masked to `"***"` when set, left empty when unset.
+persisted yet. Secret slots (`api_key`, `gateway_token`) are masked to
+`"***"` when set, left empty when unset. `session_key` is a routing key,
+not a credential, so it is shown normally.
 
 ### `GET /api/secret`
 Reveals one secret value on demand (the console's per-field "eye"
 toggle), since `GET /api/config` masks secrets. Query parameter `path`
-must reference a secret leaf (`api_key`, `gateway_token`,
-`session_key`):
+must reference a secret leaf (`api_key`, `gateway_token`):
 ```json
 { "path": "gateway.gateway_token", "value": "the-real-token" }
 ```

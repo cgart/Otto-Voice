@@ -119,12 +119,20 @@ Companion document: `docs/contracts/control-web-console.md`.
   `Field(...)` constraints shall surface as `minimum` / `maximum` /
   `exclusive_minimum` / `exclusive_maximum`, and a `default` shall be
   included when the field defines one.
-- **WEB-R32** `SECRET_FIELD_NAMES` shall be `{api_key, gateway_token,
-  session_key}`. `redact(value)` shall deep-copy `value`, masking any
-  dict key in that set whose value is truthy while leaving empty/unset
-  secrets and all non-secret values intact.
+- **WEB-R32** `SECRET_FIELD_NAMES` shall be `{api_key, gateway_token}`
+  (credentials only — `session_key` is a session *routing* key, not a
+  credential, and is shown normally). `redact(value)` shall deep-copy
+  `value`, masking any dict key in that set whose value is truthy while
+  leaving empty/unset secrets and all non-secret values intact.
 - **WEB-R33** `nest_path(path, value)` shall convert a dotted `path`
   plus `value` into the equivalent nested dict.
+- **WEB-R34** `describe_parameters` shall attach operator metadata from
+  `PARAM_META` to each descriptor whose path is registered: a `help`
+  string describing what the setting configures, and a `provider`
+  (`"openclaw"` / `"hermes"`) **only** when the setting affects a single
+  gateway provider. Settings used by both providers shall carry no
+  `provider` key. The console renders `help` as a hover `?` tooltip and
+  `provider` as a per-setting highlight.
 
 ### HTTP server (`server.py`)
 
@@ -137,8 +145,13 @@ Companion document: `docs/contracts/control-web-console.md`.
 - **WEB-R41** `GET /` shall serve the bundled single-page console as
   `text/html`.
 - **WEB-R42** `GET /api/health` shall return `200 {"status":"ok"}`.
-- **WEB-R43** `GET /api/state` shall return the
-  `StateMachine.snapshot().as_json()` shape (CORE-R25).
+- **WEB-R43** `GET /api/state` (and the websocket `state` frames) shall
+  return the `StateMachine.snapshot().as_json()` shape (CORE-R25),
+  merged with any fields from an injected `extra_status` callable —
+  used to surface `ha_connected` (whether the control API holds a live
+  `/events` client) and `cast_available` (whether the selected output
+  device appeared in the most recent cast-discovery scan). The console's
+  status panel reads these.
 - **WEB-R44** `GET /api/subsystems` shall return
   `{"subsystems": [...]}` (WEB-R12).
 - **WEB-R45** `GET /api/parameters` shall return

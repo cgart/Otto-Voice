@@ -59,9 +59,14 @@ def test_describe_optional_scalar_and_secret_flags():
 
 
 def test_secret_field_names_are_the_documented_set():
-    assert SECRET_FIELD_NAMES == frozenset(
-        {"api_key", "gateway_token", "session_key"}
-    )
+    # session_key is a routing key, not a credential, so it is NOT secret.
+    assert SECRET_FIELD_NAMES == frozenset({"api_key", "gateway_token"})
+
+
+def test_session_key_is_not_secret():
+    params = _by_path(describe_parameters(RuntimeConfig))
+    assert params["gateway.session_key"]["secret"] is False
+    assert params["gateway.gateway_token"]["secret"] is True
 
 
 class _Weird(BaseModel):
@@ -97,19 +102,44 @@ def test_redact_masks_secrets_recursively_in_dicts_and_lists():
     data = {
         "api_key": "secret",          # secret + truthy -> masked
         "gateway_token": "",          # secret + falsy -> kept
-        "nested": {"session_key": "S"},
+        "nested": {"gateway_token": "S"},
+        "session_key": "telegram:1",  # NOT a secret -> passthrough
         "list": [{"api_key": "L"}, "plain"],
         "n": 5,                        # non-secret scalar passthrough
     }
     out = redact(data)
     assert out["api_key"] == "***"
     assert out["gateway_token"] == ""
-    assert out["nested"]["session_key"] == "***"
+    assert out["nested"]["gateway_token"] == "***"
+    assert out["session_key"] == "telegram:1"
     assert out["list"][0]["api_key"] == "***"
     assert out["list"][1] == "plain"
     assert out["n"] == 5
     # Original is untouched (deep copy).
     assert data["api_key"] == "secret"
+
+
+def test_every_parameter_has_help_text():
+    params = describe_parameters(RuntimeConfig)
+    assert params, "expected parameters"
+    for p in params:
+        assert p.get("help"), p["path"]
+
+
+def test_openclaw_specific_params_are_flagged_others_are_not():
+    params = _by_path(describe_parameters(RuntimeConfig))
+    # OpenClaw-only settings carry a provider tag.
+    for path in ("gateway.agent_target", "gateway.message_channel", "gateway.backend_model_override"):
+        assert params[path]["provider"] == "openclaw", path
+    # Settings used by both providers carry no provider key (no highlight).
+    for path in ("gateway.session_key", "gateway.base_url", "gateway.gateway_provider"):
+        assert "provider" not in params[path], path
+
+
+def test_metadata_only_attaches_to_known_paths():
+    """Models without PARAM_META entries get no help/provider keys."""
+    params = _by_path(describe_parameters(_Weird))
+    assert "help" not in params["raw"] and "provider" not in params["raw"]
 
 
 def test_nest_path_builds_nested_dict():

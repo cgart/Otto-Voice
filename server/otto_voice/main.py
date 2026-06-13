@@ -108,6 +108,7 @@ class App:
             on_restart=self._on_restart,
             on_test_announcement=self._on_test_announcement,
             on_test_turn=self._on_test_turn,
+            extra_status=self._extra_status,
         )
 
         async def _frame(sat_id: str, pcm16: bytes) -> None:
@@ -161,6 +162,7 @@ class App:
             backend_model_override=cfg.gateway.backend_model_override,
             conversation_enabled=cfg.conversation.enabled,
             gateway_provider=cfg.gateway.gateway_provider,
+            timeout_ms=cfg.gateway.timeout_ms,
         )
 
         def wake_factory(satellite_id: str) -> WakeWordEngine:
@@ -230,6 +232,25 @@ class App:
             except Exception as e:  # CancelledError is BaseException — not caught
                 logging.getLogger(__name__).warning("cast discovery failed: %s", e)
             await asyncio.sleep(self.discover_interval_seconds)
+
+    def _extra_status(self) -> dict:
+        """Extra status fields merged into the Control Web Console state
+        payload.
+
+        - `ha_connected`: whether the control API currently holds a live
+          `/events` client (Home Assistant's coordinator).
+        - `cast_available`: whether the selected output device appeared in
+          the most recent cast-discovery scan (`_discover_loop`, every
+          `discover_interval_seconds`). This reuses the ongoing
+          pychromecast discovery as a reachability signal — no extra
+          per-device probe.
+        """
+        snap = self.state.snapshot()
+        device = snap.output_device
+        return {
+            "ha_connected": self.api.is_ha_connected,
+            "cast_available": bool(device) and device in snap.discovered_devices,
+        }
 
     async def _on_test_announcement(self, text: str) -> None:
         if self._orch is None:
