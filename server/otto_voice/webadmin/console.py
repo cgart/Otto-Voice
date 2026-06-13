@@ -20,7 +20,9 @@ CONSOLE_HTML = """<!doctype html>
   header { padding: 12px 20px; background: #1e293b; display: flex; align-items: center; gap: 16px; }
   header h1 { font-size: 18px; margin: 0; }
   #state-pill { font-size: 13px; padding: 3px 10px; border-radius: 999px; background: #334155; }
-  main { display: grid; grid-template-columns: 520px 1fr; gap: 16px; padding: 16px; }
+  main { display: grid; grid-template-columns: 520px 1fr; gap: 16px; padding: 16px; align-items: stretch; }
+  .leftcol { display: flex; flex-direction: column; gap: 16px; }
+  .leftcol > section:last-child { flex: 1 1 auto; }
   section { background: #1e293b; border-radius: 10px; padding: 14px; }
   h2 { font-size: 14px; text-transform: uppercase; letter-spacing: .05em; color: #94a3b8; margin: 0 0 10px; }
   .row { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
@@ -68,7 +70,7 @@ CONSOLE_HTML = """<!doctype html>
   <small id="uptime"></small>
 </header>
 <main>
-  <div>
+  <div class="leftcol">
     <section>
       <h2>Status</h2>
       <div id="status"></div>
