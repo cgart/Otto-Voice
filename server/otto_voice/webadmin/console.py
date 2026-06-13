@@ -30,7 +30,12 @@ CONSOLE_HTML = """<!doctype html>
   button.secondary { background: #334155; border-color: #334155; }
   #params { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 2px 18px; }
   .prow { display: flex; align-items: center; gap: 8px; margin: 3px 0; }
-  .prow label { flex: 1 1 auto; min-width: 0; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pname { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 6px; }
+  .plabel { min-width: 0; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .prov { flex: 0 0 auto; font-size: 10px; text-transform: uppercase; letter-spacing: .03em; padding: 1px 6px; border-radius: 4px; color: #fff; }
+  .prov.openclaw { background: #7c3aed; }
+  .prov.hermes { background: #0891b2; }
+  .help { flex: 0 0 auto; cursor: help; width: 16px; height: 16px; line-height: 16px; text-align: center; border-radius: 50%; background: #334155; font-size: 11px; color: #cbd5e1; }
   .prow input, .prow select { flex: 0 0 130px; min-width: 0; box-sizing: border-box; }
   .prow button { flex: 0 0 auto; padding: 3px 8px; }
   .prow .eye { background: #334155; border-color: #334155; padding: 3px 7px; }
@@ -151,7 +156,11 @@ function renderParamsForTab(){
     // Drop the leading "<subsystem>." from the displayed name; the full
     // dotted path is kept for the API call and the hover tooltip.
     const shortName = p.path.substring(p.path.indexOf('.') + 1);
-    const lab = document.createElement('label'); lab.textContent = shortName; lab.title = p.path; row.appendChild(lab);
+    const name = document.createElement('div'); name.className = 'pname';
+    const lab = document.createElement('span'); lab.className = 'plabel'; lab.textContent = shortName; lab.title = p.path; name.appendChild(lab);
+    if (p.provider){ const chip=document.createElement('span'); chip.className='prov '+p.provider; chip.textContent=p.provider; chip.title='Only used by the '+p.provider+' gateway'; name.appendChild(chip); }
+    if (p.help){ const q=document.createElement('span'); q.className='help'; q.textContent='?'; q.title=p.help; name.appendChild(q); }
+    row.appendChild(name);
     let inp;
     if (p.type==='enum'){ inp=document.createElement('select'); inp.innerHTML=p.options.map(o=>`<option>${o}</option>`).join(''); }
     else if (p.type==='bool'){ inp=document.createElement('input'); inp.type='checkbox'; }

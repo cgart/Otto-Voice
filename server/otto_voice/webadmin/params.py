@@ -41,6 +41,112 @@ _CONSTRAINTS: tuple[tuple[str, str], ...] = (
     ("lt", "exclusive_maximum"),
 )
 
+# Per-parameter operator metadata, keyed by dotted RuntimeConfig path:
+#   help     — what the setting configures (shown as a "?" tooltip)
+#   provider — "openclaw" / "hermes" when the setting only affects that
+#              gateway provider, else None (used by both → no highlight).
+# Kept here (the console's consumer) rather than in core.config so the
+# operator-facing copy lives next to the UI that renders it.
+PARAM_META: dict[str, dict[str, Any]] = {
+    "gateway.gateway_provider": {"provider": None, "help": (
+        "Which upstream agent gateway to talk to. 'openclaw' uses the OpenClaw "
+        "Gateway; 'hermes' uses the Hermes Gateway (the LLM is chosen server-side).")},
+    "gateway.base_url": {"provider": None, "help": (
+        "Base URL of the agent gateway; the connector POSTs to "
+        "<base_url>/v1/chat/completions.")},
+    "gateway.gateway_token": {"provider": None, "help": (
+        "Bearer token authenticating the voice server to the gateway. Secret.")},
+    "gateway.session_key": {"provider": None, "help": (
+        "Routing key selecting which existing agent session a voice turn joins, so "
+        "Otto answers with that conversation's full context (e.g. 'telegram:<chat-id>' "
+        "for Hermes). Secret.")},
+    "gateway.agent_target": {"provider": "openclaw", "help": (
+        "OpenClaw agent/model identifier sent as the request 'model' field "
+        "(e.g. 'openclaw/default'). Hermes ignores this and uses a fixed agent.")},
+    "gateway.message_channel": {"provider": "openclaw", "help": (
+        "Channel-context label sent to OpenClaw as x-openclaw-message-channel "
+        "(e.g. 'telegram'). It does not route sessions, and Hermes ignores it.")},
+    "gateway.backend_model_override": {"provider": "openclaw", "help": (
+        "Optional LLM override sent to OpenClaw as x-openclaw-model. Hermes selects "
+        "the LLM server-side, so it is ignored there.")},
+    "audio_understanding.backend": {"provider": None, "help": (
+        "Audio-understanding backend. v1 supports 'gemini' (full multimodal "
+        "analysis of the captured clip).")},
+    "audio_understanding.gemini.api_key": {"provider": None, "help": (
+        "Google Gemini API key used for audio understanding. Secret.")},
+    "audio_understanding.gemini.model": {"provider": None, "help": (
+        "Gemini model used to analyse the audio clip (e.g. 'gemini-2.5-pro').")},
+    "audio_understanding.gemini.timeout_ms": {"provider": None, "help": (
+        "Per-call budget (ms) for the Gemini audio-understanding request before "
+        "the turn is aborted.")},
+    "tts.backend": {"provider": None, "help": (
+        "Text-to-speech backend for the spoken reply: 'elevenlabs', 'gemini', or "
+        "'piper' (Piper runs locally, no API key).")},
+    "tts.elevenlabs.api_key": {"provider": None, "help": (
+        "ElevenLabs API key (used when tts.backend is 'elevenlabs'). Secret.")},
+    "tts.elevenlabs.voice_id": {"provider": None, "help": (
+        "ElevenLabs voice ID to synthesize with.")},
+    "tts.gemini.api_key": {"provider": None, "help": (
+        "Google Gemini API key for Gemini TTS (used when tts.backend is 'gemini'). "
+        "Secret.")},
+    "tts.gemini.voice": {"provider": None, "help": "Gemini TTS voice name (e.g. 'Aoede')."},
+    "tts.piper.voice_path": {"provider": None, "help": (
+        "Filesystem path to the local Piper ONNX voice model (used when tts.backend "
+        "is 'piper').")},
+    "playback.default_device": {"provider": None, "help": (
+        "Friendly name of the Chromecast/Nest device replies play on by default. "
+        "Overridable at runtime via the output-device control.")},
+    "playback.default_profile": {"provider": None, "help": (
+        "Default volume profile (silent/quiet/normal/loud) applied to playback.")},
+    "playback.cooldown_seconds": {"provider": None, "help": (
+        "Quiet period (s) after a reply finishes during which new wake words are "
+        "ignored.")},
+    "audio.ring_buffer_seconds": {"provider": None, "help": (
+        "Length (s) of the rolling pre-wake audio buffer (5-15). Larger keeps more "
+        "speech from before the wake word.")},
+    "audio.prebuffer_seconds": {"provider": None, "help": (
+        "How much pre-wake audio (s) is prepended to the captured clip so nothing "
+        "said just before the trigger is lost.")},
+    "audio.min_speech_ms": {"provider": None, "help": (
+        "Minimum speech duration (ms) for a capture to count as a real utterance.")},
+    "audio.max_utterance_seconds": {"provider": None, "help": (
+        "Hard cap (s, 5-60) on a single capture before it is force-ended.")},
+    "audio.max_frame_ms": {"provider": None, "help": (
+        "Maximum accepted audio frame size (ms) from the satellite.")},
+    "audio.silence.fixed_threshold": {"provider": None, "help": (
+        "Energy level below which audio is treated as silence (fixed component of "
+        "end-pointing).")},
+    "audio.silence.speech_peak_threshold": {"provider": None, "help": (
+        "Energy peak marking confirmed speech, enabling the dynamic relative "
+        "silence threshold.")},
+    "audio.silence.silence_ratio": {"provider": None, "help": (
+        "Fraction of the post-speech peak energy below which audio counts as "
+        "silence.")},
+    "audio.silence.silence_duration_ms": {"provider": None, "help": (
+        "Continuous silence (ms) that ends the capture.")},
+    "audio.silence.smoothing_alpha": {"provider": None, "help": (
+        "EMA smoothing factor for the energy envelope (0-1); higher reacts faster.")},
+    "wakeword.model_path": {"provider": None, "help": (
+        "Filesystem path to the openWakeWord ONNX model.")},
+    "wakeword.phrase_id": {"provider": None, "help": (
+        "Identifier of the wake phrase in the model (e.g. 'ok_nabu').")},
+    "wakeword.confidence_threshold": {"provider": None, "help": (
+        "Minimum wake-word confidence (0-1) required to trigger a capture.")},
+    "wakeword.cooldown_seconds": {"provider": None, "help": (
+        "Minimum gap (s) between accepted wake-word triggers.")},
+    "room.id": {"provider": None, "help": (
+        "Stable identifier for this room/satellite, included in voice-event "
+        "metadata.")},
+    "room.name": {"provider": None, "help": (
+        "Human-friendly room name surfaced to the agent for context.")},
+    "conversation.enabled": {"provider": None, "help": (
+        "Whether conversation mode is allowed: a [VOICE_CONTINUE] marker in the "
+        "reply re-opens the mic without a new wake word.")},
+    "conversation.max_consecutive_turns": {"provider": None, "help": (
+        "Maximum back-to-back conversation-mode turns (1-50) before a new wake word "
+        "is required.")},
+}
+
 
 def _unwrap_optional(annotation: Any) -> tuple[Any, bool]:
     """Collapse `Optional[T]` / `T | None` to `(T, True)`.
@@ -92,6 +198,13 @@ def describe_parameters(model_cls: type[BaseModel], *, prefix: str = "") -> list
 
         if field.default is not PydanticUndefined:
             desc["default"] = field.default
+
+        # Attach operator metadata (help text + provider scope) when this
+        # path is registered; non-None values only, so "used by both"
+        # (provider=None) leaves no provider key on the descriptor.
+        for key, value in PARAM_META.get(path, {}).items():
+            if value is not None:
+                desc[key] = value
 
         out.append(desc)
     return out

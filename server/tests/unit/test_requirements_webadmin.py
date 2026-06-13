@@ -218,6 +218,14 @@ def test_nest_path():
     assert nest_path("a.b", 1) == {"a": {"b": 1}}
 
 
+def test_param_metadata_help_and_provider():
+    """@req WEB-R34."""
+    params = {p["path"]: p for p in describe_parameters(RuntimeConfig)}
+    assert all(p.get("help") for p in params.values())
+    assert params["gateway.message_channel"]["provider"] == "openclaw"
+    assert "provider" not in params["gateway.session_key"]
+
+
 # ---------------------------------------------------------------------------
 # WEB-R40..R51 — HTTP surface (one live server, many assertions)
 # ---------------------------------------------------------------------------

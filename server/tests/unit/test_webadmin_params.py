@@ -112,6 +112,29 @@ def test_redact_masks_secrets_recursively_in_dicts_and_lists():
     assert data["api_key"] == "secret"
 
 
+def test_every_parameter_has_help_text():
+    params = describe_parameters(RuntimeConfig)
+    assert params, "expected parameters"
+    for p in params:
+        assert p.get("help"), p["path"]
+
+
+def test_openclaw_specific_params_are_flagged_others_are_not():
+    params = _by_path(describe_parameters(RuntimeConfig))
+    # OpenClaw-only settings carry a provider tag.
+    for path in ("gateway.agent_target", "gateway.message_channel", "gateway.backend_model_override"):
+        assert params[path]["provider"] == "openclaw", path
+    # Settings used by both providers carry no provider key (no highlight).
+    for path in ("gateway.session_key", "gateway.base_url", "gateway.gateway_provider"):
+        assert "provider" not in params[path], path
+
+
+def test_metadata_only_attaches_to_known_paths():
+    """Models without PARAM_META entries get no help/provider keys."""
+    params = _by_path(describe_parameters(_Weird))
+    assert "help" not in params["raw"] and "provider" not in params["raw"]
+
+
 def test_nest_path_builds_nested_dict():
     assert nest_path("tts.backend", "piper") == {"tts": {"backend": "piper"}}
     assert nest_path("a.b.c", 1) == {"a": {"b": {"c": 1}}}

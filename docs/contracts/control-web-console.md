@@ -66,18 +66,26 @@ parameter, derived from the Pydantic model:
   "parameters": [
     {"path": "tts.backend", "type": "enum",
      "options": ["elevenlabs", "gemini", "piper"], "default": "elevenlabs",
-     "optional": false, "secret": false},
-    {"path": "audio.max_utterance_seconds", "type": "int",
-     "minimum": 5, "maximum": 60, "default": 10,
-     "optional": false, "secret": false},
+     "optional": false, "secret": false,
+     "help": "Text-to-speech backend for the spoken reply: …"},
+    {"path": "gateway.message_channel", "type": "str", "optional": true,
+     "secret": false, "default": "telegram", "provider": "openclaw",
+     "help": "Channel-context label sent to OpenClaw … Hermes ignores it."},
     {"path": "gateway.gateway_token", "type": "str",
-     "optional": false, "secret": true}
+     "optional": false, "secret": true,
+     "help": "Bearer token authenticating the voice server … Secret."}
   ]
 }
 ```
 `type` is one of `enum` / `int` / `float` / `str` / `bool`. Numeric
 bounds appear as `minimum` / `maximum` / `exclusive_minimum` /
-`exclusive_maximum` when the field defines them.
+`exclusive_maximum` when the field defines them. Every parameter carries
+a `help` string (shown as a `?` hover tooltip in the console). A
+`provider` field (`"openclaw"` / `"hermes"`) appears **only** on
+settings specific to one gateway provider — the console highlights these
+so an operator can tell, at a glance, which apply to their selected
+`gateway.gateway_provider`; settings used by both carry no `provider`
+key.
 
 ### `GET /api/config`
 Returns the persisted effective config with secrets masked:

@@ -125,6 +125,13 @@ Companion document: `docs/contracts/control-web-console.md`.
   secrets and all non-secret values intact.
 - **WEB-R33** `nest_path(path, value)` shall convert a dotted `path`
   plus `value` into the equivalent nested dict.
+- **WEB-R34** `describe_parameters` shall attach operator metadata from
+  `PARAM_META` to each descriptor whose path is registered: a `help`
+  string describing what the setting configures, and a `provider`
+  (`"openclaw"` / `"hermes"`) **only** when the setting affects a single
+  gateway provider. Settings used by both providers shall carry no
+  `provider` key. The console renders `help` as a hover `?` tooltip and
+  `provider` as a per-setting highlight.
 
 ### HTTP server (`server.py`)
 
