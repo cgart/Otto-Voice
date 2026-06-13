@@ -210,11 +210,23 @@ async def test_extra_status_reports_ha_connectivity(monkeypatch, tmp_path):
     from otto_voice.main import App
 
     app = App()
-    # No /events client yet -> HA reported disconnected.
-    assert app._extra_status() == {"ha_connected": False}  # type: ignore[attr-defined]
-    # Simulate a live HA /events client on the control API.
+    # No /events client and no device -> HA disconnected, cast unavailable.
+    assert app._extra_status() == {  # type: ignore[attr-defined]
+        "ha_connected": False,
+        "cast_available": False,
+    }
+    # Selected device present in the latest discovery scan -> available;
+    # a live HA /events client -> connected.
     app.api._ws_clients.add(object())  # type: ignore[attr-defined]
-    assert app._extra_status() == {"ha_connected": True}  # type: ignore[attr-defined]
+    app.state.set_discovered_devices(["Living Room"])
+    app.state.set_output_device("Living Room")
+    assert app._extra_status() == {  # type: ignore[attr-defined]
+        "ha_connected": True,
+        "cast_available": True,
+    }
+    # Selected device absent from the scan -> unavailable.
+    app.state.set_output_device("Kitchen")
+    assert app._extra_status()["cast_available"] is False  # type: ignore[attr-defined]
 
 
 @pytest.mark.asyncio

@@ -148,7 +148,14 @@ function statusItems(s){
   if ('ha_connected' in s) items.push({label:'Home Assistant', val:s.ha_connected?'connected':'disconnected', cls:s.ha_connected?'ok':'bad'});
   items.push({label:'Microphone (satellite)', val:s.satellite_connected?'streaming':'offline', cls:s.satellite_connected?'ok':'bad'});
   items.push({label:'Audio capture', val:capturing?'capturing':'idle', cls:capturing?'warn':''});
-  items.push({label:'Cast device', val:s.output_device?(s.output_device+(castFound?'':' (not found)')):'none selected', cls:s.output_device?(castFound?'ok':'warn'):''});
+  // Prefer the server's reachability signal (from cast discovery); fall
+  // back to membership in the discovered list when it is absent.
+  const available = ('cast_available' in s) ? s.cast_available : castFound;
+  let castVal, castCls;
+  if (!s.output_device){ castVal='none selected'; castCls=''; }
+  else if (available){ castVal=s.output_device+' — available'; castCls='ok'; }
+  else { castVal=s.output_device+' — unavailable'; castCls='bad'; }
+  items.push({label:'Cast device', val:castVal, cls:castCls});
   items.push({label:'Configured', val:s.configured?'yes':'no', cls:s.configured?'ok':'bad'});
   items.push({label:'Muted', val:s.muted?'yes':'no', cls:s.muted?'warn':'ok'});
   return items;
@@ -167,6 +174,7 @@ function renderStatus(s){
   $('status-extra').textContent =
     'AU: '+(b.audio_understanding||'—')+' · TTS: '+(b.tts||'—')+
     ' · profile: '+(s.volume_profile||'—')+' · vol '+(s.volume??'—')+
+    ' · cast scan: '+((s.discovered_devices||[]).length)+' found'+
     ' · conv depth '+(s.conversation_depth??0)+' · up '+(s.uptime_seconds??0)+'s';
 }
 

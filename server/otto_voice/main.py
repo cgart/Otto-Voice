@@ -234,9 +234,22 @@ class App:
 
     def _extra_status(self) -> dict:
         """Extra status fields merged into the Control Web Console state
-        payload. Home Assistant connectivity is inferred from whether the
-        control API currently holds a live `/events` client."""
-        return {"ha_connected": self.api.is_ha_connected}
+        payload.
+
+        - `ha_connected`: whether the control API currently holds a live
+          `/events` client (Home Assistant's coordinator).
+        - `cast_available`: whether the selected output device appeared in
+          the most recent cast-discovery scan (`_discover_loop`, every
+          `discover_interval_seconds`). This reuses the ongoing
+          pychromecast discovery as a reachability signal — no extra
+          per-device probe.
+        """
+        snap = self.state.snapshot()
+        device = snap.output_device
+        return {
+            "ha_connected": self.api.is_ha_connected,
+            "cast_available": bool(device) and device in snap.discovered_devices,
+        }
 
     async def _on_test_announcement(self, text: str) -> None:
         if self._orch is None:

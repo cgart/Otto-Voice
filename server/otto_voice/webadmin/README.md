@@ -149,7 +149,9 @@ Companion document: `docs/contracts/control-web-console.md`.
   return the `StateMachine.snapshot().as_json()` shape (CORE-R25),
   merged with any fields from an injected `extra_status` callable —
   used to surface `ha_connected` (whether the control API holds a live
-  `/events` client). The console's status panel reads these.
+  `/events` client) and `cast_available` (whether the selected output
+  device appeared in the most recent cast-discovery scan). The console's
+  status panel reads these.
 - **WEB-R44** `GET /api/subsystems` shall return
   `{"subsystems": [...]}` (WEB-R12).
 - **WEB-R45** `GET /api/parameters` shall return
