@@ -365,6 +365,38 @@ async def test_secret_reveal_restricted_to_secret_leaves(server):
 
 
 @pytest.mark.asyncio
+async def test_mic_ws_started_and_unavailable(tmp_path, free_tcp_port):
+    """@req WEB-R55."""
+    import json
+
+    async def on_start():
+        return True
+
+    # With handlers wired -> "started".
+    srv = WebAdminServer(
+        host="127.0.0.1",
+        port=free_tcp_port(),
+        state=StateMachine(),
+        config_store=ConfigStore(tmp_path / "r.json"),
+        log_buffer=LogRingBuffer(),
+        on_reload=lambda _c: asyncio.sleep(0),
+        on_restart=lambda: asyncio.sleep(0),
+        on_test_announcement=lambda _t: asyncio.sleep(0),
+        on_mic_start=on_start,
+        on_mic_frame=lambda _p: asyncio.sleep(0),
+        on_mic_stop=lambda: asyncio.sleep(0),
+    )
+    await srv.start()
+    try:
+        async with aiohttp.ClientSession() as s:
+            async with s.ws_connect(f"http://127.0.0.1:{srv._port}/api/mic") as ws:  # type: ignore[attr-defined]
+                assert json.loads(await asyncio.wait_for(ws.receive_str(), 2.0)) == {"type": "started"}
+                await ws.send_str("stop")
+    finally:
+        await srv.stop()
+
+
+@pytest.mark.asyncio
 async def test_ws_streams_state_first(server):
     """@req WEB-R50."""
     srv, *_ = server

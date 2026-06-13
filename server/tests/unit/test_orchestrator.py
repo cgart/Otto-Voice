@@ -785,3 +785,48 @@ async def test_inject_understanding_recovers_from_unexpected_exception():
         assert signals.idle_resets >= 1
     finally:
         await media.stop()
+
+
+# --------------------------------------------------------------------------
+# Console microphone injection: start_capture + end_capture
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_start_then_end_capture_runs_turn():
+    """Streaming mic frames into an injected capture and forcing it to
+    end runs the full capture → AU → gateway → TTS → playback turn."""
+    cfg = _make_config()
+    sm = _idle_sm(cfg)
+    oc = FakeOpenClaw(reply="ok")
+    media = MediaServer(MediaConfig(port=0))
+    await media.start()
+    try:
+        orch = _make_inject_orch(sm, cfg, gateway=oc, media=media)
+        assert await orch.start_capture("console-mic") is True
+        assert sm.state == RuntimeState.CAPTURING
+        for _ in range(3):
+            await orch.on_audio_frame("console-mic", _tone(100))
+        assert await orch.end_capture("console-mic") is True
+        await orch._turn_task  # type: ignore[attr-defined]
+        for _ in range(60):
+            if sm.state == RuntimeState.IDLE:
+                break
+            await asyncio.sleep(0.01)
+        assert sm.state == RuntimeState.IDLE
+        assert oc.events  # AU + gateway ran on the streamed audio
+    finally:
+        await media.stop()
+
+
+@pytest.mark.asyncio
+async def test_end_capture_without_active_capture_returns_false():
+    cfg = _make_config()
+    sm = _idle_sm(cfg)
+    media = MediaServer(MediaConfig(port=0))
+    await media.start()
+    try:
+        orch = _make_inject_orch(sm, cfg, gateway=FakeOpenClaw(), media=media)
+        assert await orch.end_capture("console-mic") is False
+    finally:
+        await media.stop()

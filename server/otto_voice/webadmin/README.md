@@ -141,8 +141,8 @@ Companion document: `docs/contracts/control-web-console.md`.
   `GET /api/state`, `GET /api/subsystems`, `GET /api/parameters`,
   `GET /api/config`, `GET /api/secret`, `POST /api/config`,
   `GET /api/logs`, `GET /api/test_template`, every
-  `POST /api/control/*`, and `GET /api/ws`. `stop()` before `start()`
-  shall be a no-op.
+  `POST /api/control/*`, `GET /api/ws`, and `GET /api/mic`. `stop()`
+  before `start()` shall be a no-op.
 - **WEB-R41** `GET /` shall serve the bundled single-page console as
   `text/html`.
 - **WEB-R42** `GET /api/health` shall return `200 {"status":"ok"}`.
@@ -193,6 +193,15 @@ Companion document: `docs/contracts/control-web-console.md`.
   cleanly when the client disconnects.
 - **WEB-R51** All error responses shall use the envelope
   `{"error":{"code":"<CODE>","detail":"<text>"}}`.
+- **WEB-R55** `GET /api/mic` shall upgrade to a websocket for streaming
+  the operator's browser microphone into the pipeline. On connect it
+  shall call the injected `on_mic_start` (open a capture as if a wake
+  word fired); when that returns falsy, or no mic handlers are wired, it
+  shall send `{"type":"error","detail":...}` and close. On success it
+  shall send `{"type":"started"}`, forward each binary frame via
+  `on_mic_frame`, and on a text `"stop"` message or socket close call
+  `on_mic_stop` (force-seal). This drives the whole pipeline except
+  wake-word detection (ORCH-R91).
 - **WEB-R52** `GET /api/secret?path=<dotted>` shall return
   `{"path":<path>,"value":<unredacted value>}` for a secret leaf
   (last path segment in `SECRET_FIELD_NAMES`), powering the console's

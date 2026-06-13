@@ -165,6 +165,25 @@ class Orchestrator:
         await self._begin_capture(satellite_id, prebuffer, wake_triggered=False)
         return True
 
+    async def end_capture(self, satellite_id: str) -> bool:
+        """Force-finalize an in-flight capture for `satellite_id`.
+
+        Used by the console microphone "stop": seals whatever audio was
+        streamed (without waiting for silence end-pointing) and runs the
+        turn on its own task, exactly as the frame path does when the
+        capture completes naturally. Returns ``False`` when there is no
+        matching active capture.
+        """
+        if (
+            self._capture is None
+            or self._capture_satellite != satellite_id
+            or self._state.state != RuntimeState.CAPTURING
+        ):
+            return False
+        session, was_followup = self._detach_capture()
+        self._turn_task = asyncio.create_task(self._run_turn(session, was_followup))
+        return True
+
     # --- main loop ------------------------------------------------------
 
     async def run(self) -> None:

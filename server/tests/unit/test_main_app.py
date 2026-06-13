@@ -230,6 +230,42 @@ async def test_extra_status_reports_ha_connectivity(monkeypatch, tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_mic_callbacks_no_orch_are_safe(monkeypatch, tmp_path):
+    _set_env(monkeypatch, tmp_path)
+    from otto_voice.main import App
+
+    app = App()
+    assert await app._mic_start() is False  # type: ignore[attr-defined]
+    await app._mic_frame(b"\x00\x00")  # type: ignore[attr-defined]  # no-op
+    await app._mic_stop()  # type: ignore[attr-defined]  # no-op
+
+
+@pytest.mark.asyncio
+async def test_mic_callbacks_delegate_to_orchestrator(monkeypatch, tmp_path, cfg_dict):
+    _set_env(monkeypatch, tmp_path)
+    from otto_voice.core.config import RuntimeConfig
+    from otto_voice.main import App
+
+    app = App()
+    await app._on_bootstrap(RuntimeConfig.model_validate(cfg_dict))  # type: ignore[attr-defined]
+    app._orch.start_capture = AsyncMock(return_value=True)  # type: ignore[attr-defined]
+    app._orch.on_audio_frame = AsyncMock()  # type: ignore[attr-defined]
+    app._orch.end_capture = AsyncMock(return_value=True)  # type: ignore[attr-defined]
+
+    assert await app._mic_start() is True  # type: ignore[attr-defined]
+    app._orch.start_capture.assert_awaited_once_with("console-mic")  # type: ignore[attr-defined]
+    await app._mic_frame(b"\x01\x02")  # type: ignore[attr-defined]
+    app._orch.on_audio_frame.assert_awaited_once_with("console-mic", b"\x01\x02")  # type: ignore[attr-defined]
+    await app._mic_stop()  # type: ignore[attr-defined]
+    app._orch.end_capture.assert_awaited_once_with("console-mic")  # type: ignore[attr-defined]
+    app._orch_task.cancel()  # type: ignore[attr-defined]
+    try:
+        await app._orch_task  # type: ignore[attr-defined]
+    except asyncio.CancelledError:
+        pass
+
+
+@pytest.mark.asyncio
 async def test_app_init_with_bridge(monkeypatch, tmp_path):
     _set_env(monkeypatch, tmp_path, esphome=True)
     from otto_voice.main import App

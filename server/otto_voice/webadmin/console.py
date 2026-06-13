@@ -113,6 +113,12 @@ CONSOLE_HTML = """<!doctype html>
           <small>JSON the analyzer returns; <code>[text]</code> is replaced by your message. Edit only to change tone, directedness, speaker, etc.</small>
           <textarea id="tt-template" rows="10" spellcheck="false"></textarea>
         </details>
+        <hr style="border:none;border-top:1px solid #334155;margin:14px 0">
+        <div class="row">
+          <button id="mic-btn" onclick="toggleMic()">🎤 Speak (use mic)</button>
+          <span id="mic-status" style="font-size:13px;color:#94a3b8"></span>
+        </div>
+        <small>Streams your microphone into the pipeline as if a wake word fired — real capture → understanding → agent → TTS → cast. Click again to stop.</small>
       </div>
     </section>
   </div>
@@ -160,6 +166,54 @@ async function sendTest(){
   $('tt-result').textContent = 'sending…';
   const res = await postJSON('/api/control/test_turn', {text:t, prompt_template:$('tt-template').value});
   $('tt-result').textContent = res.accepted ? ('accepted — '+res.detail) : ('not accepted — '+res.detail);
+}
+
+// --- microphone injection -------------------------------------------------
+let micWS=null, micCtx=null, micNode=null, micSrc=null, micStream=null, micActive=false;
+function micStatus(t){ $('mic-status').textContent = t; }
+function downsample(buf, inRate, outRate){
+  if(outRate>=inRate) return buf;
+  const ratio=inRate/outRate, newLen=Math.round(buf.length/ratio), out=new Float32Array(newLen);
+  let pos=0;
+  for(let i=0;i<newLen;i++){ const next=Math.round((i+1)*ratio); let sum=0,c=0; for(let j=pos;j<next&&j<buf.length;j++){sum+=buf[j];c++;} out[i]=c?sum/c:0; pos=next; }
+  return out;
+}
+function floatTo16(buf){
+  const dv=new DataView(new ArrayBuffer(buf.length*2));
+  for(let i=0;i<buf.length;i++){ let s=Math.max(-1,Math.min(1,buf[i])); dv.setInt16(i*2, s<0?s*0x8000:s*0x7fff, true); }
+  return dv.buffer;
+}
+async function toggleMic(){
+  if(micActive){ stopMic('stopped'); return; }
+  if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+    micStatus('mic needs https or http://localhost (secure context)'); return; }
+  try { micStream = await navigator.mediaDevices.getUserMedia({audio:{channelCount:1, echoCancellation:true, noiseSuppression:true}}); }
+  catch(e){ micStatus('mic permission denied'); return; }
+  micWS = new WebSocket((location.protocol==='https:'?'wss':'ws')+'://'+location.host+'/api/mic');
+  micWS.binaryType='arraybuffer';
+  micWS.onmessage=(m)=>{ let msg; try{ msg=JSON.parse(m.data); }catch(e){ return; }
+    if(msg.type==='started'){ micStatus('listening… speak, then Stop'); }
+    else if(msg.type==='error'){ stopMic(msg.detail); } };
+  micWS.onclose=()=>{ if(micActive) stopMic('disconnected'); };
+  micWS.onopen=()=>{
+    micCtx = new (window.AudioContext||window.webkitAudioContext)();
+    micSrc = micCtx.createMediaStreamSource(micStream);
+    micNode = micCtx.createScriptProcessor(4096,1,1);
+    micNode.onaudioprocess=(e)=>{ if(!micWS || micWS.readyState!==1) return;
+      micWS.send(floatTo16(downsample(e.inputBuffer.getChannelData(0), micCtx.sampleRate, 16000))); };
+    micSrc.connect(micNode); micNode.connect(micCtx.destination);
+    micActive=true; $('mic-btn').textContent='■ Stop';
+  };
+}
+function stopMic(reason){
+  micActive=false; $('mic-btn').textContent='🎤 Speak (use mic)';
+  try{ if(micWS && micWS.readyState===1){ micWS.send('stop'); micWS.close(); } }catch(e){}
+  try{ if(micNode){ micNode.disconnect(); micNode.onaudioprocess=null; } }catch(e){}
+  try{ if(micSrc) micSrc.disconnect(); }catch(e){}
+  try{ if(micCtx) micCtx.close(); }catch(e){}
+  try{ if(micStream) micStream.getTracks().forEach(t=>t.stop()); }catch(e){}
+  micWS=micNode=micCtx=micSrc=micStream=null;
+  if(reason) micStatus(reason);
 }
 
 function renderState(s){

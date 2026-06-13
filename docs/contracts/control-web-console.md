@@ -186,6 +186,19 @@ Upgrades to a websocket. The first message is
 
 The stream terminates cleanly when the client disconnects.
 
+### `GET /api/mic`
+Upgrades to a websocket for streaming the browser microphone into the
+pipeline. The console captures the mic, downsamples to PCM16/16 kHz/mono,
+and streams binary frames here. On connect the server opens a capture
+**as if a wake word had fired** (no browser-side wake detection) and
+replies `{"type":"started"}`; if the server is busy/not idle or mic
+injection is unavailable it replies `{"type":"error","detail":...}` and
+closes. Each binary frame is fed as audio; a text `"stop"` message (or
+closing the socket) force-seals the capture, after which the turn runs
+through capture → understanding (Gemini) → agent → TTS → cast. This
+exercises the whole pipeline except wake-word detection — progress is
+visible on `/api/ws` (state) and in the logs.
+
 ## Error envelope
 
 All errors use `{"error":{"code":"<CODE>","detail":"<text>"}}`, the same
