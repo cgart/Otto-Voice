@@ -119,10 +119,11 @@ Companion document: `docs/contracts/control-web-console.md`.
   `Field(...)` constraints shall surface as `minimum` / `maximum` /
   `exclusive_minimum` / `exclusive_maximum`, and a `default` shall be
   included when the field defines one.
-- **WEB-R32** `SECRET_FIELD_NAMES` shall be `{api_key, gateway_token,
-  session_key}`. `redact(value)` shall deep-copy `value`, masking any
-  dict key in that set whose value is truthy while leaving empty/unset
-  secrets and all non-secret values intact.
+- **WEB-R32** `SECRET_FIELD_NAMES` shall be `{api_key, gateway_token}`
+  (credentials only — `session_key` is a session *routing* key, not a
+  credential, and is shown normally). `redact(value)` shall deep-copy
+  `value`, masking any dict key in that set whose value is truthy while
+  leaving empty/unset secrets and all non-secret values intact.
 - **WEB-R33** `nest_path(path, value)` shall convert a dotted `path`
   plus `value` into the equivalent nested dict.
 - **WEB-R34** `describe_parameters` shall attach operator metadata from

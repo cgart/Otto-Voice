@@ -94,14 +94,14 @@ Returns the persisted effective config with secrets masked:
   "configured": true }
 ```
 Returns `{"config": null, "configured": false}` when nothing is
-persisted yet. Secret slots (`api_key`, `gateway_token`,
-`session_key`) are masked to `"***"` when set, left empty when unset.
+persisted yet. Secret slots (`api_key`, `gateway_token`) are masked to
+`"***"` when set, left empty when unset. `session_key` is a routing key,
+not a credential, so it is shown normally.
 
 ### `GET /api/secret`
 Reveals one secret value on demand (the console's per-field "eye"
 toggle), since `GET /api/config` masks secrets. Query parameter `path`
-must reference a secret leaf (`api_key`, `gateway_token`,
-`session_key`):
+must reference a secret leaf (`api_key`, `gateway_token`):
 ```json
 { "path": "gateway.gateway_token", "value": "the-real-token" }
 ```

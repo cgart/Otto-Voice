@@ -26,10 +26,10 @@ _UNION_ORIGINS = (Union, types.UnionType)
 # Field names whose values are secrets. They are masked in the
 # read-only config view but remain writable (so an operator can rotate
 # a key from the console). Matched by leaf field name, which is unique
-# enough across the Otto config tree.
-SECRET_FIELD_NAMES: frozenset[str] = frozenset(
-    {"api_key", "gateway_token", "session_key"}
-)
+# enough across the Otto config tree. `session_key` is deliberately NOT
+# here: it is a session *routing* key (e.g. "telegram:<chat-id>"), not a
+# credential, so the console shows it normally.
+SECRET_FIELD_NAMES: frozenset[str] = frozenset({"api_key", "gateway_token"})
 
 _SCALAR_TYPES: dict[type, str] = {int: "int", float: "float", str: "str", bool: "bool"}
 
@@ -59,7 +59,7 @@ PARAM_META: dict[str, dict[str, Any]] = {
     "gateway.session_key": {"provider": None, "help": (
         "Routing key selecting which existing agent session a voice turn joins, so "
         "Otto answers with that conversation's full context (e.g. 'telegram:<chat-id>' "
-        "for Hermes). Secret.")},
+        "for Hermes). Not a credential — shown normally.")},
     "gateway.agent_target": {"provider": "openclaw", "help": (
         "OpenClaw agent/model identifier sent as the request 'model' field "
         "(e.g. 'openclaw/default'). Hermes ignores this and uses a fixed agent.")},

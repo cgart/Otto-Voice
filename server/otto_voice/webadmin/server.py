@@ -152,8 +152,8 @@ class WebAdminServer:
     async def _get_secret(self, request: web.Request) -> web.Response:
         """Reveal a single secret leaf for the console's eye toggle.
 
-        Restricted to known secret fields (`api_key`, `gateway_token`,
-        `session_key`) so it cannot be used as a generic config-read
+        Restricted to known credential fields (`api_key`,
+        `gateway_token`) so it cannot be used as a generic config-read
         bypass — `GET /api/config` already returns everything else
         unredacted. LAN-trust still applies; do not expose 8768 off-LAN.
         """

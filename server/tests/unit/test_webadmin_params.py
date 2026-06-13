@@ -59,9 +59,14 @@ def test_describe_optional_scalar_and_secret_flags():
 
 
 def test_secret_field_names_are_the_documented_set():
-    assert SECRET_FIELD_NAMES == frozenset(
-        {"api_key", "gateway_token", "session_key"}
-    )
+    # session_key is a routing key, not a credential, so it is NOT secret.
+    assert SECRET_FIELD_NAMES == frozenset({"api_key", "gateway_token"})
+
+
+def test_session_key_is_not_secret():
+    params = _by_path(describe_parameters(RuntimeConfig))
+    assert params["gateway.session_key"]["secret"] is False
+    assert params["gateway.gateway_token"]["secret"] is True
 
 
 class _Weird(BaseModel):
@@ -97,14 +102,16 @@ def test_redact_masks_secrets_recursively_in_dicts_and_lists():
     data = {
         "api_key": "secret",          # secret + truthy -> masked
         "gateway_token": "",          # secret + falsy -> kept
-        "nested": {"session_key": "S"},
+        "nested": {"gateway_token": "S"},
+        "session_key": "telegram:1",  # NOT a secret -> passthrough
         "list": [{"api_key": "L"}, "plain"],
         "n": 5,                        # non-secret scalar passthrough
     }
     out = redact(data)
     assert out["api_key"] == "***"
     assert out["gateway_token"] == ""
-    assert out["nested"]["session_key"] == "***"
+    assert out["nested"]["gateway_token"] == "***"
+    assert out["session_key"] == "telegram:1"
     assert out["list"][0]["api_key"] == "***"
     assert out["list"][1] == "plain"
     assert out["n"] == 5
