@@ -13,6 +13,7 @@ internal buffer.
 """
 from __future__ import annotations
 
+import logging
 import time
 from datetime import datetime, timezone
 from typing import Protocol
@@ -20,6 +21,8 @@ from typing import Protocol
 import numpy as np
 
 from ..core.events import WakeEvent
+
+log = logging.getLogger(__name__)
 
 
 class WakeWordEngine(Protocol):
@@ -84,6 +87,14 @@ class OpenWakeWordEngine:
         scores = self._model.predict(arr)
         score = float(scores.get(self._key, 0.0))
         if score >= self._threshold:
+            # Subsystem-level visibility (Control Web Console
+            # "audio_processing" lane).
+            log.info(
+                "wake word %r detected (confidence %.2f) on %s",
+                self.phrase_id,
+                score,
+                self.satellite_id,
+            )
             self._model.reset()
             return WakeEvent(
                 satellite_id=self.satellite_id,

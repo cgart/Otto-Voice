@@ -11,7 +11,7 @@ import pathlib
 from PIL import Image, ImageDraw, ImageFont
 
 S = 2  # supersample factor
-W, H = 1440, 1280
+W, H = 1440, 1440
 
 FONT_DIR = "/usr/share/fonts/truetype/dejavu/"
 f_title = ImageFont.truetype(FONT_DIR + "DejaVuSans-Bold.ttf", 26 * S)
@@ -95,7 +95,7 @@ text_c(W / 2, 22, "Otto Voice — system architecture", f_title)
 
 # ---------------- containers ----------------
 # server container
-rrect(110, 200, 430, 910, "#e9f1fd", "#5b8def", width=2, radius=14)
+rrect(110, 200, 430, 1020, "#e9f1fd", "#5b8def", width=2, radius=14)
 text_l(126, 210, "Otto Voice server", f_cont, fill="#1f4c9c")
 text_l(126, 230, "single Docker container, host network", f_sub, fill="#4a5568")
 
@@ -130,6 +130,10 @@ box(PX, 888, PW, 62, "Playback",
 box(PX, 1012, PW, 62, "Control API",
     ["REST + WS — :8766"], "#ffffff", "#3b6fd4")
 
+box(PX, 1112, PW, 78, "Control Web Console",
+    ["webadmin — logs + every parameter", "HTML + REST /api/* — :8768"],
+    "#eafaf1", "#2f9e6e")
+
 # ---------------- right-lane boxes ----------------
 RX, RW = 1020, 330
 box(RX, 545, RW, 64, "Gemini multimodal",
@@ -146,6 +150,9 @@ box(RX, 884, RW, 70, "Cast device",
 
 box(RX, 1006, RW, 74, "Home Assistant",
     ["custom_components/otto_voice"], "#f3ecfc", "#8458c8")
+
+box(RX, 1118, RW, 70, "Operator browser",
+    ["logs + runtime parameters"], "#eafaf1", "#2f9e6e")
 
 # ---------------- pipeline arrows ----------------
 CXm = PX + PW / 2  # 330
@@ -192,19 +199,26 @@ text_l(540, 850, "(9) HTTP GET /media/<id>.mp3", f_lbl)
 poly([(RE, 1043), (RX, 1043)], head_start=True)
 text_l(RE + 14, 1023, "REST /bootstrap /reload /control/* — WS /events", f_lbl)
 
+# ---------------- Operator browser <-> Control Web Console ----------------
+poly([(RE, 1151), (RX, 1151)], head_start=True)
+text_l(RE + 14, 1131, "HTML + REST /api/* — WS /api/ws (logs + state)", f_lbl)
+
 # ---------------- conversation-mode loop (dashed) ----------------
 poly([(PX, 700), (146, 700), (146, 519), (PX, 519)], color=CONV, dashed=True)
 text_l(126, 668, "(C)", f_lbl, fill=CONV)
 
 # ---------------- legend ----------------
-text_l(110, 1140, "(1)–(10): one voice turn end to end.", f_leg, fill="#4a5568")
-text_l(110, 1162,
+text_l(110, 1270, "(1)–(10): one voice turn end to end.", f_leg, fill="#4a5568")
+text_l(110, 1292,
        "(C) conversation mode (dashed): when the gateway reply contains [VOICE_CONTINUE], the microphone",
        f_leg, fill="#4a5568")
-text_l(110, 1182,
+text_l(110, 1312,
        "re-opens after cooldown without a new wake word (COOLDOWN → CAPTURING, bounded by max_consecutive_turns).",
        f_leg, fill="#4a5568")
-text_l(110, 1216,
+text_l(110, 1346,
+       "Control API (HA, :8766) and Control Web Console (operator, :8768) are control planes only — neither touches audio.",
+       f_leg, fill="#4a5568")
+text_l(110, 1368,
        "All boxes except the red container sit on the trusted LAN; agent & AI calls leave over HTTPS.",
        f_leg, fill="#4a5568")
 
