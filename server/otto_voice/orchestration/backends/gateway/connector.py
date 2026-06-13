@@ -149,12 +149,13 @@ class GatewayHttpConnector:
         from . import hermes as hermes_provider
 
         # Subsystem-level visibility (Control Web Console "gateway" lane).
-        # Never logs the session key or token — only the provider and the
-        # turn length, so nothing sensitive reaches the log buffer.
+        # Logs the prompt text and (below) the reply text so an operator
+        # can audit what was said to and returned by the agent. Never
+        # logs the session key or bearer token.
         log.info(
-            "gateway: submitting voice turn via %s provider (%d chars)",
+            "gateway: prompt -> %s provider: %s",
             self._gateway_provider,
-            len(voice_event.text),
+            voice_event.text,
         )
         url = f"{self._base_url}/v1/chat/completions"
         # Pydantic Literal["openclaw", "hermes"] on
@@ -197,7 +198,13 @@ class GatewayHttpConnector:
                         text = await resp.text()
                         raise GatewayError(f"HTTP_{resp.status}", text[:300])
                     payload = await resp.json()
-                    return self._parse_response(payload)
+                    reply = self._parse_response(payload)
+                    log.info(
+                        "gateway: reply <- %s provider: %s",
+                        self._gateway_provider,
+                        reply.text,
+                    )
+                    return reply
         except asyncio.TimeoutError as e:
             raise GatewayTimeout() from e
         except aiohttp.ClientError as e:

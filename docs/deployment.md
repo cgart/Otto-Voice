@@ -103,6 +103,10 @@ If you must use bridge networking:
   most recent `OTTO_LOG_BUFFER_SIZE` records (default 2000) from every
   subsystem in the browser, filterable by subsystem and level, without
   needing shell access to the `/logs` volume.
+- The `gateway` lane logs the **prompt text** sent to the agent and the
+  **reply text** received (at `INFO`), so voice turns can be audited
+  from the console. Bearer tokens and session keys are never logged, and
+  raw audio bytes never pass through logging at all.
 
 ## Backup
 

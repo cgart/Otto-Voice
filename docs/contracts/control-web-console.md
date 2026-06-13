@@ -36,7 +36,10 @@ Log records are classified into these stable labels (see
 | `external`            | any non-Otto logger (aiohttp, asyncio, SDKs)             |
 
 Raw audio bytes are never logged anywhere in the system, so the
-in-memory buffer only ever holds metadata strings.
+in-memory buffer only ever holds metadata strings. The `gateway` lane
+additionally records, at `INFO`, the prompt text sent to the agent and
+the reply text received — so a turn can be audited from the console —
+but never the bearer token or session key.
 
 ## Endpoints
 
