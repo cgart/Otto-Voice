@@ -40,7 +40,7 @@ TestAnnouncementHandler = Callable[[str], Awaitable[None]]
 TestTurnHandler = Callable[[str, "str | None"], Awaitable[dict]]
 # Console microphone injection: start a capture (returns False when the
 # server is busy/not idle), feed PCM16 frames, and stop (force-seal).
-MicStartHandler = Callable[[], Awaitable[bool]]
+MicStartHandler = Callable[[bool], Awaitable[bool]]
 MicFrameHandler = Callable[[bytes], Awaitable[None]]
 MicStopHandler = Callable[[], Awaitable[None]]
 
@@ -378,7 +378,10 @@ class WebAdminServer:
             await ws.send_json({"type": "error", "detail": "mic injection not available"})
             await ws.close()
             return ws
-        if not await self._on_mic_start():
+        # `force=1` runs the turn even on non-directed/unintelligible
+        # speech (console mic "reply even if not addressed to Otto").
+        force = request.query.get("force") == "1"
+        if not await self._on_mic_start(force):
             await ws.send_json({"type": "error", "detail": "busy"})
             await ws.close()
             return ws

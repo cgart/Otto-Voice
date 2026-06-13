@@ -100,6 +100,10 @@ class Orchestrator:
         # follow-up, so turn finalization can apply the soft-end
         # semantics required by CONV-R33 when the user stays silent.
         self._capture_is_conversation_followup: bool = False
+        # When True, the current capture's turn skips the directed/
+        # intelligible drop (used by the console mic test so the pipeline
+        # runs through to a reply even on non-directed speech).
+        self._capture_force: bool = False
         # The in-flight turn task (ORCH-R37): AU/gateway/TTS/playback
         # run here so the audio-frame path is never blocked on them.
         self._turn_task: asyncio.Task | None = None
@@ -131,9 +135,9 @@ class Orchestrator:
         if self._capture is not None and self._capture_satellite == satellite_id:
             self._capture.feed(pcm16)
             if self._capture.is_done():
-                session, was_followup = self._detach_capture()
+                session, was_followup, force = self._detach_capture()
                 self._turn_task = asyncio.create_task(
-                    self._run_turn(session, was_followup)
+                    self._run_turn(session, was_followup, force)
                 )
             return
         # Otherwise, run wake-word detection.
@@ -151,11 +155,14 @@ class Orchestrator:
             return
         await self._wake_q.put(evt)
 
-    async def start_capture(self, satellite_id: str) -> bool:
+    async def start_capture(self, satellite_id: str, *, force: bool = False) -> bool:
         """Start a capture session without local wake-word detection.
 
         Used by compatibility bridges where the upstream device/button
-        already decided that recording should begin.
+        already decided that recording should begin, and by the console
+        microphone test. When `force` is True the resulting turn skips the
+        directed/intelligible drop so the pipeline runs through to a reply
+        even on non-directed speech.
         """
         self._ensure_satellite(satellite_id)
         if not self._state.can_accept_wake():
@@ -163,6 +170,7 @@ class Orchestrator:
         rb = self._ring.get(satellite_id)
         prebuffer = rb.extract_last(self._config.audio.prebuffer_seconds) if rb else b""
         await self._begin_capture(satellite_id, prebuffer, wake_triggered=False)
+        self._capture_force = force
         return True
 
     async def end_capture(self, satellite_id: str) -> bool:
@@ -180,8 +188,8 @@ class Orchestrator:
             or self._state.state != RuntimeState.CAPTURING
         ):
             return False
-        session, was_followup = self._detach_capture()
-        self._turn_task = asyncio.create_task(self._run_turn(session, was_followup))
+        session, was_followup, force = self._detach_capture()
+        self._turn_task = asyncio.create_task(self._run_turn(session, was_followup, force))
         return True
 
     # --- main loop ------------------------------------------------------
@@ -281,22 +289,26 @@ class Orchestrator:
         session = self._capture
         assert session is not None
         was_followup = self._capture_is_conversation_followup
+        force = self._capture_force
         self._capture = None
         self._capture_satellite = None
         self._capture_wake_triggered = False
         self._capture_is_conversation_followup = False
-        return session, was_followup
+        self._capture_force = False
+        return session, was_followup, force
 
-    async def _run_turn(self, session: CaptureSession, was_followup: bool) -> None:
+    async def _run_turn(
+        self, session: CaptureSession, was_followup: bool, force: bool = False
+    ) -> None:
         """Drive one sealed capture through the full turn (ORCH-R37)."""
         try:
-            await self._finalize_capture(session, was_followup)
+            await self._finalize_capture(session, was_followup, force)
         except Exception as e:
             log.exception("turn processing failed: %s", e)
             await self._recover_from_exception(e)
 
     async def _finalize_capture(
-        self, session: CaptureSession, was_followup: bool
+        self, session: CaptureSession, was_followup: bool, force: bool = False
     ) -> None:
         status, clip = session.seal()
         if status == CaptureResult.TOO_SHORT or clip is None:
@@ -310,7 +322,7 @@ class Orchestrator:
             return
         await self._notify_processing_started()
         self._state.transition(RuntimeState.PROCESSING)
-        await self._process_clip(clip)
+        await self._process_clip(clip, force=force)
 
     async def _fail_capture(self, reason: str) -> None:
         was_followup = self._capture_is_conversation_followup
@@ -318,6 +330,7 @@ class Orchestrator:
         self._capture_satellite = None
         self._capture_wake_triggered = False
         self._capture_is_conversation_followup = False
+        self._capture_force = False
         await self._abort_turn(reason)
         if was_followup:
             self._broadcast_conversation_event("end", 0)
@@ -376,7 +389,7 @@ class Orchestrator:
         if self._signals is not None:
             await self._signals.force_idle_reset()
 
-    async def _process_clip(self, clip: CaptureClip) -> None:
+    async def _process_clip(self, clip: CaptureClip, *, force: bool = False) -> None:
         if self._au is None:
             # Degraded: the selected AU backend is unusable (missing
             # section/secret) — the stage refuses to run (architecture §7).
@@ -400,7 +413,7 @@ class Orchestrator:
             return
 
         await self._process_understanding(
-            au, satellite_id=clip.satellite_id, captured_at=clip.captured_at
+            au, satellite_id=clip.satellite_id, captured_at=clip.captured_at, force=force
         )
 
     async def _process_understanding(
@@ -410,6 +423,7 @@ class Orchestrator:
         satellite_id: str,
         captured_at: datetime,
         allow_followup: bool = True,
+        force: bool = False,
     ) -> None:
         """Post-detection pipeline shared by real captures and injected
         test turns: record understanding, drop non-directed /
@@ -422,7 +436,9 @@ class Orchestrator:
             {"transcript": au.heard, "speaker": au.speaker, "scene": au.scene},
         )
 
-        if not au.is_intelligible_speech or not au.is_directed_at_assistant:
+        if not force and (
+            not au.is_intelligible_speech or not au.is_directed_at_assistant
+        ):
             log.info(
                 "drop turn (intelligible=%s directed=%s)",
                 au.is_intelligible_speech,

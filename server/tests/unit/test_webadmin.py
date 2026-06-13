@@ -579,10 +579,11 @@ async def test_stop_without_start_is_noop(free_tcp_port):
 
 def _mic_server(free_tcp_port, *, start_ok=True):
     """Build a WebAdminServer wired with recording mic callbacks."""
-    rec = {"start": 0, "stop": 0, "frames": []}
+    rec = {"start": 0, "stop": 0, "frames": [], "force": None}
 
-    async def on_start():
+    async def on_start(force):
         rec["start"] += 1
+        rec["force"] = force
         return start_ok
 
     async def on_frame(pcm):
@@ -623,6 +624,22 @@ async def test_mic_ws_streams_frames_and_stops(free_tcp_port):
         await server.stop()
     assert rec["start"] == 1 and rec["stop"] == 1
     assert rec["frames"] == [b"\x01\x02\x03\x04"]
+    assert rec["force"] is False  # no ?force -> not forced
+
+
+@pytest.mark.asyncio
+async def test_mic_ws_force_query_param(free_tcp_port):
+    server, rec = _mic_server(free_tcp_port)
+    await server.start()
+    try:
+        async with aiohttp.ClientSession() as s:
+            async with s.ws_connect(f"ws://127.0.0.1:{server._port}/api/mic?force=1") as ws:  # type: ignore[attr-defined]
+                await asyncio.wait_for(ws.receive_str(), 2.0)
+                await ws.send_str("stop")
+                await asyncio.wait_for(ws.receive(), 2.0)
+    finally:
+        await server.stop()
+    assert rec["force"] is True
 
 
 @pytest.mark.asyncio

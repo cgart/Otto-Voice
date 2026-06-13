@@ -116,6 +116,7 @@ CONSOLE_HTML = """<!doctype html>
         <hr style="border:none;border-top:1px solid #334155;margin:14px 0">
         <div class="row">
           <button id="mic-btn" onclick="toggleMic()">🎤 Speak (use mic)</button>
+          <label style="flex:0 0 auto;font-size:13px"><input type="checkbox" id="mic-force" checked> reply even if not addressed to Otto</label>
           <span id="mic-status" style="font-size:13px;color:#94a3b8"></span>
         </div>
         <small>Streams your microphone into the pipeline as if a wake word fired — real capture → understanding → agent → TTS → cast. Click again to stop.</small>
@@ -189,7 +190,8 @@ async function toggleMic(){
     micStatus('mic needs https or http://localhost (secure context)'); return; }
   try { micStream = await navigator.mediaDevices.getUserMedia({audio:{channelCount:1, echoCancellation:true, noiseSuppression:true}}); }
   catch(e){ micStatus('mic permission denied'); return; }
-  micWS = new WebSocket((location.protocol==='https:'?'wss':'ws')+'://'+location.host+'/api/mic');
+  const force = $('mic-force').checked ? '1' : '0';
+  micWS = new WebSocket((location.protocol==='https:'?'wss':'ws')+'://'+location.host+'/api/mic?force='+force);
   micWS.binaryType='arraybuffer';
   micWS.onmessage=(m)=>{ let msg; try{ msg=JSON.parse(m.data); }catch(e){ return; }
     if(msg.type==='started'){ micStatus('listening… speak, then Stop'); }

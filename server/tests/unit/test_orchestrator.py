@@ -830,3 +830,40 @@ async def test_end_capture_without_active_capture_returns_false():
         assert await orch.end_capture("console-mic") is False
     finally:
         await media.stop()
+
+
+@pytest.mark.asyncio
+async def test_force_capture_replies_even_when_not_directed():
+    """ORCH-R91 force: a forced (console-mic) capture runs the turn even
+    when the AU marks the speech as not directed at the assistant."""
+    cfg = _make_config()
+    sm = _idle_sm(cfg)
+    au = _au_directed("test test 1 2 3")
+    au.is_directed_at_assistant = False  # would normally drop the turn
+    oc = FakeOpenClaw(reply="hi")
+    media = MediaServer(MediaConfig(port=0))
+    await media.start()
+    try:
+        orch = Orchestrator(
+            state=sm,
+            config=cfg,
+            wake_engine_factory=lambda s: FakeWakeEngine(satellite_id=s),
+            au_backend=FakeAU(au),
+            gateway=oc,
+            tts=FakeTts(),
+            media=media,
+            player=FakePlayer(devices=["Living Room speaker"]),
+        )
+        assert await orch.start_capture("console-mic", force=True) is True
+        for _ in range(3):
+            await orch.on_audio_frame("console-mic", _tone(100))
+        assert await orch.end_capture("console-mic") is True
+        await orch._turn_task  # type: ignore[attr-defined]
+        for _ in range(60):
+            if sm.state == RuntimeState.IDLE:
+                break
+            await asyncio.sleep(0.01)
+        assert sm.state == RuntimeState.IDLE
+        assert oc.events  # forced through despite is_directed_at_assistant=False
+    finally:
+        await media.stop()

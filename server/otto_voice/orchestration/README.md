@@ -530,10 +530,15 @@ PE device. It is *optional* and activated by `OTTO_ESPHOME_HOST`.
   `False` when there is no matching active capture in `CAPTURING`. It is
   the companion to `start_capture` (which opens a capture without
   wake-word detection) used by the Control Web Console microphone
-  injection: `start_capture("console-mic")` → stream PCM16 frames via
-  `on_audio_frame` → `end_capture("console-mic")`. This exercises the
-  whole pipeline (capture → understanding → gateway → TTS → playback)
-  except wake-word detection.
+  injection: `start_capture("console-mic", force=…)`, stream PCM16
+  frames via `on_audio_frame`, then `end_capture("console-mic")`. This
+  exercises the whole pipeline (capture, understanding, gateway, TTS,
+  playback) except wake-word detection. `start_capture`'s `force` flag
+  (default `False`) makes the resulting turn skip the directed/
+  intelligible drop, so a test utterance reaches the agent even when the
+  AU marks it `is_directed_at_assistant=false`. The flag rides the
+  capture markers and is reset on detach/fail so it never leaks into a
+  later wake-triggered turn.
 
 ### Conversation mode
 

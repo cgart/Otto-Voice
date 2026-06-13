@@ -260,10 +260,10 @@ class App:
     # pipeline as if a wake word had fired ("console-mic" satellite).
     _MIC_SATELLITE = "console-mic"
 
-    async def _mic_start(self) -> bool:
+    async def _mic_start(self, force: bool = False) -> bool:
         if self._orch is None:
             return False
-        return await self._orch.start_capture(self._MIC_SATELLITE)
+        return await self._orch.start_capture(self._MIC_SATELLITE, force=force)
 
     async def _mic_frame(self, pcm16: bytes) -> None:
         if self._orch is not None:

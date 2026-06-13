@@ -207,8 +207,10 @@ Companion document: `docs/contracts/control-web-console.md`.
   shall send `{"type":"error","detail":...}` and close. On success it
   shall send `{"type":"started"}`, forward each binary frame via
   `on_mic_frame`, and on a text `"stop"` message or socket close call
-  `on_mic_stop` (force-seal). This drives the whole pipeline except
-  wake-word detection (ORCH-R91).
+  `on_mic_stop` (force-seal). The `?force=1` query param is passed to
+  `on_mic_start` so the turn runs even on non-directed/unintelligible
+  speech (console "reply even if not addressed to Otto"). This drives
+  the whole pipeline except wake-word detection (ORCH-R91).
 - **WEB-R52** `GET /api/secret?path=<dotted>` shall return
   `{"path":<path>,"value":<unredacted value>}` for a secret leaf
   (last path segment in `SECRET_FIELD_NAMES`), powering the console's

@@ -382,7 +382,7 @@ async def test_mic_ws_started_and_unavailable(tmp_path, free_tcp_port):
     """@req WEB-R55."""
     import json
 
-    async def on_start():
+    async def on_start(force):
         return True
 
     # With handlers wired -> "started".

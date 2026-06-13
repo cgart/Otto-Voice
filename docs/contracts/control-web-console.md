@@ -197,7 +197,10 @@ closes. Each binary frame is fed as audio; a text `"stop"` message (or
 closing the socket) force-seals the capture, after which the turn runs
 through capture → understanding (Gemini) → agent → TTS → cast. This
 exercises the whole pipeline except wake-word detection — progress is
-visible on `/api/ws` (state) and in the logs.
+visible on `/api/ws` (state) and in the logs. A `?force=1` query
+parameter runs the turn even when the analyzer marks the speech as not
+directed at the assistant (the console's "reply even if not addressed to
+Otto" checkbox), so a test utterance always reaches the agent.
 
 ## Error envelope
 

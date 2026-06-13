@@ -275,8 +275,8 @@ async def test_mic_callbacks_delegate_to_orchestrator(monkeypatch, tmp_path, cfg
     app._orch.on_audio_frame = AsyncMock()  # type: ignore[attr-defined]
     app._orch.end_capture = AsyncMock(return_value=True)  # type: ignore[attr-defined]
 
-    assert await app._mic_start() is True  # type: ignore[attr-defined]
-    app._orch.start_capture.assert_awaited_once_with("console-mic")  # type: ignore[attr-defined]
+    assert await app._mic_start(True) is True  # type: ignore[attr-defined]
+    app._orch.start_capture.assert_awaited_once_with("console-mic", force=True)  # type: ignore[attr-defined]
     await app._mic_frame(b"\x01\x02")  # type: ignore[attr-defined]
     app._orch.on_audio_frame.assert_awaited_once_with("console-mic", b"\x01\x02")  # type: ignore[attr-defined]
     await app._mic_stop()  # type: ignore[attr-defined]
