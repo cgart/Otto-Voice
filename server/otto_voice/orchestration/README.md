@@ -507,6 +507,23 @@ PE device. It is *optional* and activated by `OTTO_ESPHOME_HOST`.
   listener) shall be logged at WARNING but shall not propagate to
   the orchestrator.
 
+### Test-message injection
+
+- **ORCH-R90** `Orchestrator.inject_understanding(au, *, satellite_id)`
+  shall run a *simulated* `AudioUnderstanding` through the real
+  pipeline, used by the Control Web Console test-message flow. It shall
+  return `False` without side effects when the state machine is not
+  `IDLE` (never clobbering an in-flight turn); otherwise it shall drive
+  `IDLE→WAKE_HIT→CAPTURING→PROCESSING` and run the shared
+  `_process_understanding` path (the same directed/intelligible filter,
+  voice-event build, gateway, TTS, playback, and cooldown as a real
+  capture) on a background task, returning `True`. Conversation
+  follow-up shall be **disabled** for an injected turn (there is no live
+  microphone on the synthetic satellite), so a `[VOICE_CONTINUE]` reply
+  ends the chain at `IDLE` instead of opening a follow-up capture.
+  Unexpected exceptions in the background turn shall be recovered to
+  `IDLE` (same `_recover_from_exception` path as a real turn).
+
 ### Conversation mode
 
 A "conversation mode" is the ability of the LLM (via the gateway

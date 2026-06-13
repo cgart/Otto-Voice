@@ -67,9 +67,9 @@ async def web(tmp_path: Path, free_tcp_port):
     async def on_ann(text):
         ann_calls.append(text)
 
-    async def on_turn(text):
-        turn_calls.append(text)
-        return None if text == "drop" else f"echo:{text}"
+    async def on_turn(text, template=None):
+        turn_calls.append((text, template))
+        return {"accepted": text != "drop", "detail": "busy" if text == "drop" else "started"}
 
     server = WebAdminServer(
         host="127.0.0.1",
@@ -407,15 +407,29 @@ async def test_test_turn_happy_drop_and_validation(web):
     server, _, _, _, _, _, _, turn_calls = web
     async with aiohttp.ClientSession() as s:
         await _configure(s, server)
-        async with s.post(f"{_url(server)}/api/control/test_turn", json={"text": "hi"}) as r:
-            assert (await r.json()) == {"accepted": True, "reply": "echo:hi"}
+        # Optional prompt_template is forwarded to the handler.
+        async with s.post(
+            f"{_url(server)}/api/control/test_turn",
+            json={"text": "hi", "prompt_template": "{t}"},
+        ) as r:
+            assert (await r.json()) == {"accepted": True, "detail": "started"}
         async with s.post(f"{_url(server)}/api/control/test_turn", json={"text": "drop"}) as r:
-            assert (await r.json()) == {"accepted": False, "reply": None}
+            assert (await r.json()) == {"accepted": False, "detail": "busy"}
         async with s.post(f"{_url(server)}/api/control/test_turn", json={}) as r:
             assert r.status == 400
         async with s.post(f"{_url(server)}/api/control/test_turn", json={"text": "   "}) as r:
             assert r.status == 400
-    assert turn_calls == ["hi", "drop"]
+    assert turn_calls == [("hi", "{t}"), ("drop", None)]
+
+
+@pytest.mark.asyncio
+async def test_get_test_template(web):
+    server, *_ = web
+    async with aiohttp.ClientSession() as s:
+        async with s.get(f"{_url(server)}/api/test_template") as r:
+            data = await r.json()
+            assert data["placeholder"] == "[text]"
+            assert "[text]" in data["template"]
 
 
 @pytest.mark.asyncio

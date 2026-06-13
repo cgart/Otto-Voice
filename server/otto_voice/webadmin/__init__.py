@@ -17,6 +17,11 @@ from .logbuffer import (
 )
 from .params import SECRET_FIELD_NAMES, describe_parameters, nest_path, redact
 from .server import WebAdminServer
+from .testturn import (
+    DEFAULT_TEST_TEMPLATE,
+    TEST_TEXT_PLACEHOLDER,
+    render_test_template,
+)
 
 __all__ = [
     "SUBSYSTEMS",
@@ -29,4 +34,7 @@ __all__ = [
     "describe_parameters",
     "redact",
     "nest_path",
+    "DEFAULT_TEST_TEMPLATE",
+    "TEST_TEXT_PLACEHOLDER",
+    "render_test_template",
 ]

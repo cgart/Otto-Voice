@@ -99,15 +99,21 @@ via current cast device, bypassing the AU/gateway pipeline. Useful for
 end-to-end smoke test from HA.
 
 ### `POST /control/test_turn`
-Body `{"text": "what time is it?"}` — runs a text test turn through
-the agent pipeline: the text is submitted to the configured gateway
-session, and the agent's reply is synthesized via the current TTS
-backend and played on the current cast device. Only wake word,
-capture, and AU are bypassed. Response
-`{"accepted": <bool>, "reply": <agent reply | null>}`; `accepted` is
-false when the turn was dropped (gateway error, empty reply,
-`NO_REPLY`). The call is synchronous and can take tens of seconds
-(agent + TTS); clients should use a generous timeout.
+Body `{"text": "what time is it?", "prompt_template": "<optional>"}` —
+injects the text as a *simulated speech-detection result* and runs it
+through the **real state machine** (the same
+`IDLE→…→PROCESSING→RESPONDING→COOLDOWN→IDLE` path as a real voice turn:
+gateway → agent reply → TTS → cast). Only wake word, capture, and AU
+are bypassed. The typed text is substituted into the detection-format
+JSON template (`prompt_template`, or the server default) at the
+`[text]` placeholder, then parsed into the canonical
+`AudioUnderstanding`, so the operator can vary tone / directedness /
+speaker, etc. The call returns immediately (the turn runs on a
+background task); response `{"accepted": <bool>, "detail": "<str>"}`
+where `accepted` is false when the server is not configured
+(`not_configured`), the rendered template fails validation
+(`invalid_template:*`), or a turn is already in flight (`busy`).
+Progress is observable on `WS /events` and in the gateway logs.
 
 ### `POST /control/restart`
 Body `{}` → graceful restart of the asyncio loop. Container itself

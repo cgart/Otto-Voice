@@ -273,30 +273,39 @@ class App:
         profile = get_profile(snap.volume_profile)
         await self.player.play(device, url, content_type=tts.mime, volume=profile.volume)
 
-    async def _on_test_turn(self, text: str) -> str | None:
-        """Text test turn (CORE-R86): gateway → agent → TTS → cast.
+    async def _on_test_turn(self, text: str, template: str | None = None) -> dict:
+        """Text test turn (CORE-R86): inject a simulated speech-detection
+        result and run it through the real state machine.
 
-        Exercises the agent leg of the pipeline with typed text,
-        bypassing only wake/capture/AU. Returns the agent's reply
-        text, or None when the turn was dropped.
+        The typed `text` is substituted into the detection-format
+        `template` (default `DEFAULT_TEST_TEMPLATE`) to build the JSON the
+        audio-understanding stage would have produced, which is parsed and
+        handed to `Orchestrator.inject_understanding`. The turn then
+        drives the same `IDLE→…→PROCESSING→RESPONDING→COOLDOWN→IDLE` path
+        as a real voice turn (gateway → TTS → cast), only wake/capture/AU
+        are bypassed.
+
+        Returns `{"accepted": bool, "detail": str}`: `accepted` is False
+        when the server is not configured (`not_configured`), the
+        rendered template fails `AudioUnderstanding` validation
+        (`invalid_template:*`), or a turn is already in flight (`busy`).
         """
         if self._orch is None:
-            return None
-        from .orchestration.backends.gateway import GatewayError, VoiceEvent
+            return {"accepted": False, "detail": "not_configured"}
+        from .orchestration.backends.audio_understanding import (
+            BackendError,
+            parse_understanding_json,
+        )
+        from .webadmin import render_test_template
 
+        rendered = render_test_template(text, template)
         try:
-            reply = await self._orch._gateway.submit_voice_event(  # type: ignore[reportPrivateUsage]
-                self._orch._config.gateway.session_key,  # type: ignore[reportPrivateUsage]
-                VoiceEvent(text=text),
-            )
-        except GatewayError as e:
-            logging.getLogger(__name__).warning("test turn gateway error: %s", e)
-            return None
-        if not reply.text or "NO_REPLY" in reply.text:
-            return None
-        # Reuse the direct synth + play path for the reply.
-        await self._on_test_announcement(reply.text)
-        return reply.text
+            au = parse_understanding_json(rendered)
+        except BackendError as e:
+            logging.getLogger(__name__).warning("test turn invalid template: %s", e)
+            return {"accepted": False, "detail": f"invalid_template:{e.code}"}
+        started = await self._orch.inject_understanding(au)
+        return {"accepted": started, "detail": "started" if started else "busy"}
 
     # --- orchestration ------------------------------------------------
 

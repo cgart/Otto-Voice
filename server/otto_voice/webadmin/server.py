@@ -29,13 +29,14 @@ from ..core.state import RuntimeState, StateMachine
 from .console import CONSOLE_HTML
 from .logbuffer import SUBSYSTEMS, LogRingBuffer
 from .params import SECRET_FIELD_NAMES, describe_parameters, nest_path, redact
+from .testturn import DEFAULT_TEST_TEMPLATE, TEST_TEXT_PLACEHOLDER
 
 log = logging.getLogger(__name__)
 
 ReloadHandler = Callable[[RuntimeConfig], Awaitable[None]]
 RestartHandler = Callable[[], Awaitable[None]]
 TestAnnouncementHandler = Callable[[str], Awaitable[None]]
-TestTurnHandler = Callable[[str], Awaitable[str | None]]
+TestTurnHandler = Callable[[str, "str | None"], Awaitable[dict]]
 
 
 class WebAdminServer:
@@ -81,6 +82,7 @@ class WebAdminServer:
         r.add_get("/api/secret", self._get_secret)
         r.add_post("/api/config", self._set_config)
         r.add_get("/api/logs", self._get_logs)
+        r.add_get("/api/test_template", self._get_test_template)
         r.add_post("/api/control/mute", self._ctl_mute)
         r.add_post("/api/control/volume", self._ctl_volume)
         r.add_post("/api/control/profile", self._ctl_profile)
@@ -281,19 +283,30 @@ class WebAdminServer:
         await self._on_test(text)
         return web.json_response({"queued": True})
 
+    async def _get_test_template(self, _: web.Request) -> web.Response:
+        """Default detection-format template + placeholder for the test
+        message UI (so the console pre-fills the editable template)."""
+        return web.json_response(
+            {"template": DEFAULT_TEST_TEMPLATE, "placeholder": TEST_TEXT_PLACEHOLDER}
+        )
+
     async def _ctl_test_turn(self, request: web.Request) -> web.Response:
         if (resp := self._require_configured()) is not None:
             return resp
         try:
-            text = str((await request.json())["text"]).strip()
+            data = await request.json()
+            text = str(data["text"]).strip()
+            template = data.get("prompt_template")
         except (KeyError, ValueError, TypeError):
             return self._bad("text (non-empty string) required")
         if not text:
             return self._bad("text (non-empty string) required")
         if self._on_test_turn is None:
             return self._bad("test turn handler not wired", code="UNSUPPORTED")
-        reply = await self._on_test_turn(text)
-        return web.json_response({"accepted": reply is not None, "reply": reply})
+        result = await self._on_test_turn(
+            text, str(template) if template is not None else None
+        )
+        return web.json_response(result)
 
     async def _ctl_restart(self, _: web.Request) -> web.Response:
         await self._on_restart()

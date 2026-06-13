@@ -21,10 +21,10 @@ log = logging.getLogger(__name__)
 BootstrapHandler = Callable[[RuntimeConfig], Awaitable[None]]
 RestartHandler = Callable[[], Awaitable[None]]
 TestAnnouncementHandler = Callable[[str], Awaitable[None]]
-# Text test turn: gateway → agent → TTS → cast. Returns the agent's
-# reply text, or None when the turn was dropped (gateway error,
-# NO_REPLY, server not bootstrapped).
-TestTurnHandler = Callable[[str], Awaitable[str | None]]
+# Text test turn: injects a simulated speech-detection result and runs
+# it through the state machine. Args are (text, prompt_template|None);
+# returns a {"accepted": bool, "detail": str} result dict.
+TestTurnHandler = Callable[[str, "str | None"], Awaitable[dict]]
 
 
 class ControlApi:
@@ -218,26 +218,32 @@ class ControlApi:
         return web.json_response({"queued": True})
 
     async def _control_test_turn(self, request: web.Request) -> web.Response:
-        """CORE-R86: text test turn through gateway → agent → TTS → cast.
+        """CORE-R86: text test turn through the real state machine.
 
         Unlike `test_announcement` (fixed text straight to TTS), this
-        exercises the agent leg of the pipeline: the text is submitted
-        to the configured gateway session, and the agent's reply is
-        synthesized and played. Only wake/capture/AU are bypassed.
+        injects the text as a *simulated* speech-detection result and
+        runs it through the orchestrator's state machine (gateway → agent
+        → TTS → cast); only wake/capture/AU are bypassed. The optional
+        `prompt_template` overrides the detection-format template the text
+        is substituted into. Returns the handler's
+        `{"accepted": bool, "detail": str}` result.
         """
         if (resp := self._require_configured()) is not None:
             return resp
         try:
             data = await request.json()
             text = str(data["text"]).strip()
+            template = data.get("prompt_template")
         except (KeyError, ValueError, TypeError):
             return self._bad("text (non-empty string) required")
         if not text:
             return self._bad("text (non-empty string) required")
         if self._on_test_turn is None:
             return self._bad("test turn handler not wired", code="UNSUPPORTED")
-        reply = await self._on_test_turn(text)
-        return web.json_response({"accepted": reply is not None, "reply": reply})
+        result = await self._on_test_turn(
+            text, str(template) if template is not None else None
+        )
+        return web.json_response(result)
 
     async def _control_restart(self, _: web.Request) -> web.Response:
         await self._on_restart()

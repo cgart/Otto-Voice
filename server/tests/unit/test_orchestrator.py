@@ -654,3 +654,134 @@ async def test_capture_started_signal_includes_wake_triggered_flag():
         runner.cancel()
     finally:
         await media.stop()
+
+
+# --------------------------------------------------------------------------
+# inject_understanding (ORCH-R90): test-message flow through the real SM
+# --------------------------------------------------------------------------
+
+
+def _make_inject_orch(sm, cfg, *, gateway, signals=None, media):
+    return Orchestrator(
+        state=sm,
+        config=cfg,
+        wake_engine_factory=lambda s: FakeWakeEngine(satellite_id=s),
+        au_backend=FakeAU(_au_directed()),
+        gateway=gateway,
+        tts=FakeTts(),
+        media=media,
+        player=FakePlayer(devices=["Living Room speaker"]),
+        signal_sink=signals,
+    )
+
+
+def _idle_sm(cfg) -> StateMachine:
+    sm = StateMachine()
+    sm.transition(RuntimeState.IDLE)
+    sm.set_configured(True, degraded=False)
+    sm.set_output_device(cfg.playback.default_device)
+    return sm
+
+
+@pytest.mark.asyncio
+async def test_inject_understanding_rejected_when_not_idle():
+    """@req ORCH-R90: a no-op (returns False) unless the server is IDLE."""
+    cfg = _make_config()
+    sm = StateMachine()  # UNCONFIGURED
+    media = MediaServer(MediaConfig(port=0))
+    await media.start()
+    try:
+        orch = _make_inject_orch(sm, cfg, gateway=FakeOpenClaw(), media=media)
+        assert await orch.inject_understanding(_au_directed("hi")) is False
+        assert sm.state == RuntimeState.UNCONFIGURED
+    finally:
+        await media.stop()
+
+
+@pytest.mark.asyncio
+async def test_inject_understanding_drives_state_machine_and_plays():
+    """@req ORCH-R90: an injected understanding runs the same gateway →
+    TTS → playback → cooldown path and returns to IDLE."""
+    cfg = _make_config()
+    sm = _idle_sm(cfg)
+    oc = FakeOpenClaw(reply="hello there")
+    signals = FakeSignals()
+    media = MediaServer(MediaConfig(port=0))
+    await media.start()
+    try:
+        orch = _make_inject_orch(sm, cfg, gateway=oc, signals=signals, media=media)
+        assert await orch.inject_understanding(_au_directed("hi otto")) is True
+        await orch._turn_task  # type: ignore[attr-defined]
+        assert sm.state == RuntimeState.IDLE
+        # The simulated transcript reached the gateway and was spoken.
+        assert oc.events and "hi otto" in oc.events[0].text
+        assert orch._tts.calls and orch._player.calls  # type: ignore[attr-defined]
+        assert sm.snapshot().last_transcript == "hi otto"
+        assert signals.processing_started == 1 and signals.finished == 1
+    finally:
+        await media.stop()
+
+
+@pytest.mark.asyncio
+async def test_inject_understanding_drops_non_directed_through_state_machine():
+    """@req ORCH-R90: a non-directed simulated turn still routes
+    PROCESSING → ERROR → IDLE (no gateway call)."""
+    cfg = _make_config()
+    sm = _idle_sm(cfg)
+    oc = FakeOpenClaw()
+    media = MediaServer(MediaConfig(port=0))
+    await media.start()
+    try:
+        orch = _make_inject_orch(sm, cfg, gateway=oc, media=media)
+        au = _au_directed("overheard")
+        au.is_directed_at_assistant = False
+        assert await orch.inject_understanding(au) is True
+        await orch._turn_task  # type: ignore[attr-defined]
+        assert sm.state == RuntimeState.IDLE
+        assert oc.events == []  # never reached the gateway
+    finally:
+        await media.stop()
+
+
+@pytest.mark.asyncio
+async def test_inject_understanding_never_opens_conversation_followup():
+    """@req ORCH-R90: even a [VOICE_CONTINUE] reply must not open a
+    follow-up capture for an injected turn (no live mic)."""
+    cfg = _make_config()
+    sm = _idle_sm(cfg)
+    sm.set_satellite_connected(True)
+    oc = FakeOpenClaw(reply="sure", conversation_continue=True)
+    media = MediaServer(MediaConfig(port=0))
+    await media.start()
+    try:
+        orch = _make_inject_orch(sm, cfg, gateway=oc, media=media)
+        assert await orch.inject_understanding(_au_directed("hi")) is True
+        await orch._turn_task  # type: ignore[attr-defined]
+        assert sm.state == RuntimeState.IDLE  # IDLE, not CAPTURING
+        assert sm.conversation_depth == 0
+    finally:
+        await media.stop()
+
+
+@pytest.mark.asyncio
+async def test_inject_understanding_recovers_from_unexpected_exception():
+    """@req ORCH-R90: a non-gateway exception in the injected turn is
+    caught and recovered to IDLE."""
+    cfg = _make_config()
+    sm = _idle_sm(cfg)
+
+    class _BoomGateway:
+        async def submit_voice_event(self, *a, **k):
+            raise ValueError("boom")
+
+    signals = FakeSignals()
+    media = MediaServer(MediaConfig(port=0))
+    await media.start()
+    try:
+        orch = _make_inject_orch(sm, cfg, gateway=_BoomGateway(), signals=signals, media=media)
+        assert await orch.inject_understanding(_au_directed("hi")) is True
+        await orch._turn_task  # type: ignore[attr-defined]
+        assert sm.state == RuntimeState.IDLE
+        assert signals.idle_resets >= 1
+    finally:
+        await media.stop()

@@ -247,8 +247,8 @@ async def server(tmp_path, free_tcp_port):
     async def on_ann(_t):
         pass
 
-    async def on_turn(text):
-        return f"r:{text}"
+    async def on_turn(text, template=None):
+        return {"accepted": True, "detail": "started"}
 
     srv = WebAdminServer(
         host="127.0.0.1",
@@ -345,7 +345,7 @@ async def test_control_mirrors_core_api(server):
             assert (await r.json())["restarting"] is True
         await s.post(f"{_u(srv)}/api/control/reload", json=_bootstrap_payload())
         async with s.post(f"{_u(srv)}/api/control/test_turn", json={"text": "hi"}) as r:
-            assert (await r.json()) == {"accepted": True, "reply": "r:hi"}
+            assert (await r.json()) == {"accepted": True, "detail": "started"}
 
 
 @pytest.mark.asyncio

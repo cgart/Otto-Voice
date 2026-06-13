@@ -27,7 +27,10 @@ CONSOLE_HTML = """<!doctype html>
   h2 { font-size: 14px; text-transform: uppercase; letter-spacing: .05em; color: #94a3b8; margin: 0 0 10px; }
   .row { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
   label { flex: 1; font-size: 13px; }
-  input, select, button { font: inherit; background: #0f172a; color: inherit; border: 1px solid #334155; border-radius: 6px; padding: 4px 8px; }
+  input, select, button, textarea { font: inherit; background: #0f172a; color: inherit; border: 1px solid #334155; border-radius: 6px; padding: 4px 8px; }
+  #tt-template { width: 100%; box-sizing: border-box; font-family: ui-monospace, monospace; font-size: 12px; }
+  #tt-result { margin-top: 8px; font-size: 13px; color: #94a3b8; }
+  code { background: #0f172a; padding: 1px 4px; border-radius: 4px; }
   button { cursor: pointer; background: #2563eb; border-color: #2563eb; }
   button.secondary { background: #334155; border-color: #334155; }
   #params { display: grid; grid-template-columns: repeat(auto-fill, minmax(460px, 1fr)); gap: 16px 28px; align-content: start; }
@@ -86,11 +89,26 @@ CONSOLE_HTML = """<!doctype html>
         <button class="secondary" onclick="ctl('reload',{})">Reload</button>
         <button class="secondary" onclick="ctl('restart',{})">Restart</button>
       </div>
-      <div class="row">
-        <input id="testmsg" placeholder="Test message…" style="flex:1">
-        <button onclick="sendTest()">Send turn</button>
-      </div>
       <div class="row"><button onclick="ctl('test_announcement',{text:'Otto announcement test.'})">Test announcement</button></div>
+    </section>
+    <section>
+      <h2>Test message</h2>
+      <div class="tabs" id="tt-tabs">
+        <div class="tab active" data-tt="msg" onclick="ttTab('msg')">Message</div>
+        <div class="tab" data-tt="fmt" onclick="ttTab('fmt')">Detection format</div>
+      </div>
+      <div id="tt-msg">
+        <div class="row">
+          <input id="testmsg" placeholder="Type a message…" style="flex:1">
+          <button onclick="sendTest()">Send turn</button>
+        </div>
+        <small>Injected as if speech detection produced it — runs the full state machine (wake/capture/AU bypassed).</small>
+        <div id="tt-result"></div>
+      </div>
+      <div id="tt-fmt" style="display:none">
+        <small>Detection-format JSON the analyzer returns. <code>[text]</code> is replaced by your message; edit only to change tone, directedness, speaker, etc.</small>
+        <textarea id="tt-template" rows="11" spellcheck="false"></textarea>
+      </div>
     </section>
   </div>
   <section>
@@ -123,7 +141,21 @@ async function getJSON(u){ const r = await fetch(u); return r.json(); }
 async function postJSON(u, b){ const r = await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}); return r.json(); }
 
 function ctl(name, body){ return postJSON('/api/control/'+name, body).then(loadState); }
-function sendTest(){ const t=$('testmsg').value.trim(); if(t) postJSON('/api/control/test_turn',{text:t}); }
+
+function ttTab(which){
+  document.querySelectorAll('#tt-tabs .tab').forEach(t=>t.classList.toggle('active', t.dataset.tt===which));
+  $('tt-msg').style.display = which==='msg' ? '' : 'none';
+  $('tt-fmt').style.display = which==='fmt' ? '' : 'none';
+}
+async function loadTestTemplate(){
+  try { const r = await getJSON('/api/test_template'); $('tt-template').value = r.template; } catch(e){}
+}
+async function sendTest(){
+  const t = $('testmsg').value.trim(); if(!t) return;
+  $('tt-result').textContent = 'sending…';
+  const res = await postJSON('/api/control/test_turn', {text:t, prompt_template:$('tt-template').value});
+  $('tt-result').textContent = res.accepted ? ('accepted — '+res.detail) : ('not accepted — '+res.detail);
+}
 
 function renderState(s){
   $('state-pill').textContent = s.state + (s.degraded ? ' (degraded)' : '');
@@ -301,7 +333,7 @@ function connectWS(){
   ws.onclose = ()=> setTimeout(connectWS, 2000);
 }
 
-(async function(){ await initSubs(); await initProfiles(); await loadState(); await loadParams(); await loadLogs(); connectWS(); })();
+(async function(){ await initSubs(); await initProfiles(); await loadTestTemplate(); await loadState(); await loadParams(); await loadLogs(); connectWS(); })();
 </script>
 </body>
 </html>

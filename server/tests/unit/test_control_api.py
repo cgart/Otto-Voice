@@ -525,11 +525,12 @@ async def turn_api_server(tmp_path: Path, free_tcp_port):
     async def on_test(text):
         pass
 
-    async def on_test_turn(text: str) -> str | None:
-        turn_calls.append(text)
-        # "drop" simulates a turn the handler dropped (gateway error,
-        # NO_REPLY, ...).
-        return None if text == "drop" else f"echo: {text}"
+    async def on_test_turn(text: str, template: str | None = None) -> dict:
+        turn_calls.append((text, template))
+        # "drop" simulates a turn the handler could not start (e.g. busy).
+        if text == "drop":
+            return {"accepted": False, "detail": "busy"}
+        return {"accepted": True, "detail": "started"}
 
     api = ControlApi(
         host="127.0.0.1",
@@ -556,28 +557,31 @@ async def test_control_test_turn_blocked_when_unconfigured(turn_api_server):
 
 
 @pytest.mark.asyncio
-async def test_control_test_turn_happy_returns_reply(turn_api_server):
-    """@req CORE-R86: text reaches the handler; the agent reply is returned."""
+async def test_control_test_turn_happy_returns_result(turn_api_server):
+    """@req CORE-R86: text (and optional template) reach the handler; the
+    handler's result dict is returned verbatim."""
     api, turn_calls = turn_api_server
     async with aiohttp.ClientSession() as s:
         await s.post(f"{_base_url(api)}/bootstrap", json=_bootstrap_payload())
-        async with s.post(f"{_base_url(api)}/control/test_turn", json={"text": "hi"}) as r:
+        async with s.post(
+            f"{_base_url(api)}/control/test_turn",
+            json={"text": "hi", "prompt_template": "{tmpl}"},
+        ) as r:
             assert r.status == 200
-            payload = await r.json()
-            assert payload == {"accepted": True, "reply": "echo: hi"}
-    assert turn_calls == ["hi"]
+            assert (await r.json()) == {"accepted": True, "detail": "started"}
+    assert turn_calls == [("hi", "{tmpl}")]
 
 
 @pytest.mark.asyncio
 async def test_control_test_turn_dropped_turn_not_accepted(turn_api_server):
-    """@req CORE-R86: a dropped turn reports accepted=False, reply=None."""
+    """@req CORE-R86: a turn the handler could not start reports
+    accepted=False."""
     api, _ = turn_api_server
     async with aiohttp.ClientSession() as s:
         await s.post(f"{_base_url(api)}/bootstrap", json=_bootstrap_payload())
         async with s.post(f"{_base_url(api)}/control/test_turn", json={"text": "drop"}) as r:
             assert r.status == 200
-            payload = await r.json()
-            assert payload == {"accepted": False, "reply": None}
+            assert (await r.json()) == {"accepted": False, "detail": "busy"}
 
 
 @pytest.mark.asyncio
