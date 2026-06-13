@@ -20,7 +20,7 @@ CONSOLE_HTML = """<!doctype html>
   header { padding: 12px 20px; background: #1e293b; display: flex; align-items: center; gap: 16px; }
   header h1 { font-size: 18px; margin: 0; }
   #state-pill { font-size: 13px; padding: 3px 10px; border-radius: 999px; background: #334155; }
-  main { display: grid; grid-template-columns: 360px 1fr; gap: 16px; padding: 16px; }
+  main { display: grid; grid-template-columns: 520px 1fr; gap: 16px; padding: 16px; }
   section { background: #1e293b; border-radius: 10px; padding: 14px; }
   h2 { font-size: 14px; text-transform: uppercase; letter-spacing: .05em; color: #94a3b8; margin: 0 0 10px; }
   .row { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
@@ -28,14 +28,17 @@ CONSOLE_HTML = """<!doctype html>
   input, select, button { font: inherit; background: #0f172a; color: inherit; border: 1px solid #334155; border-radius: 6px; padding: 4px 8px; }
   button { cursor: pointer; background: #2563eb; border-color: #2563eb; }
   button.secondary { background: #334155; border-color: #334155; }
-  #params { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 2px 18px; }
+  #params { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 2px 18px; }
   .prow { display: flex; align-items: center; gap: 8px; margin: 3px 0; }
-  .prow label { flex: 1 1 auto; min-width: 0; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .prow input, .prow select { flex: 0 0 120px; min-width: 0; box-sizing: border-box; }
+  .prow label { flex: 1 1 auto; min-width: 0; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .prow input, .prow select { flex: 0 0 130px; min-width: 0; box-sizing: border-box; }
   .prow button { flex: 0 0 auto; padding: 3px 8px; }
   #params-section { margin: 0 16px 16px; }
+  .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+  .tab { cursor: pointer; padding: 4px 12px; border-radius: 6px; background: #334155; border: 1px solid #334155; font-size: 13px; }
+  .tab.active { background: #2563eb; border-color: #2563eb; }
   @media (max-width: 760px) { main { grid-template-columns: 1fr; } #logs { height: 45vh; } }
-  #logs { font-family: ui-monospace, monospace; font-size: 12px; height: 60vh; overflow: auto; background: #020617; border-radius: 8px; padding: 8px; }
+  #logs { font-family: ui-monospace, monospace; font-size: 12px; height: 50vh; overflow: auto; background: #020617; border-radius: 8px; padding: 8px; }
   .log { white-space: pre-wrap; padding: 1px 0; }
   .lvl-WARNING { color: #fbbf24; } .lvl-ERROR, .lvl-CRITICAL { color: #f87171; } .lvl-DEBUG { color: #64748b; }
   .sub { color: #38bdf8; }
@@ -86,7 +89,8 @@ CONSOLE_HTML = """<!doctype html>
   </section>
 </main>
 <section id="params-section">
-  <h2>Parameters <small>— change any value and press “set”; changes are saved and survive a restart</small></h2>
+  <h2>Configuration <small>— pick a subsystem; changes are saved and survive a restart</small></h2>
+  <div id="param-tabs" class="tabs"></div>
   <div id="params"></div>
 </section>
 <script>
@@ -113,14 +117,40 @@ function renderState(s){
 
 async function loadState(){ renderState(await getJSON('/api/state')); }
 
+let allParams = [], paramConfig = {}, activeTab = null;
+
 async function loadParams(){
-  const {parameters} = await getJSON('/api/parameters');
-  const {config} = await getJSON('/api/config');
-  const get = (p) => p.split('.').reduce((o,k)=> (o||{})[k], config);
-  $('params').innerHTML = '';
-  for (const p of parameters){
-    const row = document.createElement('div'); row.className='prow';
-    const lab = document.createElement('label'); lab.textContent = p.path; lab.title = p.path; row.appendChild(lab);
+  allParams = (await getJSON('/api/parameters')).parameters;
+  paramConfig = (await getJSON('/api/config')).config || {};
+  // One tab per top-level config section (subsystem), in first-seen order.
+  const groups = [];
+  for (const p of allParams){ const g = p.path.split('.')[0]; if (!groups.includes(g)) groups.push(g); }
+  if (!groups.includes(activeTab)) activeTab = groups[0] || null;
+  renderParamTabs(groups);
+  renderParamsForTab();
+}
+
+function renderParamTabs(groups){
+  const tabs = $('param-tabs'); tabs.innerHTML = '';
+  for (const g of groups){
+    const b = document.createElement('div');
+    b.className = 'tab' + (g === activeTab ? ' active' : '');
+    b.textContent = g;
+    b.onclick = () => { activeTab = g; renderParamTabs(groups); renderParamsForTab(); };
+    tabs.appendChild(b);
+  }
+}
+
+function renderParamsForTab(){
+  const get = (p) => p.split('.').reduce((o,k)=> (o||{})[k], paramConfig);
+  const box = $('params'); box.innerHTML = '';
+  for (const p of allParams){
+    if (p.path.split('.')[0] !== activeTab) continue;
+    const row = document.createElement('div'); row.className = 'prow';
+    // Drop the leading "<subsystem>." from the displayed name; the full
+    // dotted path is kept for the API call and the hover tooltip.
+    const shortName = p.path.substring(p.path.indexOf('.') + 1);
+    const lab = document.createElement('label'); lab.textContent = shortName; lab.title = p.path; row.appendChild(lab);
     let inp;
     if (p.type==='enum'){ inp=document.createElement('select'); inp.innerHTML=p.options.map(o=>`<option>${o}</option>`).join(''); }
     else if (p.type==='bool'){ inp=document.createElement('input'); inp.type='checkbox'; }
@@ -131,9 +161,9 @@ async function loadParams(){
     btn.onclick = async ()=>{
       let v = p.type==='bool'? inp.checked : inp.value;
       if (p.type==='int') v=parseInt(v,10); if (p.type==='float') v=parseFloat(v);
-      await postJSON('/api/config',{path:p.path, value:v}); loadParams();
+      await postJSON('/api/config',{path:p.path, value:v}); await loadParams();
     };
-    row.appendChild(inp); row.appendChild(btn); $('params').appendChild(row);
+    row.appendChild(inp); row.appendChild(btn); box.appendChild(row);
   }
 }
 
