@@ -145,8 +145,11 @@ Companion document: `docs/contracts/control-web-console.md`.
 - **WEB-R41** `GET /` shall serve the bundled single-page console as
   `text/html`.
 - **WEB-R42** `GET /api/health` shall return `200 {"status":"ok"}`.
-- **WEB-R43** `GET /api/state` shall return the
-  `StateMachine.snapshot().as_json()` shape (CORE-R25).
+- **WEB-R43** `GET /api/state` (and the websocket `state` frames) shall
+  return the `StateMachine.snapshot().as_json()` shape (CORE-R25),
+  merged with any fields from an injected `extra_status` callable —
+  used to surface `ha_connected` (whether the control API holds a live
+  `/events` client). The console's status panel reads these.
 - **WEB-R44** `GET /api/subsystems` shall return
   `{"subsystems": [...]}` (WEB-R12).
 - **WEB-R45** `GET /api/parameters` shall return

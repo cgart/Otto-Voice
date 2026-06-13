@@ -53,7 +53,12 @@ Returns `200 {"status": "ok"}`.
 
 ### `GET /api/state`
 Returns the runtime snapshot (same shape as Control API `GET /state`,
-see `docs/state-machine.md §Snapshot`).
+see `docs/state-machine.md §Snapshot`), merged with a few console-only
+status fields — currently `ha_connected` (a boolean: whether Home
+Assistant currently holds the control API's `/events` WebSocket). The
+console's left-pane **status panel** renders these alongside the state
+machine status, satellite/microphone, audio-capture activity, selected
+cast device, configured/degraded, and mute.
 
 ### `GET /api/subsystems`
 Returns `{"subsystems": ["audio_processing", "ingest", …]}`.

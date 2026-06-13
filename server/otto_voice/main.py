@@ -108,6 +108,7 @@ class App:
             on_restart=self._on_restart,
             on_test_announcement=self._on_test_announcement,
             on_test_turn=self._on_test_turn,
+            extra_status=self._extra_status,
         )
 
         async def _frame(sat_id: str, pcm16: bytes) -> None:
@@ -230,6 +231,12 @@ class App:
             except Exception as e:  # CancelledError is BaseException — not caught
                 logging.getLogger(__name__).warning("cast discovery failed: %s", e)
             await asyncio.sleep(self.discover_interval_seconds)
+
+    def _extra_status(self) -> dict:
+        """Extra status fields merged into the Control Web Console state
+        payload. Home Assistant connectivity is inferred from whether the
+        control API currently holds a live `/events` client."""
+        return {"ha_connected": self.api.is_ha_connected}
 
     async def _on_test_announcement(self, text: str) -> None:
         if self._orch is None:

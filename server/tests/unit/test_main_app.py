@@ -203,6 +203,21 @@ async def test_app_init_no_bridge(monkeypatch, tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_extra_status_reports_ha_connectivity(monkeypatch, tmp_path):
+    """App._extra_status mirrors the control API's HA connectivity into
+    the web console state payload."""
+    _set_env(monkeypatch, tmp_path)
+    from otto_voice.main import App
+
+    app = App()
+    # No /events client yet -> HA reported disconnected.
+    assert app._extra_status() == {"ha_connected": False}  # type: ignore[attr-defined]
+    # Simulate a live HA /events client on the control API.
+    app.api._ws_clients.add(object())  # type: ignore[attr-defined]
+    assert app._extra_status() == {"ha_connected": True}  # type: ignore[attr-defined]
+
+
+@pytest.mark.asyncio
 async def test_app_init_with_bridge(monkeypatch, tmp_path):
     _set_env(monkeypatch, tmp_path, esphome=True)
     from otto_voice.main import App

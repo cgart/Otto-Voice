@@ -51,6 +51,14 @@ CONSOLE_HTML = """<!doctype html>
   .sub { color: #38bdf8; }
   .toolbar { display:flex; gap:8px; margin-bottom:8px; flex-wrap: wrap; }
   small { color:#94a3b8; }
+  #status .srow { display: flex; align-items: center; gap: 8px; margin: 5px 0; font-size: 13px; }
+  #status .dot { width: 9px; height: 9px; border-radius: 50%; flex: 0 0 auto; background: #64748b; }
+  #status .dot.ok { background: #22c55e; }
+  #status .dot.bad { background: #ef4444; }
+  #status .dot.warn { background: #fbbf24; }
+  #status .slabel { flex: 0 0 165px; color: #94a3b8; }
+  #status .sval { min-width: 0; color: #e2e8f0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #status-extra { display: block; margin-top: 10px; line-height: 1.6; }
 </style>
 </head>
 <body>
@@ -61,6 +69,11 @@ CONSOLE_HTML = """<!doctype html>
 </header>
 <main>
   <div>
+    <section>
+      <h2>Status</h2>
+      <div id="status"></div>
+      <small id="status-extra"></small>
+    </section>
     <section>
       <h2>Live controls</h2>
       <div class="row"><label>Mute</label><input type="checkbox" id="mute"></div>
@@ -120,6 +133,41 @@ function renderState(s){
   if (s.output_device && !devs.includes(s.output_device)) devs.push(s.output_device);
   dev.innerHTML = devs.map(d=>`<option ${d===s.output_device?'selected':''}>${d}</option>`).join('');
   $('profile').value = s.volume_profile;
+  renderStatus(s);
+}
+
+function statusItems(s){
+  const st = (s.state||'').toUpperCase();
+  const capturing = st==='WAKE_HIT' || st==='CAPTURING';
+  const inTurn = capturing || st==='PROCESSING' || st==='RESPONDING';
+  const castFound = !!s.output_device && (s.discovered_devices||[]).includes(s.output_device);
+  const items = [
+    {label:'State machine', val:(s.state||'?')+(s.degraded?' (degraded)':''),
+     cls:(st==='ERROR'||st==='UNCONFIGURED')?'bad':(inTurn?'warn':'ok')},
+  ];
+  if ('ha_connected' in s) items.push({label:'Home Assistant', val:s.ha_connected?'connected':'disconnected', cls:s.ha_connected?'ok':'bad'});
+  items.push({label:'Microphone (satellite)', val:s.satellite_connected?'streaming':'offline', cls:s.satellite_connected?'ok':'bad'});
+  items.push({label:'Audio capture', val:capturing?'capturing':'idle', cls:capturing?'warn':''});
+  items.push({label:'Cast device', val:s.output_device?(s.output_device+(castFound?'':' (not found)')):'none selected', cls:s.output_device?(castFound?'ok':'warn'):''});
+  items.push({label:'Configured', val:s.configured?'yes':'no', cls:s.configured?'ok':'bad'});
+  items.push({label:'Muted', val:s.muted?'yes':'no', cls:s.muted?'warn':'ok'});
+  return items;
+}
+
+function renderStatus(s){
+  const box=$('status'); box.innerHTML='';
+  for (const it of statusItems(s)){
+    const row=document.createElement('div'); row.className='srow';
+    const dot=document.createElement('span'); dot.className='dot'+(it.cls?(' '+it.cls):'');
+    const lab=document.createElement('span'); lab.className='slabel'; lab.textContent=it.label;
+    const val=document.createElement('span'); val.className='sval'; val.textContent=it.val; val.title=it.val;
+    row.appendChild(dot); row.appendChild(lab); row.appendChild(val); box.appendChild(row);
+  }
+  const b=s.selected_backends||{};
+  $('status-extra').textContent =
+    'AU: '+(b.audio_understanding||'—')+' · TTS: '+(b.tts||'—')+
+    ' · profile: '+(s.volume_profile||'—')+' · vol '+(s.volume??'—')+
+    ' · conv depth '+(s.conversation_depth??0)+' · up '+(s.uptime_seconds??0)+'s';
 }
 
 async function loadState(){ renderState(await getJSON('/api/state')); }
