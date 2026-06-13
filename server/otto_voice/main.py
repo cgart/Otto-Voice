@@ -162,6 +162,7 @@ class App:
             backend_model_override=cfg.gateway.backend_model_override,
             conversation_enabled=cfg.conversation.enabled,
             gateway_provider=cfg.gateway.gateway_provider,
+            timeout_ms=cfg.gateway.timeout_ms,
         )
 
         def wake_factory(satellite_id: str) -> WakeWordEngine:

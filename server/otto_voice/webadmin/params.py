@@ -69,6 +69,10 @@ PARAM_META: dict[str, dict[str, Any]] = {
     "gateway.backend_model_override": {"provider": "openclaw", "help": (
         "Optional LLM override sent to OpenClaw as x-openclaw-model. Hermes selects "
         "the LLM server-side, so it is ignored there.")},
+    "gateway.timeout_ms": {"provider": None, "help": (
+        "Per-call budget (ms) for the agent reply before the turn is aborted with a "
+        "gateway timeout. Raise it if the agent's replies (context recall + LLM "
+        "generation) routinely take longer.")},
     "audio_understanding.backend": {"provider": None, "help": (
         "Audio-understanding backend. v1 supports 'gemini' (full multimodal "
         "analysis of the captured clip).")},

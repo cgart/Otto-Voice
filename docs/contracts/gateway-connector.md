@@ -46,11 +46,16 @@ class GatewayConnector(Protocol):
         session_key: str,
         voice_event: VoiceEvent,
         *,
-        budget_ms: int = 12000,
+        budget_ms: int | None = None,
     ) -> GatewayReply: ...
 ```
 
-Returns the final reply (text + flags), or raises.
+Returns the final reply (text + flags), or raises. When `budget_ms` is
+`None` the connector uses its configured default
+(`GatewayHttpConnector(timeout_ms=…)`, wired from `gateway.timeout_ms`,
+default 12000 ms); a non-`None` `budget_ms` overrides it for that call.
+The HTTP request is bounded by this budget and a `GatewayTimeout` is
+raised when the agent does not reply in time.
 
 ## Voice event builder (spec §10.4)
 

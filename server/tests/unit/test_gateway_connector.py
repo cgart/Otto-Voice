@@ -82,6 +82,18 @@ async def test_submit_returns_reply(server):
 
 
 @pytest.mark.asyncio
+async def test_submit_uses_configured_timeout_and_explicit_budget_override(server):
+    """The connector's `timeout_ms` is the default per-call budget, and an
+    explicit `budget_ms` overrides it."""
+    port, state = server
+    conn = GatewayHttpConnector(f"http://127.0.0.1:{port}", "tok", timeout_ms=7000)
+    assert conn._timeout_ms == 7000  # type: ignore[attr-defined]
+    # Explicit per-call budget exercises the override branch.
+    reply = await conn.submit_voice_event("S1", VoiceEvent(text="hi"), budget_ms=9000)
+    assert reply.text == "hi back"
+
+
+@pytest.mark.asyncio
 async def test_submit_logs_prompt_and_reply(server, caplog):
     """The connector logs both the prompt text sent to the gateway and
     the reply text received, so they surface in the Control Web Console

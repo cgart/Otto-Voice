@@ -82,7 +82,7 @@ class GatewayConnector(Protocol):
         session_key: str,
         voice_event: VoiceEvent,
         *,
-        budget_ms: int = 12000,
+        budget_ms: int | None = None,
     ) -> GatewayReply: ...
 
 
@@ -123,6 +123,7 @@ class GatewayHttpConnector:
         backend_model_override: str | None = None,
         conversation_enabled: bool = True,
         gateway_provider: str = "openclaw",
+        timeout_ms: int = 12000,
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._token = gateway_token
@@ -131,6 +132,7 @@ class GatewayHttpConnector:
         self._backend_model_override = backend_model_override
         self._conversation_enabled = conversation_enabled
         self._gateway_provider = gateway_provider
+        self._timeout_ms = timeout_ms
 
     @property
     def gateway_provider(self) -> str:
@@ -141,8 +143,11 @@ class GatewayHttpConnector:
         session_key: str,
         voice_event: VoiceEvent,
         *,
-        budget_ms: int = 12000,
+        budget_ms: int | None = None,
     ) -> GatewayReply:
+        # Per-call budget defaults to the connector's configured
+        # `timeout_ms` (gateway.timeout_ms) unless a caller overrides it.
+        budget = self._timeout_ms if budget_ms is None else budget_ms
         # Imports are local to avoid circular references with the
         # provider-specific helper modules.
         from . import openclaw as openclaw_provider
@@ -182,7 +187,7 @@ class GatewayHttpConnector:
                 voice_event=voice_event,
                 instruction=voice_intercom_instruction(),
             )
-        timeout = aiohttp.ClientTimeout(total=budget_ms / 1000.0)
+        timeout = aiohttp.ClientTimeout(total=budget / 1000.0)
         try:
             async with aiohttp.ClientSession(timeout=timeout) as session:
                 async with session.post(
