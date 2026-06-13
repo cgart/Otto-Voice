@@ -21,7 +21,7 @@ CONSOLE_HTML = """<!doctype html>
   header h1 { font-size: 18px; margin: 0; }
   #state-pill { font-size: 13px; padding: 3px 10px; border-radius: 999px; background: #334155; }
   main { display: grid; grid-template-columns: 520px 1fr; gap: 16px; padding: 16px; align-items: stretch; }
-  .leftcol { display: flex; flex-direction: column; gap: 16px; }
+  .leftcol { display: flex; flex-direction: column; gap: 24px; }
   .leftcol > section:last-child { flex: 1 1 auto; }
   section { background: #1e293b; border-radius: 10px; padding: 14px; }
   h2 { font-size: 14px; text-transform: uppercase; letter-spacing: .05em; color: #94a3b8; margin: 0 0 10px; }
