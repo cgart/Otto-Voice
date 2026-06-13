@@ -14,6 +14,14 @@ services:
       - OTTO_LOGS_DIR=/logs
       - OTTO_MODELS_DIR=/models
       - OTTO_LOG_LEVEL=${OTTO_LOG_LEVEL:-INFO}
+      # Service ports (host networking — bound directly on the host).
+      # The Control Web Console runs in the same process as the server
+      # and starts with it; reachable at http://<host>:8768.
+      - OTTO_INGEST_PORT=${OTTO_INGEST_PORT:-8765}
+      - OTTO_CONTROL_PORT=${OTTO_CONTROL_PORT:-8766}
+      - OTTO_MEDIA_PORT=${OTTO_MEDIA_PORT:-8767}
+      - OTTO_WEBADMIN_PORT=${OTTO_WEBADMIN_PORT:-8768}
+      - OTTO_LOG_BUFFER_SIZE=${OTTO_LOG_BUFFER_SIZE:-2000}
     volumes:
       - ./config:/config
       - ./logs:/logs

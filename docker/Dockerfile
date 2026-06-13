@@ -32,7 +32,8 @@ RUN pip install --no-cache-dir \
 
 VOLUME ["/config", "/logs", "/models"]
 
-EXPOSE 8765 8766 8767
+# 8765 ingest WS · 8766 control API · 8767 media · 8768 control web console
+EXPOSE 8765 8766 8767 8768
 
 HEALTHCHECK --interval=15s --timeout=5s --start-period=30s --retries=3 \
     CMD ["/usr/local/bin/otto-healthcheck"]
