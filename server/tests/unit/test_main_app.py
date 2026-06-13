@@ -612,47 +612,39 @@ def test_main_invokes_asyncio_run(monkeypatch, tmp_path):
     assert called["n"] == 1
 
 
-# --- _on_test_turn (CORE-R86) ------------------------------------------------
+# --- _on_test_turn (CORE-R86): inject through the state machine --------------
 
 
 @pytest.mark.asyncio
-async def test_test_turn_no_orch_returns_none(monkeypatch, tmp_path):
+async def test_test_turn_no_orch_reports_not_configured(monkeypatch, tmp_path):
     _set_env(monkeypatch, tmp_path)
     from otto_voice.main import App
 
     app = App()
-    assert await app._on_test_turn("hi") is None  # type: ignore[attr-defined]
+    assert await app._on_test_turn("hi") == {  # type: ignore[attr-defined]
+        "accepted": False,
+        "detail": "not_configured",
+    }
 
 
 @pytest.mark.asyncio
-async def test_test_turn_happy_plays_reply(monkeypatch, tmp_path, cfg_dict):
+async def test_test_turn_renders_template_and_injects(monkeypatch, tmp_path, cfg_dict):
+    """The typed text is substituted into the detection template and the
+    parsed understanding is injected through the orchestrator."""
     _set_env(monkeypatch, tmp_path)
     from otto_voice.core.config import RuntimeConfig
     from otto_voice.main import App
-    from otto_voice.media_server.backends.tts import TtsResult
-    from otto_voice.orchestration.backends.gateway import GatewayReply
 
     app = App()
     await app._on_bootstrap(RuntimeConfig.model_validate(cfg_dict))  # type: ignore[attr-defined]
-    app._orch._gateway = MagicMock()  # type: ignore[attr-defined]
-    app._orch._gateway.submit_voice_event = AsyncMock(  # type: ignore[attr-defined]
-        return_value=GatewayReply(text="the answer", conversation_continue=False)
-    )
-    app._orch._tts = MagicMock()  # type: ignore[attr-defined]
-    app._orch._tts.synthesize = AsyncMock(  # type: ignore[attr-defined]
-        return_value=TtsResult(audio=b"\xff", mime="audio/mpeg")
-    )
-    app.player = MagicMock()
-    app.player.play = AsyncMock()
-    app.state.set_output_device("Living Room")
+    app._orch.inject_understanding = AsyncMock(return_value=True)  # type: ignore[attr-defined]
 
-    out = await app._on_test_turn("what time is it?")  # type: ignore[attr-defined]
-    assert out == "the answer"
-    # The text was routed to the configured gateway session ...
-    args = app._orch._gateway.submit_voice_event.await_args  # type: ignore[attr-defined]
-    assert args.args[1].text == "what time is it?"
-    # ... and the reply was synthesized and played.
-    app.player.play.assert_awaited_once()
+    out = await app._on_test_turn('she said "hi"')  # type: ignore[attr-defined]
+    assert out == {"accepted": True, "detail": "started"}
+    au = app._orch.inject_understanding.await_args.args[0]  # type: ignore[attr-defined]
+    # Quotes in the message survive JSON escaping into the heard field.
+    assert au.heard == 'she said "hi"'
+    assert au.is_directed_at_assistant is True
     app._orch_task.cancel()  # type: ignore[attr-defined]
     try:
         await app._orch_task  # type: ignore[attr-defined]
@@ -661,23 +653,20 @@ async def test_test_turn_happy_plays_reply(monkeypatch, tmp_path, cfg_dict):
 
 
 @pytest.mark.asyncio
-async def test_test_turn_gateway_error_returns_none(monkeypatch, tmp_path, cfg_dict):
+async def test_test_turn_invalid_template_reports_error(monkeypatch, tmp_path, cfg_dict):
     _set_env(monkeypatch, tmp_path)
     from otto_voice.core.config import RuntimeConfig
     from otto_voice.main import App
-    from otto_voice.orchestration.backends.gateway import GatewayError
 
     app = App()
     await app._on_bootstrap(RuntimeConfig.model_validate(cfg_dict))  # type: ignore[attr-defined]
-    app._orch._gateway = MagicMock()  # type: ignore[attr-defined]
-    app._orch._gateway.submit_voice_event = AsyncMock(  # type: ignore[attr-defined]
-        side_effect=GatewayError("TRANSPORT", "boom")
-    )
-    app.player = MagicMock()
-    app.player.play = AsyncMock()
+    app._orch.inject_understanding = AsyncMock(return_value=True)  # type: ignore[attr-defined]
 
-    assert await app._on_test_turn("hi") is None  # type: ignore[attr-defined]
-    app.player.play.assert_not_called()
+    # A template that does not render to valid AudioUnderstanding JSON.
+    out = await app._on_test_turn("hi", "{ not json [text]")  # type: ignore[attr-defined]
+    assert out["accepted"] is False
+    assert out["detail"].startswith("invalid_template:")
+    app._orch.inject_understanding.assert_not_called()  # type: ignore[attr-defined]
     app._orch_task.cancel()  # type: ignore[attr-defined]
     try:
         await app._orch_task  # type: ignore[attr-defined]
@@ -686,29 +675,18 @@ async def test_test_turn_gateway_error_returns_none(monkeypatch, tmp_path, cfg_d
 
 
 @pytest.mark.asyncio
-async def test_test_turn_empty_or_no_reply_returns_none(monkeypatch, tmp_path, cfg_dict):
+async def test_test_turn_busy_when_injection_rejected(monkeypatch, tmp_path, cfg_dict):
     _set_env(monkeypatch, tmp_path)
     from otto_voice.core.config import RuntimeConfig
     from otto_voice.main import App
-    from otto_voice.orchestration.backends.gateway import GatewayReply
 
     app = App()
     await app._on_bootstrap(RuntimeConfig.model_validate(cfg_dict))  # type: ignore[attr-defined]
-    app._orch._gateway = MagicMock()  # type: ignore[attr-defined]
-    app.player = MagicMock()
-    app.player.play = AsyncMock()
+    # Orchestrator not idle -> inject returns False.
+    app._orch.inject_understanding = AsyncMock(return_value=False)  # type: ignore[attr-defined]
 
-    # Empty reply text.
-    app._orch._gateway.submit_voice_event = AsyncMock(  # type: ignore[attr-defined]
-        return_value=GatewayReply(text="", conversation_continue=False)
-    )
-    assert await app._on_test_turn("hi") is None  # type: ignore[attr-defined]
-    # Agent declined with NO_REPLY.
-    app._orch._gateway.submit_voice_event = AsyncMock(  # type: ignore[attr-defined]
-        return_value=GatewayReply(text="NO_REPLY", conversation_continue=False)
-    )
-    assert await app._on_test_turn("hi") is None  # type: ignore[attr-defined]
-    app.player.play.assert_not_called()
+    out = await app._on_test_turn("hi")  # type: ignore[attr-defined]
+    assert out == {"accepted": False, "detail": "busy"}
     app._orch_task.cancel()  # type: ignore[attr-defined]
     try:
         await app._orch_task  # type: ignore[attr-defined]

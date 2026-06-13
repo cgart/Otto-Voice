@@ -156,13 +156,26 @@ Response:
 ```
 A non-integer `limit` returns `400`.
 
+### `GET /api/test_template`
+Returns the default detection-format template and placeholder for the
+test-message flow, so the console can pre-fill the editable template:
+```json
+{ "template": "{\n  \"speaker\": \"unknown\",\n  \"heard\": \"[text]\", … }",
+  "placeholder": "[text]" }
+```
+
 ### `POST /api/control/{name}`
 Mirrors the Control API `POST /control/{name}` endpoints exactly:
 `mute`, `volume`, `profile`, `output_device`, `test_announcement`,
 `test_turn`, `restart`, `reload`. Same request bodies, same responses,
 same `409 {"error":{"code":"UNCONFIGURED"}}` guard on everything except
 `restart`, same `UNSUPPORTED` / `INVALID_PROFILE` / `NO_CONFIG` codes.
-See `docs/contracts/local-control-api.md` for the per-endpoint shapes.
+`test_turn` additionally accepts an optional `prompt_template` (the
+detection-format JSON the typed `text` is substituted into) and returns
+`{"accepted": bool, "detail": str}`: the message is injected as a
+simulated speech-detection result and **runs through the real state
+machine** (gateway → TTS → cast), not a bypass. See
+`docs/contracts/local-control-api.md` for the per-endpoint shapes.
 
 ### `GET /api/ws`
 Upgrades to a websocket. The first message is

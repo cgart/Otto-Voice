@@ -140,8 +140,9 @@ Companion document: `docs/contracts/control-web-console.md`.
   the configured host/port and register: `GET /`, `GET /api/health`,
   `GET /api/state`, `GET /api/subsystems`, `GET /api/parameters`,
   `GET /api/config`, `GET /api/secret`, `POST /api/config`,
-  `GET /api/logs`, every `POST /api/control/*`, and `GET /api/ws`.
-  `stop()` before `start()` shall be a no-op.
+  `GET /api/logs`, `GET /api/test_template`, every
+  `POST /api/control/*`, and `GET /api/ws`. `stop()` before `start()`
+  shall be a no-op.
 - **WEB-R41** `GET /` shall serve the bundled single-page console as
   `text/html`.
 - **WEB-R42** `GET /api/health` shall return `200 {"status":"ok"}`.
@@ -178,7 +179,10 @@ Companion document: `docs/contracts/control-web-console.md`.
   output_device,test_announcement,test_turn}` shall mirror the
   corresponding `core.api` `/control/*` endpoint exactly, including the
   `409 UNCONFIGURED` guard, validation errors, and the `UNSUPPORTED`
-  test-turn path. `POST /api/control/restart` shall always be honoured.
+  test-turn path. `test_turn` shall forward the optional
+  `prompt_template` and return the handler's
+  `{"accepted": bool, "detail": str}` result (CORE-R86).
+  `POST /api/control/restart` shall always be honoured.
   `POST /api/control/reload` shall match `core.api` `/reload`
   (deep-merge partial bodies, reload persisted config on an empty body,
   `400 NO_CONFIG` when nothing is persisted).
@@ -196,6 +200,13 @@ Companion document: `docs/contracts/control-web-console.md`.
   return `400`; an unconfigured server `409`; an unknown path `404`. It
   is restricted to secret leaves so it cannot serve as a generic
   config-read bypass.
+- **WEB-R54** `GET /api/test_template` shall return
+  `{"template": <DEFAULT_TEST_TEMPLATE>, "placeholder": "[text]"}` — the
+  default detection-format JSON template and the placeholder token — so
+  the console can pre-fill the editable template for the test-message
+  flow. The server substitutes the typed message into the template
+  (JSON-escaped) before parsing it into an `AudioUnderstanding` and
+  injecting it (CORE-R86 / ORCH-R90).
 
 ### Wiring (`main.py`)
 

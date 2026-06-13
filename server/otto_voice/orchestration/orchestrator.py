@@ -380,6 +380,23 @@ class Orchestrator:
             await self._abort_turn(f"au_error:{e.code}")
             return
 
+        await self._process_understanding(
+            au, satellite_id=clip.satellite_id, captured_at=clip.captured_at
+        )
+
+    async def _process_understanding(
+        self,
+        au: AudioUnderstanding,
+        *,
+        satellite_id: str,
+        captured_at: datetime,
+        allow_followup: bool = True,
+    ) -> None:
+        """Post-detection pipeline shared by real captures and injected
+        test turns: record understanding, drop non-directed /
+        unintelligible speech, build the voice event, call the gateway,
+        and respond. Split out of `_process_clip` so `inject_understanding`
+        can feed a *simulated* `au` through the identical path."""
         self._state.record_understanding(au.heard, au.speaker, au.scene)
         self._broadcast_event(
             "transcript",
@@ -399,7 +416,7 @@ class Orchestrator:
             ev = build_voice_event(
                 au,
                 RoomContext(id=self._config.room.id, name=self._config.room.name),
-                clip.captured_at,
+                captured_at,
             )
             reply = await self._gateway.submit_voice_event(
                 self._config.gateway.session_key, ev
@@ -409,7 +426,47 @@ class Orchestrator:
             await self._abort_turn(f"gateway_error:{e.code}")
             return
 
-        await self._respond(reply, au, satellite_id=clip.satellite_id)
+        await self._respond(
+            reply, au, satellite_id=satellite_id, allow_followup=allow_followup
+        )
+
+    async def inject_understanding(
+        self, au: AudioUnderstanding, *, satellite_id: str = "console-test"
+    ) -> bool:
+        """Run a *simulated* speech-detection result through the real
+        pipeline (ORCH-R90).
+
+        Treats `au` exactly as if the audio-understanding stage had
+        produced it: drives `IDLE→WAKE_HIT→CAPTURING→PROCESSING`, then
+        runs the shared `_process_understanding` path (directed filter →
+        gateway → TTS → playback → cooldown) on a background task, so the
+        caller is not held for playback. Conversation follow-up is
+        disabled — there is no live microphone on the synthetic
+        satellite. Returns ``False`` without side effects when the server
+        is not ``IDLE`` (a real or test turn is already in flight).
+        """
+        if self._state.state != RuntimeState.IDLE:
+            return False
+        when = datetime.now(timezone.utc)
+        self._state.record_wake(when)
+        self._state.transition(RuntimeState.WAKE_HIT)
+        self._state.transition(RuntimeState.CAPTURING)
+        await self._notify_processing_started()
+        self._state.transition(RuntimeState.PROCESSING)
+        self._turn_task = asyncio.create_task(self._run_injected(au, satellite_id, when))
+        return True
+
+    async def _run_injected(
+        self, au: AudioUnderstanding, satellite_id: str, when: datetime
+    ) -> None:
+        try:
+            await self._process_understanding(
+                au, satellite_id=satellite_id, captured_at=when, allow_followup=False
+            )
+        except Exception as e:
+            log.exception("injected turn failed: %s", e)
+            await self._recover_from_exception(e)
+
 
     async def _respond(
         self,
@@ -417,6 +474,7 @@ class Orchestrator:
         au: AudioUnderstanding,
         *,
         satellite_id: str,
+        allow_followup: bool = True,
     ) -> None:
         reply_text = reply.text
         if not reply_text or "NO_REPLY" in reply_text:
@@ -472,10 +530,11 @@ class Orchestrator:
         await self._after_cooldown(
             satellite_id=satellite_id,
             conversation_continue=reply.conversation_continue,
+            allow_followup=allow_followup,
         )
 
     async def _after_cooldown(
-        self, *, satellite_id: str, conversation_continue: bool
+        self, *, satellite_id: str, conversation_continue: bool, allow_followup: bool = True
     ) -> None:
         """Branch the post-cooldown path on conversation mode (CONV-R30).
 
@@ -486,7 +545,8 @@ class Orchestrator:
         """
         depth = self._state.conversation_depth
         if (
-            conversation_continue
+            allow_followup
+            and conversation_continue
             and self._config.conversation.enabled
             and not self._state.snapshot().muted
             and self._state.snapshot().satellite_connected

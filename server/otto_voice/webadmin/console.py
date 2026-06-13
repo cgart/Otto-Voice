@@ -27,7 +27,10 @@ CONSOLE_HTML = """<!doctype html>
   h2 { font-size: 14px; text-transform: uppercase; letter-spacing: .05em; color: #94a3b8; margin: 0 0 10px; }
   .row { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
   label { flex: 1; font-size: 13px; }
-  input, select, button { font: inherit; background: #0f172a; color: inherit; border: 1px solid #334155; border-radius: 6px; padding: 4px 8px; }
+  input, select, button, textarea { font: inherit; background: #0f172a; color: inherit; border: 1px solid #334155; border-radius: 6px; padding: 4px 8px; }
+  #tt-template { width: 100%; box-sizing: border-box; font-family: ui-monospace, monospace; font-size: 12px; }
+  #tt-result { margin-top: 8px; font-size: 13px; color: #94a3b8; }
+  code { background: #0f172a; padding: 1px 4px; border-radius: 4px; }
   button { cursor: pointer; background: #2563eb; border-color: #2563eb; }
   button.secondary { background: #334155; border-color: #334155; }
   #params { display: grid; grid-template-columns: repeat(auto-fill, minmax(460px, 1fr)); gap: 16px 28px; align-content: start; }
@@ -43,9 +46,15 @@ CONSOLE_HTML = """<!doctype html>
   .pctl button { flex: 0 0 auto; padding: 4px 10px; }
   .pctl .eye { background: #334155; border-color: #334155; padding: 4px 8px; }
   #params-section { margin: 0 16px 16px; }
-  .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
-  .tab { cursor: pointer; padding: 4px 12px; border-radius: 6px; background: #334155; border: 1px solid #334155; font-size: 13px; }
-  .tab.active { background: #2563eb; border-color: #2563eb; }
+  /* Card tabs — used by the Live controls / Test message box and the
+     Configuration section. The active tab takes the card body colour so
+     it reads as connected to the panel below. */
+  .lctabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid #334155; margin-bottom: 14px; }
+  .lctab { padding: 8px 18px; color: #94a3b8; cursor: pointer; font-size: 13px; user-select: none; border: 1px solid transparent; border-bottom: none; border-radius: 7px 7px 0 0; margin-bottom: -1px; }
+  .lctab:hover { color: #cbd5e1; }
+  .lctab.active { background: #1e293b; color: #e2e8f0; font-weight: 600; border-color: #334155; }
+  details { margin-top: 10px; }
+  summary { cursor: pointer; color: #cbd5e1; font-size: 13px; margin-bottom: 6px; }
   @media (max-width: 760px) { main { grid-template-columns: 1fr; } #logs { height: 45vh; } }
   #logs { font-family: ui-monospace, monospace; font-size: 12px; height: 50vh; overflow: auto; background: #020617; border-radius: 8px; padding: 8px; }
   .log { white-space: pre-wrap; padding: 1px 0; }
@@ -77,20 +86,34 @@ CONSOLE_HTML = """<!doctype html>
       <small id="status-extra"></small>
     </section>
     <section>
-      <h2>Live controls</h2>
-      <div class="row"><label>Mute</label><input type="checkbox" id="mute"></div>
-      <div class="row"><label>Volume</label><input type="range" id="volume" min="0" max="100"><span id="volume-v"></span></div>
-      <div class="row"><label>Profile</label><select id="profile"></select></div>
-      <div class="row"><label>Output device</label><select id="device"></select></div>
-      <div class="row">
-        <button class="secondary" onclick="ctl('reload',{})">Reload</button>
-        <button class="secondary" onclick="ctl('restart',{})">Restart</button>
+      <div class="lctabs" id="lc-tabs">
+        <div class="lctab active" data-lc="controls" onclick="lcTab('controls')">Live controls</div>
+        <div class="lctab" data-lc="test" onclick="lcTab('test')">Test message</div>
       </div>
-      <div class="row">
-        <input id="testmsg" placeholder="Test message…" style="flex:1">
-        <button onclick="sendTest()">Send turn</button>
+      <div id="lc-controls">
+        <div class="row"><label>Mute</label><input type="checkbox" id="mute"></div>
+        <div class="row"><label>Volume</label><input type="range" id="volume" min="0" max="100"><span id="volume-v"></span></div>
+        <div class="row"><label>Profile</label><select id="profile"></select></div>
+        <div class="row"><label>Output device</label><select id="device"></select></div>
+        <div class="row">
+          <button class="secondary" onclick="ctl('reload',{})">Reload</button>
+          <button class="secondary" onclick="ctl('restart',{})">Restart</button>
+        </div>
+        <div class="row"><button onclick="ctl('test_announcement',{text:'Otto announcement test.'})">Test announcement</button></div>
       </div>
-      <div class="row"><button onclick="ctl('test_announcement',{text:'Otto announcement test.'})">Test announcement</button></div>
+      <div id="lc-test" style="display:none">
+        <div class="row">
+          <input id="testmsg" placeholder="Type a message…" style="flex:1">
+          <button onclick="sendTest()">Send turn</button>
+        </div>
+        <small>Injected as if speech detection produced it — runs the full state machine (wake/capture/AU bypassed).</small>
+        <div id="tt-result"></div>
+        <details>
+          <summary>Detection format</summary>
+          <small>JSON the analyzer returns; <code>[text]</code> is replaced by your message. Edit only to change tone, directedness, speaker, etc.</small>
+          <textarea id="tt-template" rows="10" spellcheck="false"></textarea>
+        </details>
+      </div>
     </section>
   </div>
   <section>
@@ -111,8 +134,8 @@ CONSOLE_HTML = """<!doctype html>
   </section>
 </main>
 <section id="params-section">
-  <h2>Configuration <small>— pick a subsystem; changes are saved and survive a restart</small></h2>
-  <div id="param-tabs" class="tabs"></div>
+  <div class="lctabs" id="param-tabs"></div>
+  <small style="display:block; margin-bottom:12px">Configuration — pick a subsystem; changes are saved and survive a restart.</small>
   <div id="params"></div>
 </section>
 <script>
@@ -123,7 +146,21 @@ async function getJSON(u){ const r = await fetch(u); return r.json(); }
 async function postJSON(u, b){ const r = await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}); return r.json(); }
 
 function ctl(name, body){ return postJSON('/api/control/'+name, body).then(loadState); }
-function sendTest(){ const t=$('testmsg').value.trim(); if(t) postJSON('/api/control/test_turn',{text:t}); }
+
+function lcTab(which){
+  document.querySelectorAll('#lc-tabs .lctab').forEach(t=>t.classList.toggle('active', t.dataset.lc===which));
+  $('lc-controls').style.display = which==='controls' ? '' : 'none';
+  $('lc-test').style.display = which==='test' ? '' : 'none';
+}
+async function loadTestTemplate(){
+  try { const r = await getJSON('/api/test_template'); $('tt-template').value = r.template; } catch(e){}
+}
+async function sendTest(){
+  const t = $('testmsg').value.trim(); if(!t) return;
+  $('tt-result').textContent = 'sending…';
+  const res = await postJSON('/api/control/test_turn', {text:t, prompt_template:$('tt-template').value});
+  $('tt-result').textContent = res.accepted ? ('accepted — '+res.detail) : ('not accepted — '+res.detail);
+}
 
 function renderState(s){
   $('state-pill').textContent = s.state + (s.degraded ? ' (degraded)' : '');
@@ -199,7 +236,7 @@ function renderParamTabs(groups){
   const tabs = $('param-tabs'); tabs.innerHTML = '';
   for (const g of groups){
     const b = document.createElement('div');
-    b.className = 'tab' + (g === activeTab ? ' active' : '');
+    b.className = 'lctab' + (g === activeTab ? ' active' : '');
     b.textContent = g;
     b.onclick = () => { activeTab = g; renderParamTabs(groups); renderParamsForTab(); };
     tabs.appendChild(b);
@@ -301,7 +338,7 @@ function connectWS(){
   ws.onclose = ()=> setTimeout(connectWS, 2000);
 }
 
-(async function(){ await initSubs(); await initProfiles(); await loadState(); await loadParams(); await loadLogs(); connectWS(); })();
+(async function(){ await initSubs(); await initProfiles(); await loadTestTemplate(); await loadState(); await loadParams(); await loadLogs(); connectWS(); })();
 </script>
 </body>
 </html>
