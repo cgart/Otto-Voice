@@ -538,7 +538,11 @@ PE device. It is *optional* and activated by `OTTO_ESPHOME_HOST`.
   intelligible drop, so a test utterance reaches the agent even when the
   AU marks it `is_directed_at_assistant=false`. The flag rides the
   capture markers and is reset on detach/fail so it never leaks into a
-  later wake-triggered turn.
+  later wake-triggered turn. Because the mic streams only while
+  recording, the console drops the mic satellite's ring buffer between
+  sessions via `Orchestrator.drop_satellite(satellite_id)` (forgets the
+  ring + wake engine) so the next session's pre-roll starts clean
+  instead of replaying the stale tail of the previous utterance.
 
 ### Conversation mode
 

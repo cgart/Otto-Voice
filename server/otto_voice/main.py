@@ -272,6 +272,9 @@ class App:
     async def _mic_stop(self) -> None:
         if self._orch is not None:
             await self._orch.end_capture(self._MIC_SATELLITE)
+            # Drop the mic's rolling buffer so the next session starts
+            # clean (no stale pre-roll from the previous utterance).
+            self._orch.drop_satellite(self._MIC_SATELLITE)
 
     def _extra_status(self) -> dict:
         """Extra status fields merged into the Control Web Console state

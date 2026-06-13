@@ -192,6 +192,19 @@ class Orchestrator:
         self._turn_task = asyncio.create_task(self._run_turn(session, was_followup, force))
         return True
 
+    def drop_satellite(self, satellite_id: str) -> None:
+        """Forget a satellite's rolling buffer + wake engine.
+
+        Used after a console-mic session: the mic streams only while
+        recording, so a *persistent* ring buffer would feed the stale
+        tail of the previous utterance into the next capture's pre-roll.
+        Dropping it makes the next `start_capture` rebuild a clean buffer.
+        Safe to call mid-turn — the in-flight turn works from the already
+        sealed clip, not the ring.
+        """
+        self._ring.pop(satellite_id, None)
+        self._wake.pop(satellite_id, None)
+
     # --- main loop ------------------------------------------------------
 
     async def run(self) -> None:

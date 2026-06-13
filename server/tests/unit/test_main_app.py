@@ -274,6 +274,7 @@ async def test_mic_callbacks_delegate_to_orchestrator(monkeypatch, tmp_path, cfg
     app._orch.start_capture = AsyncMock(return_value=True)  # type: ignore[attr-defined]
     app._orch.on_audio_frame = AsyncMock()  # type: ignore[attr-defined]
     app._orch.end_capture = AsyncMock(return_value=True)  # type: ignore[attr-defined]
+    app._orch.drop_satellite = MagicMock()  # type: ignore[attr-defined]
 
     assert await app._mic_start(True) is True  # type: ignore[attr-defined]
     app._orch.start_capture.assert_awaited_once_with("console-mic", force=True)  # type: ignore[attr-defined]
@@ -281,6 +282,8 @@ async def test_mic_callbacks_delegate_to_orchestrator(monkeypatch, tmp_path, cfg
     app._orch.on_audio_frame.assert_awaited_once_with("console-mic", b"\x01\x02")  # type: ignore[attr-defined]
     await app._mic_stop()  # type: ignore[attr-defined]
     app._orch.end_capture.assert_awaited_once_with("console-mic")  # type: ignore[attr-defined]
+    # The mic buffer is dropped on stop so the next session starts clean.
+    app._orch.drop_satellite.assert_called_once_with("console-mic")  # type: ignore[attr-defined]
     app._orch_task.cancel()  # type: ignore[attr-defined]
     try:
         await app._orch_task  # type: ignore[attr-defined]
