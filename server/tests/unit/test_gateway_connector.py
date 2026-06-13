@@ -82,6 +82,23 @@ async def test_submit_returns_reply(server):
 
 
 @pytest.mark.asyncio
+async def test_submit_logs_prompt_and_reply(server, caplog):
+    """The connector logs both the prompt text sent to the gateway and
+    the reply text received, so they surface in the Control Web Console
+    'gateway' log lane."""
+    import logging
+
+    port, state = server
+    state["body"] = {"choices": [{"message": {"content": "the answer"}}]}
+    conn = GatewayHttpConnector(f"http://127.0.0.1:{port}", "tok")
+    with caplog.at_level(logging.INFO, logger="otto_voice.orchestration.backends.gateway.connector"):
+        await conn.submit_voice_event("S1", VoiceEvent(text="what time is it?"))
+    messages = [r.getMessage() for r in caplog.records]
+    assert any("prompt -> " in m and "what time is it?" in m for m in messages)
+    assert any("reply <- " in m and "the answer" in m for m in messages)
+
+
+@pytest.mark.asyncio
 async def test_auth_error(server):
     port, state = server
     state["status"] = 401

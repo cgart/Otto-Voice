@@ -47,7 +47,8 @@ docs reference —
 `server/otto_voice/core/README.md` (`CORE-R*`),
 `server/otto_voice/capture/README.md` (`CAP-R*`),
 `server/otto_voice/orchestration/README.md` (`ORCH-R*`, `CONV-R*`),
-`server/otto_voice/media_server/README.md` (`MS-R*`).
+`server/otto_voice/media_server/README.md` (`MS-R*`),
+`server/otto_voice/webadmin/README.md` (`WEB-R*`).
 `docs/architecture.md` describes the overall design and
 `docs/spec-traceability.md` maps the original spec sections to those
 artifacts.
@@ -63,10 +64,13 @@ What the diagram shows (numbers trace one voice turn end to end):
   ESPHome compatibility bridge (current migration path) or via the
   long-term WebSocket transport on port 8765.
 - **Otto Voice server** — single Docker container, host networking,
-  hosts three independently-bound services on the LAN:
+  hosts four independently-bound services on the LAN:
   - control API on **8766** (REST + WS) for Home Assistant,
   - audio ingest on **8765** (WebSocket) for satellites,
-  - media HTTP on **8767** (one-shot MP3 URLs the cast device pulls).
+  - media HTTP on **8767** (one-shot MP3 URLs the cast device pulls),
+  - control web console on **8768** (HTTP + WS) for an operator
+    browser — per-subsystem logs and live switching of any runtime
+    parameter.
 - **Audio pipeline** — ring buffer, openWakeWord, silence
   end-pointing and capture feed the **Orchestrator**: the
   state-machine driver that also builds voice events and runs
@@ -75,6 +79,12 @@ What the diagram shows (numbers trace one voice turn end to end):
 - **Home Assistant** — control plane only. The `otto_voice` custom
   integration owns the config flow + secrets, exposes the entities
   required by the spec, and mirrors live state via the WS coordinator.
+- **Control Web Console** (`webadmin`, port 8768) — a second control
+  plane for an operator browser: it shows recent log output from every
+  subsystem (audio processing, ingest, orchestration, audio
+  understanding, gateway, media server, …) and lets you switch any
+  runtime parameter, persisted so the change survives a restart. Also
+  control plane only — it never touches the audio path.
 - **Cast output** — the Orchestrator publishes a TTS clip to the
   internal media HTTP server, then `pychromecast` tells the
   Chromecast / Google Nest device to play that LAN URL.
@@ -111,8 +121,8 @@ Important implementation note:
 - `docs/architecture.md` — system architecture
 - `docs/state-machine.md` — runtime state machine
 - `docs/contracts/*.md` — wire contracts (audio transport, control API,
-  AU backend, gateway connector [OpenClaw / Hermes], ESPHome bridge,
-  TTS, HA integration)
+  control web console, AU backend, gateway connector [OpenClaw /
+  Hermes], ESPHome bridge, TTS, HA integration)
 - `docs/spec-traceability.md` — spec → architecture mapping & self-consistency
 - `docs/deployment.md` — Docker / volumes / ports / networking
 - `docs/extensibility.md` — v2 / v3 forward-compat notes

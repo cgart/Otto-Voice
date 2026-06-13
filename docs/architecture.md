@@ -84,6 +84,13 @@ numbers (1)–(10) trace one voice turn end to end.
         │    (core.api)     │   REST: /bootstrap,      │ custom component       │
         └───────────────────┘   /control/*; WS /events │ (otto_voice)           │
                                                        └────────────────────────┘
+
+        ┌───────────────────┐  console plane :8768     ┌────────────────────────┐
+        │ Control Web       │ ◀──────────────────────▶ │ Operator browser       │
+        │ Console (webadmin)│  HTML + REST /api/*;     │ (logs + every runtime  │
+        │                   │  WS /api/ws (logs+state) │  parameter)            │
+        └─────────┬─────────┘                          └────────────────────────┘
+                  ▲ in-process log capture (all subsystems) + shared control callbacks
 ```
 
 Notes:
@@ -98,6 +105,14 @@ Notes:
   orchestrator entry point as the WebSocket ingest.
 - The **Control API** is the only surface Home Assistant talks to; it
   never touches the audio path.
+- The **Control Web Console** (`webadmin`) is an independent operator
+  surface on port 8768: a browser console that reads per-subsystem log
+  output from an in-process ring buffer and can switch *any* runtime
+  parameter (persisted via the same `ConfigStore`, so changes survive a
+  restart). It reuses the same reload/restart/test callbacks as the
+  Control API, so the two control planes stay in lock step, and like the
+  Control API it never touches the audio path. See
+  `docs/contracts/control-web-console.md`.
 
 ---
 
@@ -122,10 +137,12 @@ the requirement IDs (`CORE-R*`, `CAP-R*`, `ORCH-R*`, `CONV-R*`,
 | `capture`       | rolling audio buffer, wake-word engine, silence detector, capture session                            | `server/otto_voice/capture/README.md`      |
 | `orchestration` | orchestrator, AU + agent-gateway backends, ESPHome bridge / signal sink                                    | `server/otto_voice/orchestration/README.md`|
 | `media_server`  | TTS backends, one-shot MP3 HTTP host, Chromecast playback                                              | `server/otto_voice/media_server/README.md` |
+| `webadmin`      | Control Web Console: per-subsystem log capture/ring buffer, runtime-parameter introspection, operator HTTP + WS surface | `server/otto_voice/webadmin/README.md` |
 
-`main.py` stays at the top level (`otto_voice/main.py`) because it
-wires all four packages together; it is the only module that imports
-from every package.
+`webadmin` is a leaf, like `main`: it depends only on `core` and never
+touches the audio path. `main.py` stays at the top level
+(`otto_voice/main.py`) because it wires all packages together; it is the
+only module that imports from every package (including `webadmin`).
 
 ### Component table
 
@@ -152,6 +169,7 @@ from every package.
 | 19 | ESPHome compatibility bridge | `orchestration/esphome_bridge.py` | Optional migration bridge that connects to an existing Home Assistant Voice PE via `aioesphomeapi`, opens a UDP audio port, ignores device-side wake starts, and mirrors the orchestrator's turn lifecycle back to the device as ESPHome `voice_assistant` events to drive LED phases. Activated by `OTTO_ESPHOME_HOST`. Implements `TurnSignalSink`. |
 | 20 | Turn signal sink | `Orchestrator.TurnSignalSink` (in `orchestration/orchestrator.py`) | Protocol the orchestrator calls on each turn lifecycle transition: `notify_capture_started`, `notify_processing_started`, `notify_tts_started`, `notify_turn_finished`, `notify_turn_error`, `force_idle_reset`. The ESPHome bridge implements it; future surfaces (HA media player, etc.) can implement it without touching the orchestrator. |
 | 21 | PCM ⇄ WAV codec | `core/wav.py` | `pcm16_to_wav(pcm, sample_rate, channels)` shared helper. Used by the Gemini AU adapter (input) and the Gemini/Piper TTS adapters (output transcode). Lives in `core` so neither caller depends on the other. |
+| 22 | Control Web Console | `webadmin/server.py` (+ `logbuffer.py`, `params.py`, `console.py`) | Standalone aiohttp HTTP + WS server (port 8768) giving an operator a browser console: the same controls as the HA integration, a redacted full-config view, every runtime parameter switchable at once (persisted via `ConfigStore`), and recent log output from every subsystem. Feeds off an in-process `LogRingBuffer` populated by a root-logger `LogCaptureHandler`. Independent of the audio path; reuses `main.App`'s reload/restart/test callbacks. |
 
 ---
 
@@ -161,6 +179,7 @@ Single asyncio loop with the following long-lived tasks:
 
 - `ingest.serve()` — WebSocket audio receiver
 - `api.serve()` — REST + WS control plane (different port)
+- `webadmin.start()` — operator console HTTP + WS (port 8768)
 - `media_server.serve()` — HTTP for cast playback (different port)
 - `App._discover_loop()` — periodic (30 s) cast-device rescan via
   `player.list_devices()`, feeding `/state.discovered_devices`
@@ -184,6 +203,7 @@ async wrappers via `loop.run_in_executor` where the lib is sync.
 | Audio ingest WS    | 8765         | 0.0.0.0   | satellite → server PCM stream    |
 | Control API        | 8766         | 0.0.0.0   | HA → server REST + WS status     |
 | Media server       | 8767         | 0.0.0.0   | cast device → server media GET   |
+| Control Web Console | 8768        | 0.0.0.0   | operator browser → logs + config |
 
 Host networking in Docker (`network_mode: host`) keeps zeroconf discovery
 of cast devices working on the LAN — see `docs/deployment.md`.
@@ -265,6 +285,19 @@ of cast devices working on the LAN — see `docs/deployment.md`.
   `POST /reload` or per-control endpoints.
 - HA receives status via WS `/events`.
 - See `docs/contracts/ha-integration.md`.
+
+### 4.7 Control Web Console (operator browser → server)
+
+- HTTP on port 8768: `GET /` serves the console HTML; `/api/*` is the
+  JSON surface (`/api/state`, `/api/config` GET+POST, `/api/parameters`,
+  `/api/logs`, `/api/subsystems`, `/api/control/*`); `GET /api/ws`
+  streams state + incremental per-subsystem logs.
+- `POST /api/config` switches any runtime parameter (single
+  `{path, value}` leaf or partial config object), persisted via
+  `ConfigStore` so it is reused on restart.
+- `GET /api/logs` and `/api/ws` expose recent log output from every
+  subsystem, classified by `webadmin.subsystem_of`.
+- See `docs/contracts/control-web-console.md`.
 
 ---
 
@@ -390,7 +423,8 @@ otto-voice/
 │       ├── gateway-hermes.md
 │       ├── esphome-bridge.md
 │       ├── tts-backend.md
-│       └── ha-integration.md
+│       ├── ha-integration.md
+│       └── control-web-console.md
 ├── server/
 │   ├── pyproject.toml
 │   ├── otto_voice/
@@ -424,16 +458,22 @@ otto-voice/
 │   │   │           ├── openclaw.py         # OpenClaw provider request shape
 │   │   │           ├── hermes.py           # Hermes provider request shape
 │   │   │           └── event_builder.py
-│   │   └── media_server/                      # output pipeline
+│   │   ├── media_server/                      # output pipeline
+│   │   │   ├── README.md
+│   │   │   ├── server.py                      # one-shot MP3 HTTP host
+│   │   │   ├── playback.py                    # pychromecast adapter
+│   │   │   └── backends/
+│   │   │       └── tts/
+│   │   │           ├── base.py
+│   │   │           ├── elevenlabs.py
+│   │   │           ├── gemini.py
+│   │   │           └── piper.py
+│   │   └── webadmin/                          # Control Web Console (leaf, core-only)
 │   │       ├── README.md
-│   │       ├── server.py                      # one-shot MP3 HTTP host
-│   │       ├── playback.py                    # pychromecast adapter
-│   │       └── backends/
-│   │           └── tts/
-│   │               ├── base.py
-│   │               ├── elevenlabs.py
-│   │               ├── gemini.py
-│   │               └── piper.py
+│   │       ├── server.py                      # operator HTTP + WS surface
+│   │       ├── logbuffer.py                   # per-subsystem log ring buffer
+│   │       ├── params.py                      # runtime-parameter introspection
+│   │       └── console.py                     # bundled single-page console
 │   └── tests/
 │       ├── _ha_stubs.py                       # minimal homeassistant.* fakes
 │       ├── conftest.py                        # PCM/WAV fixtures, SDK mock factory

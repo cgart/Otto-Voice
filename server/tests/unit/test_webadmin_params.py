@@ -1,0 +1,118 @@
+"""Tests for `otto_voice.webadmin.params` — parameter introspection,
+secret redaction, dotted-path nesting (WEB-R30..R39)."""
+from __future__ import annotations
+
+from pydantic import BaseModel, Field
+
+from otto_voice.core.config import RuntimeConfig
+from otto_voice.webadmin.params import (
+    SECRET_FIELD_NAMES,
+    describe_parameters,
+    nest_path,
+    redact,
+)
+
+
+def _by_path(params: list[dict]) -> dict[str, dict]:
+    return {p["path"]: p for p in params}
+
+
+def test_describe_runtime_config_covers_every_section():
+    params = _by_path(describe_parameters(RuntimeConfig))
+    # Top-level sections all recursed into (dotted paths present).
+    assert "gateway.base_url" in params
+    assert "audio.silence.fixed_threshold" in params  # nested-in-nested
+    assert "conversation.max_consecutive_turns" in params
+
+
+def test_describe_enum_field_lists_options():
+    params = _by_path(describe_parameters(RuntimeConfig))
+    tts = params["tts.backend"]
+    assert tts["type"] == "enum"
+    assert tts["options"] == ["elevenlabs", "gemini", "piper"]
+    assert tts["default"] == "elevenlabs"
+
+
+def test_describe_numeric_constraints_and_default():
+    params = _by_path(describe_parameters(RuntimeConfig))
+    mu = params["audio.max_utterance_seconds"]
+    assert mu["type"] == "int"
+    assert mu["minimum"] == 5 and mu["maximum"] == 60 and mu["default"] == 10
+
+
+def test_describe_bool_and_float_types():
+    params = _by_path(describe_parameters(RuntimeConfig))
+    assert params["conversation.enabled"]["type"] == "bool"
+    assert params["audio.silence.smoothing_alpha"]["type"] == "float"
+
+
+def test_describe_optional_scalar_and_secret_flags():
+    params = _by_path(describe_parameters(RuntimeConfig))
+    # `playback.default_device: str | None = None` (PEP 604 union).
+    dev = params["playback.default_device"]
+    assert dev["optional"] is True and dev["default"] is None
+    # Optional nested model is recursed into; its api_key is a secret.
+    key = params["audio_understanding.gemini.api_key"]
+    assert key["secret"] is True
+    # Required field has no `default` key.
+    assert "default" not in params["gateway.base_url"]
+
+
+def test_secret_field_names_are_the_documented_set():
+    assert SECRET_FIELD_NAMES == frozenset(
+        {"api_key", "gateway_token", "session_key"}
+    )
+
+
+class _Weird(BaseModel):
+    """Exercises the fallback type and the multi-member union branch."""
+
+    raw: bytes = b""              # unmapped scalar type -> "str"
+    either: int | str = 0         # union with >1 non-None member -> not optional
+
+
+def test_describe_fallback_type_and_multi_member_union():
+    params = _by_path(describe_parameters(_Weird))
+    assert params["raw"]["type"] == "str"
+    either = params["either"]
+    assert either["type"] == "str"
+    assert either["optional"] is False
+
+
+class _Ranged(BaseModel):
+    """A single Interval constraint should yield only the bounds that are
+    set, exercising both the present and absent constraint branches."""
+
+    v: float = Field(1.0, ge=0.0)  # only a lower bound
+
+
+def test_describe_partial_constraint_only_sets_present_bound():
+    params = _by_path(describe_parameters(_Ranged))
+    v = params["v"]
+    assert v["minimum"] == 0.0
+    assert "maximum" not in v
+
+
+def test_redact_masks_secrets_recursively_in_dicts_and_lists():
+    data = {
+        "api_key": "secret",          # secret + truthy -> masked
+        "gateway_token": "",          # secret + falsy -> kept
+        "nested": {"session_key": "S"},
+        "list": [{"api_key": "L"}, "plain"],
+        "n": 5,                        # non-secret scalar passthrough
+    }
+    out = redact(data)
+    assert out["api_key"] == "***"
+    assert out["gateway_token"] == ""
+    assert out["nested"]["session_key"] == "***"
+    assert out["list"][0]["api_key"] == "***"
+    assert out["list"][1] == "plain"
+    assert out["n"] == 5
+    # Original is untouched (deep copy).
+    assert data["api_key"] == "secret"
+
+
+def test_nest_path_builds_nested_dict():
+    assert nest_path("tts.backend", "piper") == {"tts": {"backend": "piper"}}
+    assert nest_path("a.b.c", 1) == {"a": {"b": {"c": 1}}}
+    assert nest_path("flat", 2) == {"flat": 2}

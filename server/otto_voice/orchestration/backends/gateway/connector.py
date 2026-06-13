@@ -19,10 +19,13 @@ and live here.
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import Any, Protocol
 
 import aiohttp
 from pydantic import BaseModel, Field
+
+log = logging.getLogger(__name__)
 
 
 # Marker the agent backend may emit anywhere in its reply to request
@@ -145,6 +148,15 @@ class GatewayHttpConnector:
         from . import openclaw as openclaw_provider
         from . import hermes as hermes_provider
 
+        # Subsystem-level visibility (Control Web Console "gateway" lane).
+        # Logs the prompt text and (below) the reply text so an operator
+        # can audit what was said to and returned by the agent. Never
+        # logs the session key or bearer token.
+        log.info(
+            "gateway: prompt -> %s provider: %s",
+            self._gateway_provider,
+            voice_event.text,
+        )
         url = f"{self._base_url}/v1/chat/completions"
         # Pydantic Literal["openclaw", "hermes"] on
         # GatewayConfig.gateway_provider guarantees one of these two
@@ -186,7 +198,13 @@ class GatewayHttpConnector:
                         text = await resp.text()
                         raise GatewayError(f"HTTP_{resp.status}", text[:300])
                     payload = await resp.json()
-                    return self._parse_response(payload)
+                    reply = self._parse_response(payload)
+                    log.info(
+                        "gateway: reply <- %s provider: %s",
+                        self._gateway_provider,
+                        reply.text,
+                    )
+                    return reply
         except asyncio.TimeoutError as e:
             raise GatewayTimeout() from e
         except aiohttp.ClientError as e:

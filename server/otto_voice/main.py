@@ -23,6 +23,7 @@ from .orchestration.backends.audio_understanding.gemini import (
 from .orchestration.backends.gateway import GatewayHttpConnector
 from .orchestration.esphome_bridge import ESPHomeVoiceBridge
 from .orchestration.orchestrator import Orchestrator
+from .webadmin import LogRingBuffer, WebAdminServer, install_log_capture
 
 
 def _build_au_backend(cfg: RuntimeConfig):
@@ -69,6 +70,15 @@ class App:
         ingest_port = int(os.environ.get("OTTO_INGEST_PORT", "8765"))
         control_port = int(os.environ.get("OTTO_CONTROL_PORT", "8766"))
         media_port = int(os.environ.get("OTTO_MEDIA_PORT", "8767"))
+        webadmin_port = int(os.environ.get("OTTO_WEBADMIN_PORT", "8768"))
+
+        # In-memory log capture feeding the Control Web Console. Installed
+        # on the root logger so every subsystem's records are collected;
+        # idempotent across App rebuilds (see install_log_capture).
+        self.log_buffer = LogRingBuffer(
+            capacity=int(os.environ.get("OTTO_LOG_BUFFER_SIZE", "2000"))
+        )
+        install_log_capture(self.log_buffer)
 
         advertise = os.environ.get("OTTO_ADVERTISE_ADDRESS", "").strip() or None
         self.media = MediaServer(
@@ -81,6 +91,20 @@ class App:
             state=self.state,
             config_store=self.config_store,
             on_bootstrap=self._on_bootstrap,
+            on_restart=self._on_restart,
+            on_test_announcement=self._on_test_announcement,
+            on_test_turn=self._on_test_turn,
+        )
+        # Control Web Console: same callbacks as the HA control API, plus
+        # log visibility and arbitrary-parameter switching. Independent
+        # surface on its own port (architecture §1, component #22).
+        self.webadmin = WebAdminServer(
+            host="0.0.0.0",
+            port=webadmin_port,
+            state=self.state,
+            config_store=self.config_store,
+            log_buffer=self.log_buffer,
+            on_reload=self._on_bootstrap,
             on_restart=self._on_restart,
             on_test_announcement=self._on_test_announcement,
             on_test_turn=self._on_test_turn,
@@ -258,6 +282,7 @@ class App:
     async def run(self) -> None:
         await self.media.start()
         await self.api.start()
+        await self.webadmin.start()
         if self._bridge is not None:
             await self._bridge.start()
         # Try to load persisted config; if present, transition to IDLE.
@@ -283,6 +308,7 @@ class App:
             await self._bridge.stop()
         await self.media.stop()
         await self.api.stop()
+        await self.webadmin.stop()
         if self._orch_task:
             self._orch_task.cancel()
 

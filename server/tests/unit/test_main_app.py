@@ -184,6 +184,7 @@ def _set_env(monkeypatch, tmp_path: Path, *, esphome=False):
     monkeypatch.setenv("OTTO_INGEST_PORT", "0")
     monkeypatch.setenv("OTTO_CONTROL_PORT", "0")
     monkeypatch.setenv("OTTO_MEDIA_PORT", "0")
+    monkeypatch.setenv("OTTO_WEBADMIN_PORT", "0")
     if esphome:
         monkeypatch.setenv("OTTO_ESPHOME_HOST", "127.0.0.1")
     else:

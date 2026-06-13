@@ -36,8 +36,12 @@ notes" below.
 | 8765 | Audio ingest WS      | satellite → server                |
 | 8766 | Local control API    | HA → server                       |
 | 8767 | Media server         | cast device → server              |
+| 8768 | Control Web Console  | operator browser → server         |
 
-All three are bound on `0.0.0.0` inside the container.
+All four are bound on `0.0.0.0` inside the container. The Control Web
+Console (8768) exposes per-subsystem logs and live parameter switching;
+like the control API it assumes LAN trust — do not expose it to an
+untrusted network.
 
 ## Healthcheck
 
@@ -95,6 +99,14 @@ If you must use bridge networking:
 - Rotation: 10 × 10 MB (handled by `logging.handlers`).
 - Levels: `INFO` default; `DEBUG` only when `OTTO_DEBUG=1` is set in
   `.env` and explicitly DOES NOT include raw audio bytes.
+- Live view: the Control Web Console (`http://<host>:8768`) shows the
+  most recent `OTTO_LOG_BUFFER_SIZE` records (default 2000) from every
+  subsystem in the browser, filterable by subsystem and level, without
+  needing shell access to the `/logs` volume.
+- The `gateway` lane logs the **prompt text** sent to the agent and the
+  **reply text** received (at `INFO`), so voice turns can be audited
+  from the console. Bearer tokens and session keys are never logged, and
+  raw audio bytes never pass through logging at all.
 
 ## Backup
 

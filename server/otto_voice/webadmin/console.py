@@ -1,0 +1,239 @@
+"""Bundled single-page Control Web Console.
+
+A dependency-free HTML/JS page served at `GET /` by the
+`WebAdminServer`. It talks only to the JSON + websocket endpoints on
+the same origin, so it works from any browser on the LAN with no build
+step. Kept as a module-level string constant so the server can serve it
+without touching the filesystem (the container ships no static dir).
+"""
+from __future__ import annotations
+
+CONSOLE_HTML = """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Otto Voice — Control Console</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font-family: system-ui, sans-serif; margin: 0; background: #0f172a; color: #e2e8f0; }
+  header { padding: 12px 20px; background: #1e293b; display: flex; align-items: center; gap: 16px; }
+  header h1 { font-size: 18px; margin: 0; }
+  #state-pill { font-size: 13px; padding: 3px 10px; border-radius: 999px; background: #334155; }
+  main { display: grid; grid-template-columns: 520px 1fr; gap: 16px; padding: 16px; }
+  section { background: #1e293b; border-radius: 10px; padding: 14px; }
+  h2 { font-size: 14px; text-transform: uppercase; letter-spacing: .05em; color: #94a3b8; margin: 0 0 10px; }
+  .row { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
+  label { flex: 1; font-size: 13px; }
+  input, select, button { font: inherit; background: #0f172a; color: inherit; border: 1px solid #334155; border-radius: 6px; padding: 4px 8px; }
+  button { cursor: pointer; background: #2563eb; border-color: #2563eb; }
+  button.secondary { background: #334155; border-color: #334155; }
+  #params { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 2px 18px; }
+  .prow { display: flex; align-items: center; gap: 8px; margin: 3px 0; }
+  .prow label { flex: 1 1 auto; min-width: 0; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .prow input, .prow select { flex: 0 0 130px; min-width: 0; box-sizing: border-box; }
+  .prow button { flex: 0 0 auto; padding: 3px 8px; }
+  .prow .eye { background: #334155; border-color: #334155; padding: 3px 7px; }
+  #params-section { margin: 0 16px 16px; }
+  .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+  .tab { cursor: pointer; padding: 4px 12px; border-radius: 6px; background: #334155; border: 1px solid #334155; font-size: 13px; }
+  .tab.active { background: #2563eb; border-color: #2563eb; }
+  @media (max-width: 760px) { main { grid-template-columns: 1fr; } #logs { height: 45vh; } }
+  #logs { font-family: ui-monospace, monospace; font-size: 12px; height: 50vh; overflow: auto; background: #020617; border-radius: 8px; padding: 8px; }
+  .log { white-space: pre-wrap; padding: 1px 0; }
+  .lvl-WARNING { color: #fbbf24; } .lvl-ERROR, .lvl-CRITICAL { color: #f87171; } .lvl-DEBUG { color: #64748b; }
+  .sub { color: #38bdf8; }
+  .toolbar { display:flex; gap:8px; margin-bottom:8px; flex-wrap: wrap; }
+  small { color:#94a3b8; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Otto Voice — Control Console</h1>
+  <span id="state-pill">connecting…</span>
+  <small id="uptime"></small>
+</header>
+<main>
+  <div>
+    <section>
+      <h2>Live controls</h2>
+      <div class="row"><label>Mute</label><input type="checkbox" id="mute"></div>
+      <div class="row"><label>Volume</label><input type="range" id="volume" min="0" max="100"><span id="volume-v"></span></div>
+      <div class="row"><label>Profile</label><select id="profile"></select></div>
+      <div class="row"><label>Output device</label><select id="device"></select></div>
+      <div class="row">
+        <button class="secondary" onclick="ctl('reload',{})">Reload</button>
+        <button class="secondary" onclick="ctl('restart',{})">Restart</button>
+      </div>
+      <div class="row">
+        <input id="testmsg" placeholder="Test message…" style="flex:1">
+        <button onclick="sendTest()">Send turn</button>
+      </div>
+      <div class="row"><button onclick="ctl('test_announcement',{text:'Otto announcement test.'})">Test announcement</button></div>
+    </section>
+  </div>
+  <section>
+    <h2>Subsystem logs</h2>
+    <div class="toolbar">
+      <select id="f-sub"><option value="">all subsystems</option></select>
+      <select id="f-lvl">
+        <option value="0">all levels</option>
+        <option value="10">DEBUG+</option>
+        <option value="20">INFO+</option>
+        <option value="30">WARNING+</option>
+        <option value="40">ERROR+</option>
+      </select>
+      <button class="secondary" onclick="loadLogs()">Refresh</button>
+      <label><input type="checkbox" id="follow" checked> follow</label>
+    </div>
+    <div id="logs"></div>
+  </section>
+</main>
+<section id="params-section">
+  <h2>Configuration <small>— pick a subsystem; changes are saved and survive a restart</small></h2>
+  <div id="param-tabs" class="tabs"></div>
+  <div id="params"></div>
+</section>
+<script>
+const $ = (id) => document.getElementById(id);
+let cursor = 0;
+
+async function getJSON(u){ const r = await fetch(u); return r.json(); }
+async function postJSON(u, b){ const r = await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}); return r.json(); }
+
+function ctl(name, body){ return postJSON('/api/control/'+name, body).then(loadState); }
+function sendTest(){ const t=$('testmsg').value.trim(); if(t) postJSON('/api/control/test_turn',{text:t}); }
+
+function renderState(s){
+  $('state-pill').textContent = s.state + (s.degraded ? ' (degraded)' : '');
+  $('uptime').textContent = 'up ' + s.uptime_seconds + 's · ' + (s.satellite_connected ? 'sat ✓' : 'sat ✗');
+  $('mute').checked = !!s.muted;
+  $('volume').value = s.volume; $('volume-v').textContent = s.volume;
+  const dev = $('device');
+  const devs = (s.discovered_devices||[]).slice();
+  if (s.output_device && !devs.includes(s.output_device)) devs.push(s.output_device);
+  dev.innerHTML = devs.map(d=>`<option ${d===s.output_device?'selected':''}>${d}</option>`).join('');
+  $('profile').value = s.volume_profile;
+}
+
+async function loadState(){ renderState(await getJSON('/api/state')); }
+
+let allParams = [], paramConfig = {}, activeTab = null;
+
+async function loadParams(){
+  allParams = (await getJSON('/api/parameters')).parameters;
+  paramConfig = (await getJSON('/api/config')).config || {};
+  // One tab per top-level config section (subsystem), in first-seen order.
+  const groups = [];
+  for (const p of allParams){ const g = p.path.split('.')[0]; if (!groups.includes(g)) groups.push(g); }
+  if (!groups.includes(activeTab)) activeTab = groups[0] || null;
+  renderParamTabs(groups);
+  renderParamsForTab();
+}
+
+function renderParamTabs(groups){
+  const tabs = $('param-tabs'); tabs.innerHTML = '';
+  for (const g of groups){
+    const b = document.createElement('div');
+    b.className = 'tab' + (g === activeTab ? ' active' : '');
+    b.textContent = g;
+    b.onclick = () => { activeTab = g; renderParamTabs(groups); renderParamsForTab(); };
+    tabs.appendChild(b);
+  }
+}
+
+function renderParamsForTab(){
+  const get = (p) => p.split('.').reduce((o,k)=> (o||{})[k], paramConfig);
+  const box = $('params'); box.innerHTML = '';
+  for (const p of allParams){
+    if (p.path.split('.')[0] !== activeTab) continue;
+    const row = document.createElement('div'); row.className = 'prow';
+    // Drop the leading "<subsystem>." from the displayed name; the full
+    // dotted path is kept for the API call and the hover tooltip.
+    const shortName = p.path.substring(p.path.indexOf('.') + 1);
+    const lab = document.createElement('label'); lab.textContent = shortName; lab.title = p.path; row.appendChild(lab);
+    let inp;
+    if (p.type==='enum'){ inp=document.createElement('select'); inp.innerHTML=p.options.map(o=>`<option>${o}</option>`).join(''); }
+    else if (p.type==='bool'){ inp=document.createElement('input'); inp.type='checkbox'; }
+    else { inp=document.createElement('input'); inp.type=(p.type==='int'||p.type==='float')?'number':'text'; }
+    const cur = get(p.path);
+    if (p.secret){
+      // Secrets arrive masked ("***"); never prefill that. An empty box
+      // means "leave unchanged"; the eye reveals the real value on demand.
+      inp.type='password'; inp.placeholder='•••• (set to change)';
+    } else if (p.type==='bool'){ inp.checked=!!cur; }
+    else if (cur!=null){ inp.value=cur; }
+    row.appendChild(inp);
+
+    if (p.secret){
+      const eye=document.createElement('button'); eye.className='eye'; eye.textContent='👁'; eye.title='show / hide';
+      eye.onclick = async ()=>{
+        if (inp.type==='password'){
+          if (!inp.dataset.loaded){
+            try { const r=await getJSON('/api/secret?path='+encodeURIComponent(p.path)); inp.value=r.value||''; } catch(e){}
+            inp.dataset.loaded='1';
+          }
+          inp.type='text'; eye.textContent='🙈';
+        } else { inp.type='password'; eye.textContent='👁'; }
+      };
+      row.appendChild(eye);
+    }
+
+    const btn=document.createElement('button'); btn.textContent='set';
+    btn.onclick = async ()=>{
+      if (p.secret && inp.value===''){ return; }  // empty secret = unchanged
+      let v = p.type==='bool'? inp.checked : inp.value;
+      if (p.type==='int') v=parseInt(v,10); if (p.type==='float') v=parseFloat(v);
+      await postJSON('/api/config',{path:p.path, value:v}); await loadParams();
+    };
+    row.appendChild(btn); box.appendChild(row);
+  }
+}
+
+function lvlName(n){ return n; }
+function appendLogs(entries){
+  const box=$('logs');
+  for (const e of entries){
+    const d=document.createElement('div'); d.className='log lvl-'+e.level;
+    d.innerHTML = `<span class="sub">[${e.subsystem}]</span> ${e.level} ${e.message}`;
+    box.appendChild(d); cursor=e.seq;
+  }
+  if ($('follow').checked) box.scrollTop = box.scrollHeight;
+}
+
+async function loadLogs(){
+  $('logs').innerHTML=''; cursor=0;
+  const sub=$('f-sub').value, lvl=$('f-lvl').value;
+  const {logs} = await getJSON(`/api/logs?subsystem=${sub}&level=${lvl}&limit=400`);
+  appendLogs(logs);
+}
+
+async function initSubs(){
+  const {subsystems} = await getJSON('/api/subsystems');
+  $('f-sub').innerHTML = '<option value="">all subsystems</option>' + subsystems.map(s=>`<option>${s}</option>`).join('');
+}
+async function initProfiles(){
+  const {parameters} = await getJSON('/api/parameters');
+  const prof = parameters.find(p=>p.path==='playback.default_profile');
+  // profile control uses live profile names from /api/state options if present
+  $('profile').innerHTML = ['silent','quiet','normal','loud'].map(o=>`<option>${o}</option>`).join('');
+}
+
+$('mute').onchange = e => ctl('mute',{muted:e.target.checked});
+$('volume').onchange = e => ctl('volume',{volume:parseInt(e.target.value,10)});
+$('profile').onchange = e => ctl('profile',{profile:e.target.value});
+$('device').onchange = e => ctl('output_device',{device:e.target.value});
+
+function connectWS(){
+  const ws = new WebSocket((location.protocol==='https:'?'wss':'ws')+'://'+location.host+'/api/ws');
+  ws.onmessage = (m)=>{ const msg=JSON.parse(m.data);
+    if (msg.type==='state') renderState(msg.payload);
+    else if (msg.type==='logs') appendLogs(msg.payload.filter(e=>e.seq>cursor)); };
+  ws.onclose = ()=> setTimeout(connectWS, 2000);
+}
+
+(async function(){ await initSubs(); await initProfiles(); await loadState(); await loadParams(); await loadLogs(); connectWS(); })();
+</script>
+</body>
+</html>
+"""

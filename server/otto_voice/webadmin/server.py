@@ -1,0 +1,333 @@
+"""Control Web Console HTTP server (WEB-R40..R69).
+
+A standalone aiohttp server (default port 8768) that gives an operator
+the *same* controls as the Home Assistant custom integration plus:
+
+- a read-only, secret-redacted view of the full effective config,
+- a generated list of every runtime parameter and a single endpoint to
+  switch any of them (persisted via `ConfigStore`, so changes survive a
+  restart — WEB-R30..R39),
+- recent log output from every subsystem (audio processing, ingest,
+  orchestration, audio understanding, gateway, media server, …) over
+  both a polled REST endpoint and a streaming websocket.
+
+The console reuses the same callbacks `main.App` already wires into the
+Home Assistant `ControlApi`, so the two control surfaces stay in lock
+step without the console reaching into the orchestrator directly.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+from typing import Any, Awaitable, Callable
+
+from aiohttp import web
+
+from ..core.config import ConfigStore, RuntimeConfig
+from ..core.profiles import PROFILES
+from ..core.state import RuntimeState, StateMachine
+from .console import CONSOLE_HTML
+from .logbuffer import SUBSYSTEMS, LogRingBuffer
+from .params import SECRET_FIELD_NAMES, describe_parameters, nest_path, redact
+
+log = logging.getLogger(__name__)
+
+ReloadHandler = Callable[[RuntimeConfig], Awaitable[None]]
+RestartHandler = Callable[[], Awaitable[None]]
+TestAnnouncementHandler = Callable[[str], Awaitable[None]]
+TestTurnHandler = Callable[[str], Awaitable[str | None]]
+
+
+class WebAdminServer:
+    def __init__(
+        self,
+        *,
+        host: str,
+        port: int,
+        state: StateMachine,
+        config_store: ConfigStore,
+        log_buffer: LogRingBuffer,
+        on_reload: ReloadHandler,
+        on_restart: RestartHandler,
+        on_test_announcement: TestAnnouncementHandler,
+        on_test_turn: TestTurnHandler | None = None,
+        poll_interval: float = 1.0,
+    ) -> None:
+        self._host = host
+        self._port = port
+        self._state = state
+        self._config_store = config_store
+        self._logs = log_buffer
+        self._on_reload = on_reload
+        self._on_restart = on_restart
+        self._on_test = on_test_announcement
+        self._on_test_turn = on_test_turn
+        self._poll_interval = poll_interval
+        self._app = self._build_app()
+        self._runner: web.AppRunner | None = None
+        self._site: web.BaseSite | None = None
+
+    def _build_app(self) -> web.Application:
+        app = web.Application()
+        r = app.router
+        r.add_get("/", self._index)
+        r.add_get("/api/health", self._health)
+        r.add_get("/api/state", self._get_state)
+        r.add_get("/api/subsystems", self._get_subsystems)
+        r.add_get("/api/parameters", self._get_parameters)
+        r.add_get("/api/config", self._get_config)
+        r.add_get("/api/secret", self._get_secret)
+        r.add_post("/api/config", self._set_config)
+        r.add_get("/api/logs", self._get_logs)
+        r.add_post("/api/control/mute", self._ctl_mute)
+        r.add_post("/api/control/volume", self._ctl_volume)
+        r.add_post("/api/control/profile", self._ctl_profile)
+        r.add_post("/api/control/output_device", self._ctl_output_device)
+        r.add_post("/api/control/test_announcement", self._ctl_test_announcement)
+        r.add_post("/api/control/test_turn", self._ctl_test_turn)
+        r.add_post("/api/control/restart", self._ctl_restart)
+        r.add_post("/api/control/reload", self._ctl_reload)
+        r.add_get("/api/ws", self._ws)
+        return app
+
+    async def start(self) -> None:
+        self._runner = web.AppRunner(self._app)
+        await self._runner.setup()
+        self._site = web.TCPSite(self._runner, self._host, self._port)
+        await self._site.start()
+        log.info("control web console on http://%s:%d", self._host, self._port)
+
+    async def stop(self) -> None:
+        if self._runner:
+            await self._runner.cleanup()
+
+    # ---- helpers --------------------------------------------------------
+
+    @staticmethod
+    def _bad(detail: str, code: str = "BAD_REQUEST", status: int = 400) -> web.Response:
+        return web.json_response({"error": {"code": code, "detail": detail}}, status=status)
+
+    def _require_configured(self) -> web.Response | None:
+        if self._state.state == RuntimeState.UNCONFIGURED:
+            return self._bad("server not yet configured", code="UNCONFIGURED", status=409)
+        return None
+
+    async def _apply_partial(self, payload: dict[str, Any]) -> web.Response:
+        """Deep-merge `payload` onto the persisted config, persist, and
+        re-apply via the shared reload handler. Shared by `POST
+        /api/config` and `POST /api/control/reload`."""
+        try:
+            cfg = self._config_store.apply_partial(payload)
+        except Exception as e:  # validation / merge failure
+            return self._bad(str(e), code="INVALID_CONFIG")
+        await self._on_reload(cfg)
+        snap = self._state.snapshot()
+        return web.json_response(
+            {"accepted": True, "configured": snap.configured, "degraded": snap.degraded}
+        )
+
+    # ---- static + status ------------------------------------------------
+
+    async def _index(self, _: web.Request) -> web.Response:
+        return web.Response(text=CONSOLE_HTML, content_type="text/html")
+
+    async def _health(self, _: web.Request) -> web.Response:
+        return web.json_response({"status": "ok"})
+
+    async def _get_state(self, _: web.Request) -> web.Response:
+        return web.json_response(self._state.snapshot().as_json())
+
+    async def _get_subsystems(self, _: web.Request) -> web.Response:
+        return web.json_response({"subsystems": list(SUBSYSTEMS)})
+
+    async def _get_parameters(self, _: web.Request) -> web.Response:
+        return web.json_response({"parameters": describe_parameters(RuntimeConfig)})
+
+    async def _get_config(self, _: web.Request) -> web.Response:
+        cfg = self._config_store.config or self._config_store.load()
+        if cfg is None:
+            return web.json_response({"config": None, "configured": False})
+        return web.json_response({"config": redact(cfg.model_dump()), "configured": True})
+
+    async def _get_secret(self, request: web.Request) -> web.Response:
+        """Reveal a single secret leaf for the console's eye toggle.
+
+        Restricted to known secret fields (`api_key`, `gateway_token`,
+        `session_key`) so it cannot be used as a generic config-read
+        bypass — `GET /api/config` already returns everything else
+        unredacted. LAN-trust still applies; do not expose 8768 off-LAN.
+        """
+        path = request.query.get("path", "")
+        if not path or path.split(".")[-1] not in SECRET_FIELD_NAMES:
+            return self._bad("path must reference a secret field")
+        cfg = self._config_store.config or self._config_store.load()
+        if cfg is None:
+            return self._bad("server not yet configured", code="UNCONFIGURED", status=409)
+        cursor: Any = cfg.model_dump()
+        for part in path.split("."):
+            if not isinstance(cursor, dict) or part not in cursor:
+                return self._bad("unknown path", code="NOT_FOUND", status=404)
+            cursor = cursor[part]
+        return web.json_response({"path": path, "value": cursor})
+
+    async def _set_config(self, request: web.Request) -> web.Response:
+        try:
+            payload = await request.json()
+        except Exception as e:
+            return self._bad(f"invalid json: {e}")
+        if not isinstance(payload, dict) or not payload:
+            return self._bad("non-empty object body required")
+        # Two accepted shapes: a single {path, value} leaf, or a partial
+        # nested config dict.
+        if "path" in payload and "value" in payload:
+            path = str(payload["path"])
+            if not path:
+                return self._bad("path must be non-empty")
+            merged = nest_path(path, payload["value"])
+        else:
+            merged = payload
+        return await self._apply_partial(merged)
+
+    # ---- logs -----------------------------------------------------------
+
+    async def _get_logs(self, request: web.Request) -> web.Response:
+        q = request.query
+        subsystem = q.get("subsystem") or None
+        try:
+            limit = int(q.get("limit", "200"))
+        except ValueError:
+            return self._bad("limit must be an integer")
+        min_levelno = self._parse_level(q.get("level"))
+        entries = self._logs.tail(limit, subsystem=subsystem, min_levelno=min_levelno)
+        return web.json_response({"logs": entries, "cursor": self._logs.last_seq()})
+
+    @staticmethod
+    def _parse_level(raw: str | None) -> int:
+        """Parse a `level` query param into a minimum numeric level.
+
+        Accepts a numeric string (``"30"``) or a level name
+        (``"WARNING"``). Anything unrecognised means "no level filter".
+        """
+        if not raw:
+            return 0
+        if raw.isdigit():
+            return int(raw)
+        resolved = logging.getLevelName(raw.upper())
+        return resolved if isinstance(resolved, int) else 0
+
+    # ---- live controls (mirror core.api /control/*) ---------------------
+
+    async def _ctl_mute(self, request: web.Request) -> web.Response:
+        if (resp := self._require_configured()) is not None:
+            return resp
+        try:
+            muted = bool((await request.json())["muted"])
+        except (KeyError, ValueError, TypeError):
+            return self._bad("muted (bool) required")
+        self._state.set_muted(muted)
+        return web.json_response({"muted": muted})
+
+    async def _ctl_volume(self, request: web.Request) -> web.Response:
+        if (resp := self._require_configured()) is not None:
+            return resp
+        try:
+            volume = int((await request.json())["volume"])
+        except (KeyError, ValueError, TypeError):
+            return self._bad("volume (int 0-100) required")
+        if not 0 <= volume <= 100:
+            return self._bad("volume out of range")
+        self._state.set_volume(volume)
+        return web.json_response({"volume": volume})
+
+    async def _ctl_profile(self, request: web.Request) -> web.Response:
+        if (resp := self._require_configured()) is not None:
+            return resp
+        try:
+            profile = str((await request.json())["profile"])
+        except (KeyError, ValueError, TypeError):
+            return self._bad("profile (string) required")
+        if profile not in PROFILES:
+            return self._bad(f"unknown profile {profile!r}", code="INVALID_PROFILE")
+        self._state.set_volume_profile(profile)
+        return web.json_response({"profile": profile})
+
+    async def _ctl_output_device(self, request: web.Request) -> web.Response:
+        if (resp := self._require_configured()) is not None:
+            return resp
+        try:
+            device = str((await request.json())["device"])
+        except (KeyError, ValueError, TypeError):
+            return self._bad("device (string) required")
+        self._state.set_output_device(device)
+        return web.json_response({"device": device})
+
+    async def _ctl_test_announcement(self, request: web.Request) -> web.Response:
+        if (resp := self._require_configured()) is not None:
+            return resp
+        try:
+            text = str((await request.json()).get("text", "Otto announcement test."))
+        except Exception:
+            text = "Otto announcement test."
+        await self._on_test(text)
+        return web.json_response({"queued": True})
+
+    async def _ctl_test_turn(self, request: web.Request) -> web.Response:
+        if (resp := self._require_configured()) is not None:
+            return resp
+        try:
+            text = str((await request.json())["text"]).strip()
+        except (KeyError, ValueError, TypeError):
+            return self._bad("text (non-empty string) required")
+        if not text:
+            return self._bad("text (non-empty string) required")
+        if self._on_test_turn is None:
+            return self._bad("test turn handler not wired", code="UNSUPPORTED")
+        reply = await self._on_test_turn(text)
+        return web.json_response({"accepted": reply is not None, "reply": reply})
+
+    async def _ctl_restart(self, _: web.Request) -> web.Response:
+        await self._on_restart()
+        return web.json_response({"restarting": True})
+
+    async def _ctl_reload(self, request: web.Request) -> web.Response:
+        try:
+            payload = await request.json() if request.can_read_body else {}
+        except Exception as e:
+            return self._bad(f"invalid json: {e}")
+        if payload:
+            return await self._apply_partial(payload)
+        cfg = self._config_store.load()
+        if cfg is None:
+            return self._bad("no persisted config", code="NO_CONFIG")
+        await self._on_reload(cfg)
+        snap = self._state.snapshot()
+        return web.json_response(
+            {"accepted": True, "configured": snap.configured, "degraded": snap.degraded}
+        )
+
+    # ---- websocket stream (state + incremental logs) --------------------
+
+    async def _ws(self, request: web.Request) -> web.WebSocketResponse:
+        ws = web.WebSocketResponse(heartbeat=20.0)
+        await ws.prepare(request)
+        cursor = self._logs.last_seq()
+        ok = await self._send(ws, {"type": "state", "payload": self._state.snapshot().as_json()})
+        while ok and not ws.closed:
+            await asyncio.sleep(self._poll_interval)
+            entries = self._logs.since(cursor)
+            if entries:
+                cursor = entries[-1]["seq"]
+                ok = await self._send(ws, {"type": "logs", "payload": entries})
+            if ok:
+                ok = await self._send(
+                    ws, {"type": "state", "payload": self._state.snapshot().as_json()}
+                )
+        return ws
+
+    @staticmethod
+    async def _send(ws: web.WebSocketResponse, payload: dict[str, Any]) -> bool:
+        try:
+            await ws.send_json(payload)
+            return True
+        except (ConnectionResetError, RuntimeError):
+            return False

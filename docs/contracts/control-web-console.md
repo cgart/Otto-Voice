@@ -1,0 +1,159 @@
+# Contract: Control Web Console (operator browser → voice server)
+
+Implemented by: `server/otto_voice/webadmin/` (`WEB-R*` requirements in
+`server/otto_voice/webadmin/README.md`).
+
+Base URL: `http://<voice-server-host>:8768`
+Content-Type: `application/json` for all `/api/*` requests/responses
+(except `GET /`, which returns `text/html`).
+Auth (v1): none enforced by default — LAN-trust assumption, same as the
+Control API. Do not expose this port outside the trusted LAN; it can
+read secrets-bearing config slots (returned **redacted**) and change
+runtime behaviour.
+
+The console is an independent operator surface. It mirrors the Home
+Assistant control plane and adds two operator affordances HA does not
+expose: **per-subsystem log visibility** and **switching any runtime
+parameter at once**. It never touches the audio path and reuses the
+same reload/restart/test callbacks as the Control API, so changes made
+here are identical to changes made from Home Assistant.
+
+## Subsystems
+
+Log records are classified into these stable labels (see
+`webadmin.subsystem_of` / `SUBSYSTEMS`):
+
+| Label                 | Source loggers (prefix)                                  |
+|-----------------------|----------------------------------------------------------|
+| `audio_processing`    | `otto_voice.capture.*`                                   |
+| `ingest`              | `otto_voice.core.ingest`                                 |
+| `orchestration`       | `otto_voice.orchestration.*` (minus the backends below)  |
+| `audio_understanding` | `otto_voice.orchestration.backends.audio_understanding.*`|
+| `gateway`             | `otto_voice.orchestration.backends.gateway.*` (Hermes / OpenClaw) |
+| `media_server`        | `otto_voice.media_server.*`                              |
+| `core`                | `otto_voice.core.*` (config, state, api, …)              |
+| `webadmin`            | `otto_voice.webadmin.*`                                  |
+| `external`            | any non-Otto logger (aiohttp, asyncio, SDKs)             |
+
+Raw audio bytes are never logged anywhere in the system, so the
+in-memory buffer only ever holds metadata strings. The `gateway` lane
+additionally records, at `INFO`, the prompt text sent to the agent and
+the reply text received — so a turn can be audited from the console —
+but never the bearer token or session key.
+
+## Endpoints
+
+### `GET /`
+Serves the bundled single-page console (`text/html`). The page talks
+only to the `/api/*` endpoints and `GET /api/ws` on the same origin; no
+build step or external assets.
+
+### `GET /api/health`
+Returns `200 {"status": "ok"}`.
+
+### `GET /api/state`
+Returns the runtime snapshot (same shape as Control API `GET /state`,
+see `docs/state-machine.md §Snapshot`).
+
+### `GET /api/subsystems`
+Returns `{"subsystems": ["audio_processing", "ingest", …]}`.
+
+### `GET /api/parameters`
+Returns a flat, self-describing list of every `RuntimeConfig`
+parameter, derived from the Pydantic model:
+```json
+{
+  "parameters": [
+    {"path": "tts.backend", "type": "enum",
+     "options": ["elevenlabs", "gemini", "piper"], "default": "elevenlabs",
+     "optional": false, "secret": false},
+    {"path": "audio.max_utterance_seconds", "type": "int",
+     "minimum": 5, "maximum": 60, "default": 10,
+     "optional": false, "secret": false},
+    {"path": "gateway.gateway_token", "type": "str",
+     "optional": false, "secret": true}
+  ]
+}
+```
+`type` is one of `enum` / `int` / `float` / `str` / `bool`. Numeric
+bounds appear as `minimum` / `maximum` / `exclusive_minimum` /
+`exclusive_maximum` when the field defines them.
+
+### `GET /api/config`
+Returns the persisted effective config with secrets masked:
+```json
+{ "config": { "gateway": { "gateway_token": "***", … }, … },
+  "configured": true }
+```
+Returns `{"config": null, "configured": false}` when nothing is
+persisted yet. Secret slots (`api_key`, `gateway_token`,
+`session_key`) are masked to `"***"` when set, left empty when unset.
+
+### `GET /api/secret`
+Reveals one secret value on demand (the console's per-field "eye"
+toggle), since `GET /api/config` masks secrets. Query parameter `path`
+must reference a secret leaf (`api_key`, `gateway_token`,
+`session_key`):
+```json
+{ "path": "gateway.gateway_token", "value": "the-real-token" }
+```
+Returns `400` for a missing path or a non-secret leaf, `409` when the
+server is unconfigured, and `404` for an unknown path. Restricted to
+secret leaves so it cannot be used as a generic config reader.
+
+### `POST /api/config`
+Switches one or more runtime parameters. Two accepted body shapes:
+
+- a single leaf: `{"path": "tts.backend", "value": "piper"}`
+- a partial config object: `{"conversation": {"max_consecutive_turns": 3}}`
+
+The payload is deep-merged onto the persisted config, **persisted to
+`/config/runtime.json`** (so it is re-used on the next restart), and
+re-applied through the shared reload handler. Response:
+```json
+{ "accepted": true, "configured": true, "degraded": false }
+```
+Errors: `400 {"error":{"code":"BAD_REQUEST"}}` for a non-object/empty
+body or an empty `path`; `400 {"error":{"code":"INVALID_CONFIG"}}` when
+the resulting config fails `RuntimeConfig` validation (e.g. an
+out-of-range value).
+
+### `GET /api/logs`
+Query parameters (all optional):
+- `subsystem` — exact subsystem label (see table above).
+- `level` — minimum level as a number (`30`) or name (`WARNING`); an
+  unrecognised name disables the level filter.
+- `limit` — max entries returned (default `200`; `0` → none).
+
+Response:
+```json
+{ "logs": [
+    {"seq": 41, "ts": "2026-06-13T10:00:00+00:00", "level": "INFO",
+     "levelno": 20, "logger": "otto_voice.media_server.server",
+     "subsystem": "media_server", "message": "media server on …"}
+  ],
+  "cursor": 41 }
+```
+A non-integer `limit` returns `400`.
+
+### `POST /api/control/{name}`
+Mirrors the Control API `POST /control/{name}` endpoints exactly:
+`mute`, `volume`, `profile`, `output_device`, `test_announcement`,
+`test_turn`, `restart`, `reload`. Same request bodies, same responses,
+same `409 {"error":{"code":"UNCONFIGURED"}}` guard on everything except
+`restart`, same `UNSUPPORTED` / `INVALID_PROFILE` / `NO_CONFIG` codes.
+See `docs/contracts/local-control-api.md` for the per-endpoint shapes.
+
+### `GET /api/ws`
+Upgrades to a websocket. The first message is
+`{"type":"state","payload":<snapshot>}`. Thereafter the server streams:
+- `{"type":"logs","payload":[<entry>, …]}` — new log entries since the
+  last delivered `seq` (incremental tail), and
+- `{"type":"state","payload":<snapshot>}` — periodic state refreshes.
+
+The stream terminates cleanly when the client disconnects.
+
+## Error envelope
+
+All errors use `{"error":{"code":"<CODE>","detail":"<text>"}}`, the same
+envelope as the Control API.

@@ -8,6 +8,9 @@ unit's README:
 - `server/otto_voice/capture/README.md` — `CAP-R*`
 - `server/otto_voice/orchestration/README.md` — `ORCH-R*`, `CONV-R*`
 - `server/otto_voice/media_server/README.md` — `MS-R*`
+- `server/otto_voice/webadmin/README.md` — `WEB-R*` (Control Web
+  Console: per-subsystem logs + runtime-parameter switching; a v1.x
+  operator-tooling extension beyond the original spec §-numbered set)
 
 Tests and design docs reference those IDs. The `§N` numbering used
 throughout this document (and in the "Spec reference" headers of the
