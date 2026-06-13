@@ -5,6 +5,7 @@ import asyncio
 import logging
 import os
 import signal
+import ssl
 from pathlib import Path
 
 from .capture.wakeword import OpenWakeWordEngine, WakeWordEngine
@@ -112,6 +113,7 @@ class App:
             on_mic_start=self._mic_start,
             on_mic_frame=self._mic_frame,
             on_mic_stop=self._mic_stop,
+            ssl_context=self._build_webadmin_ssl(cfg_dir),
         )
 
         async def _frame(sat_id: str, pcm16: bytes) -> None:
@@ -235,6 +237,24 @@ class App:
             except Exception as e:  # CancelledError is BaseException — not caught
                 logging.getLogger(__name__).warning("cast discovery failed: %s", e)
             await asyncio.sleep(self.discover_interval_seconds)
+
+    def _build_webadmin_ssl(self, cfg_dir: Path) -> ssl.SSLContext | None:
+        """Build the console's TLS context when `OTTO_WEBADMIN_TLS=1`.
+
+        Serving over HTTPS makes the browser treat the console as a
+        secure context, which is required for the microphone injection on
+        a LAN IP. A self-signed cert/key is generated under the config
+        dir on first use (drop your own `webadmin-cert.pem` /
+        `webadmin-key.pem` there to use a real certificate instead).
+        """
+        if os.environ.get("OTTO_WEBADMIN_TLS", "0") != "1":
+            return None
+        from .webadmin import build_ssl_context, ensure_self_signed_cert
+
+        cert = cfg_dir / "webadmin-cert.pem"
+        key = cfg_dir / "webadmin-key.pem"
+        ensure_self_signed_cert(cert, key)
+        return build_ssl_context(cert, key)
 
     # Console microphone injection: stream browser mic audio into the
     # pipeline as if a wake word had fired ("console-mic" satellite).

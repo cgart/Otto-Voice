@@ -226,6 +226,19 @@ def test_param_metadata_help_and_provider():
     assert "provider" not in params["gateway.session_key"]
 
 
+def test_self_signed_tls_helpers(tmp_path):
+    """@req WEB-R56."""
+    import ssl
+
+    from otto_voice.webadmin import build_ssl_context, ensure_self_signed_cert
+
+    cert = tmp_path / "c.pem"
+    key = tmp_path / "k.pem"
+    ensure_self_signed_cert(cert, key)
+    assert cert.exists() and key.exists()
+    assert isinstance(build_ssl_context(cert, key), ssl.SSLContext)
+
+
 # ---------------------------------------------------------------------------
 # WEB-R40..R51 — HTTP surface (one live server, many assertions)
 # ---------------------------------------------------------------------------

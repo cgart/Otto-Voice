@@ -230,6 +230,29 @@ async def test_extra_status_reports_ha_connectivity(monkeypatch, tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_webadmin_tls_generates_self_signed_cert(monkeypatch, tmp_path):
+    _set_env(monkeypatch, tmp_path)
+    monkeypatch.setenv("OTTO_WEBADMIN_TLS", "1")
+    from otto_voice.main import App
+
+    app = App()
+    # A self-signed cert/key were generated under the config dir and the
+    # console got an SSL context.
+    assert (tmp_path / "webadmin-cert.pem").exists()
+    assert (tmp_path / "webadmin-key.pem").exists()
+    assert app.webadmin._ssl_context is not None  # type: ignore[attr-defined]
+
+
+@pytest.mark.asyncio
+async def test_webadmin_tls_disabled_by_default(monkeypatch, tmp_path):
+    _set_env(monkeypatch, tmp_path)
+    from otto_voice.main import App
+
+    app = App()
+    assert app.webadmin._ssl_context is None  # type: ignore[attr-defined]
+
+
+@pytest.mark.asyncio
 async def test_mic_callbacks_no_orch_are_safe(monkeypatch, tmp_path):
     _set_env(monkeypatch, tmp_path)
     from otto_voice.main import App

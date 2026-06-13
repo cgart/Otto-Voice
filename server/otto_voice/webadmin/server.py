@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import ssl
 from typing import Any, Awaitable, Callable
 
 from aiohttp import web
@@ -61,6 +62,7 @@ class WebAdminServer:
         on_mic_start: MicStartHandler | None = None,
         on_mic_frame: MicFrameHandler | None = None,
         on_mic_stop: MicStopHandler | None = None,
+        ssl_context: "ssl.SSLContext | None" = None,
         poll_interval: float = 1.0,
     ) -> None:
         self._host = host
@@ -76,6 +78,7 @@ class WebAdminServer:
         self._on_mic_start = on_mic_start
         self._on_mic_frame = on_mic_frame
         self._on_mic_stop = on_mic_stop
+        self._ssl_context = ssl_context
         self._poll_interval = poll_interval
         self._app = self._build_app()
         self._runner: web.AppRunner | None = None
@@ -109,9 +112,12 @@ class WebAdminServer:
     async def start(self) -> None:
         self._runner = web.AppRunner(self._app)
         await self._runner.setup()
-        self._site = web.TCPSite(self._runner, self._host, self._port)
+        self._site = web.TCPSite(
+            self._runner, self._host, self._port, ssl_context=self._ssl_context
+        )
         await self._site.start()
-        log.info("control web console on http://%s:%d", self._host, self._port)
+        scheme = "https" if self._ssl_context is not None else "http"
+        log.info("control web console on %s://%s:%d", scheme, self._host, self._port)
 
     async def stop(self) -> None:
         if self._runner:

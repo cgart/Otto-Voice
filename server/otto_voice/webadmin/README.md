@@ -193,6 +193,13 @@ Companion document: `docs/contracts/control-web-console.md`.
   cleanly when the client disconnects.
 - **WEB-R51** All error responses shall use the envelope
   `{"error":{"code":"<CODE>","detail":"<text>"}}`.
+- **WEB-R56** `WebAdminServer.start()` shall serve over HTTPS when given
+  an `ssl_context`, else HTTP. `main.App` shall build that context from a
+  self-signed cert/key under the config dir
+  (`webadmin-cert.pem` / `webadmin-key.pem`, generated on first use by
+  `ensure_self_signed_cert`; operator-supplied files are reused as-is)
+  when `OTTO_WEBADMIN_TLS=1`. HTTPS makes the browser a secure context,
+  which the microphone injection (WEB-R55) requires on a LAN IP.
 - **WEB-R55** `GET /api/mic` shall upgrade to a websocket for streaming
   the operator's browser microphone into the pipeline. On connect it
   shall call the injected `on_mic_start` (open a capture as if a wake

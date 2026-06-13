@@ -22,6 +22,7 @@ from .testturn import (
     TEST_TEXT_PLACEHOLDER,
     render_test_template,
 )
+from .tls import build_ssl_context, ensure_self_signed_cert
 
 __all__ = [
     "SUBSYSTEMS",
@@ -37,4 +38,6 @@ __all__ = [
     "DEFAULT_TEST_TEMPLATE",
     "TEST_TEXT_PLACEHOLDER",
     "render_test_template",
+    "ensure_self_signed_cert",
+    "build_ssl_context",
 ]

@@ -530,6 +530,36 @@ async def test_ws_streams_state_and_logs(web):
 
 
 @pytest.mark.asyncio
+async def test_serves_over_https_with_ssl_context(tmp_path, free_tcp_port):
+    """When given an SSL context the console serves over HTTPS (needed so
+    the browser treats it as a secure context for the mic)."""
+    from otto_voice.webadmin.tls import build_ssl_context, ensure_self_signed_cert
+
+    cert = tmp_path / "c.pem"
+    key = tmp_path / "k.pem"
+    ensure_self_signed_cert(cert, key)
+    server = WebAdminServer(
+        host="127.0.0.1",
+        port=free_tcp_port(),
+        state=StateMachine(),
+        config_store=ConfigStore(tmp_path / "r.json"),
+        log_buffer=LogRingBuffer(),
+        on_reload=lambda _c: asyncio.sleep(0),
+        on_restart=lambda: asyncio.sleep(0),
+        on_test_announcement=lambda _t: asyncio.sleep(0),
+        ssl_context=build_ssl_context(cert, key),
+    )
+    await server.start()
+    try:
+        async with aiohttp.ClientSession() as s:
+            # ssl=False skips verification of the self-signed cert.
+            async with s.get(f"https://127.0.0.1:{server._port}/api/health", ssl=False) as r:  # type: ignore[attr-defined]
+                assert (await r.json()) == {"status": "ok"}
+    finally:
+        await server.stop()
+
+
+@pytest.mark.asyncio
 async def test_stop_without_start_is_noop(free_tcp_port):
     server = WebAdminServer(
         host="127.0.0.1",
