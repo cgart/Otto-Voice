@@ -49,10 +49,10 @@ CONSOLE_HTML = """<!doctype html>
   /* Card tabs — used by the Live controls / Test message box and the
      Configuration section. The active tab takes the card body colour so
      it reads as connected to the panel below. */
-  .lctabs { display: flex; flex-wrap: wrap; gap: 4px; align-items: flex-end; margin: -14px -14px 14px; padding: 10px 12px 0; background: #0b1220; border-radius: 10px 10px 0 0; }
-  .lctab { padding: 8px 18px; background: #1a2336; color: #94a3b8; cursor: pointer; font-size: 13px; user-select: none; border-radius: 7px 7px 0 0; }
+  .lctabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid #334155; margin-bottom: 14px; }
+  .lctab { padding: 8px 18px; color: #94a3b8; cursor: pointer; font-size: 13px; user-select: none; border: 1px solid transparent; border-bottom: none; border-radius: 7px 7px 0 0; margin-bottom: -1px; }
   .lctab:hover { color: #cbd5e1; }
-  .lctab.active { background: #1e293b; color: #e2e8f0; font-weight: 600; }
+  .lctab.active { background: #1e293b; color: #e2e8f0; font-weight: 600; border-color: #334155; }
   details { margin-top: 10px; }
   summary { cursor: pointer; color: #cbd5e1; font-size: 13px; margin-bottom: 6px; }
   @media (max-width: 760px) { main { grid-template-columns: 1fr; } #logs { height: 45vh; } }
