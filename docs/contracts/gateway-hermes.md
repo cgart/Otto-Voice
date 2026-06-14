@@ -37,7 +37,7 @@ Content-Type: application/json
 |--------|--------|---------|
 | `Authorization` | `gateway.gateway_token` | Bearer auth on the gateway (the deployment's `API_SERVER_KEY`). |
 | `x-hermes-session-key` | `gateway.session_key` (per request) | Scopes the agent's **memory** — a stable per-channel identifier the deployment binds to a memory scope. It does **not** select the live conversation session. |
-| `x-hermes-session-id` | resolved per turn (see below) | Injects the turn into a specific **live agent session**. Sent only when `gateway.hermes_target_user_id` is configured and a matching active session is found. |
+| `x-hermes-session-id` | resolved per turn (see below) | Injects the turn into a specific **live agent session**. Sent only when a Hermes target (`gateway.hermes_target_chat_id` for groups/topics, or `gateway.hermes_target_user_id` for private DMs) is configured and a matching active session is found. |
 
 No `x-openclaw-*` headers are sent. `gateway.message_channel` is
 ignored by the Hermes Gateway (the field is shared with the OpenClaw
