@@ -765,3 +765,45 @@ async def test_hermes_injects_group_session_id_without_thread(gateway_capture):
     )
     await conn.submit_voice_event("MEMORY-KEY", VoiceEvent(text="hi"))
     assert state["headers"].get("x-hermes-session-id") == "sess-GROUP"
+
+
+def test_hermes_summarize_sessions_extracts_identifying_fields():
+    """@req ORCH-R6B: the diagnostic summary pulls id/session_key/user_id and
+    chat/thread id from either `origin` or top-level fields, for the no-match
+    warning."""
+    sessions = [
+        # origin dict: chat/thread come from origin; id present.
+        {
+            "id": "A",
+            "session_key": "agent:main:telegram:group:-100:1",
+            "user_id": "111",
+            "origin": {"chat_id": "-100", "thread_id": "1"},
+            "ended_at": None,
+        },
+        # no origin dict: chat/thread come from top level; id via session_id.
+        {
+            "session_id": "B",
+            "chat_id": "-200",
+            "thread_id": "2",
+            "ended_at": "2026-...",
+        },
+    ]
+    assert hermes.summarize_sessions(sessions) == [
+        {
+            "id": "A",
+            "session_key": "agent:main:telegram:group:-100:1",
+            "user_id": "111",
+            "chat_id": "-100",
+            "thread_id": "1",
+            "ended_at": None,
+        },
+        {
+            "id": "B",
+            "session_key": None,
+            "user_id": None,
+            "chat_id": "-200",
+            "thread_id": "2",
+            "ended_at": "2026-...",
+        },
+    ]
+    assert hermes.summarize_sessions([]) == []

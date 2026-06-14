@@ -272,7 +272,14 @@ class GatewayHttpConnector:
             )
             target_label = f"user_id={self._hermes_target_user_id}"
         if session_id is None:
-            log.warning("hermes: no active session for %s", target_label)
+            # Surface what the API actually returned so a failed match
+            # reveals the real session shape (key format / origin fields)
+            # instead of silently degrading on a wrong assumption.
+            log.warning(
+                "hermes: no active session for %s; available=%s",
+                target_label,
+                hermes_provider.summarize_sessions(sessions),
+            )
         else:
             log.info(
                 "hermes: injecting into session id=%s (%s)",

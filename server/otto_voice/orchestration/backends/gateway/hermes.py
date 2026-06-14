@@ -114,6 +114,33 @@ def find_session_id_by_user_id(sessions: list[dict], target_user_id: str) -> str
     return None
 
 
+def summarize_sessions(sessions: list[dict]) -> list[dict]:
+    """Compact identifying fields of each returned session, for diagnostics
+    when a target match fails (ORCH-R6B).
+
+    The exact `/api/sessions` shape varies by Hermes version, and the
+    matchers rely on `session_key` / `origin` / `user_id`. When nothing
+    matches, logging this summary reveals the real field names and values so
+    the target config (or the matcher) can be corrected — without dumping
+    full, possibly large, session payloads.
+    """
+    out: list[dict] = []
+    for s in sessions:
+        raw_origin = s.get("origin")
+        origin: dict = raw_origin if isinstance(raw_origin, dict) else {}
+        out.append(
+            {
+                "id": s.get("id") or s.get("session_id"),
+                "session_key": s.get("session_key"),
+                "user_id": s.get("user_id"),
+                "chat_id": origin.get("chat_id") or s.get("chat_id"),
+                "thread_id": origin.get("thread_id") or s.get("thread_id"),
+                "ended_at": s.get("ended_at"),
+            }
+        )
+    return out
+
+
 def build_headers(
     *,
     token: str,
