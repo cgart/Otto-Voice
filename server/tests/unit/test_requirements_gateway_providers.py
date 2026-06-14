@@ -11,7 +11,6 @@ Doxygen link format: ``@req ORCH-Rn`` or ``@req CORE-Rn``.
 """
 from __future__ import annotations
 
-import asyncio
 from typing import Any
 
 import aiohttp
@@ -22,10 +21,8 @@ from pydantic import ValidationError
 from otto_voice.core.config import GatewayConfig, RuntimeConfig
 from otto_voice.orchestration.backends.gateway import (
     GatewayHttpConnector,
-    GatewayReply,
     VoiceEvent,
 )
-
 
 # ---------------------------------------------------------------------------
 # Shared fixtures
@@ -39,6 +36,12 @@ async def gateway_capture(free_tcp_port):
         "headers": {},
         "body": None,
         "reply_text": "hi back",
+        # Hermes session lookup (GET /api/sessions) controls.
+        "sessions": [],
+        "sessions_envelope": "sessions",
+        "sessions_status": 200,
+        "sessions_query": None,
+        "sessions_auth": None,
     }
 
     async def handler(request: web.Request) -> web.Response:
@@ -48,8 +51,15 @@ async def gateway_capture(free_tcp_port):
             {"choices": [{"message": {"content": state["reply_text"]}}]}
         )
 
+    async def sessions_handler(request: web.Request) -> web.Response:
+        state["sessions_query"] = dict(request.query)
+        state["sessions_auth"] = request.headers.get("Authorization")
+        envelope = state.get("sessions_envelope", "sessions")
+        return web.json_response({envelope: state["sessions"]}, status=state["sessions_status"])
+
     app = web.Application()
     app.router.add_post("/v1/chat/completions", handler)
+    app.router.add_get("/api/sessions", sessions_handler)
     runner = web.AppRunner(app)
     await runner.setup()
     port = free_tcp_port()
@@ -267,16 +277,32 @@ async def test_hermes_sends_x_hermes_session_key(gateway_capture):
 
 
 @pytest.mark.asyncio
-async def test_hermes_does_not_send_x_hermes_session_id(gateway_capture):
-    """@req ORCH-R67: the session key is the single routing input —
-    no x-hermes-session-id header is sent (the deployment binds the
-    channel-scoped key, e.g. telegram:<chat-id>, to the session)."""
+async def test_hermes_no_session_id_when_nothing_matches(gateway_capture):
+    """@req ORCH-R6B: when the memory session_key matches no live session
+    and nothing is picked, no x-hermes-session-id is sent (memory-only).
+
+    The connector still lists sessions (the memory key is always passed and
+    is the primary resolution input), but finds no match here, so it
+    degrades to memory-only rather than injecting."""
     port, state = gateway_capture
     conn = GatewayHttpConnector(
         f"http://127.0.0.1:{port}", "tok", gateway_provider="hermes",
     )
-    await conn.submit_voice_event("HERMES-SESS", VoiceEvent(text="hi"))
+    await conn.submit_voice_event("memory-only-key", VoiceEvent(text="hi"))
     assert "x-hermes-session-id" not in {k.lower() for k in state["headers"]}
+
+
+@pytest.mark.asyncio
+async def test_hermes_no_lookup_when_nothing_to_match_on(gateway_capture):
+    """@req ORCH-R6B: with no session_key, no picked id and no title, the
+    connector returns None without even listing sessions."""
+    port, state = gateway_capture
+    conn = GatewayHttpConnector(
+        f"http://127.0.0.1:{port}", "tok", gateway_provider="hermes",
+    )
+    async with aiohttp.ClientSession() as session:
+        assert await conn._resolve_hermes_session_id(session, None) is None  # noqa: SLF001
+    assert state["sessions_query"] is None  # never looked up sessions
 
 
 @pytest.mark.asyncio
@@ -450,3 +476,291 @@ def test_connector_default_provider_is_openclaw():
     """@req ORCH-R61: connector default provider is 'openclaw'."""
     conn = GatewayHttpConnector("http://x", "t")
     assert conn.gateway_provider == "openclaw"
+
+
+# ---------------------------------------------------------------------------
+# ORCH-R6B — Hermes live-session injection (pick a session; resolve its id)
+# ---------------------------------------------------------------------------
+
+
+from otto_voice.orchestration.backends.gateway import hermes  # noqa: E402
+
+
+def test_hermes_sessions_url():
+    """@req ORCH-R6B: list-sessions URL shape (limit defaults to 50)."""
+    assert (
+        hermes.sessions_url("http://h", "telegram")
+        == "http://h/api/sessions?source=telegram&limit=50"
+    )
+
+
+def test_hermes_parse_sessions_accepts_data_and_sessions_envelopes():
+    """@req ORCH-R6B: the API server returns {data:[...]}, other surfaces
+    {sessions:[...]}; both are accepted, missing/empty -> []."""
+    assert hermes.parse_sessions({"data": [{"id": "A"}]}) == [{"id": "A"}]
+    assert hermes.parse_sessions({"sessions": [{"id": "B"}]}) == [{"id": "B"}]
+    assert hermes.parse_sessions({}) == []
+
+
+def test_hermes_find_session_id_by_id():
+    """@req ORCH-R6B: the picked id resolves iff it names a live session."""
+    sessions = [
+        {"id": "A", "ended_at": None},
+        {"id": "B", "ended_at": "2026-06-14T00:00"},  # ended
+    ]
+    assert hermes.find_session_id_by_id(sessions, "A") == "A"
+    assert hermes.find_session_id_by_id(sessions, "B") is None   # ended
+    assert hermes.find_session_id_by_id(sessions, "Z") is None   # absent
+
+
+def test_hermes_find_session_id_by_title_picks_most_recent_active():
+    """@req ORCH-R6B: title fallback returns the newest live session of that
+    title (id rotation), skipping ended ones; no match -> None."""
+    sessions = [
+        {"id": "old", "title": "Familie + AI", "ended_at": None, "last_active": "2026-06-14T10:00"},
+        {"id": "new", "title": "Familie + AI", "ended_at": None, "last_active": "2026-06-14T12:00"},
+        {"id": "ended", "title": "Familie + AI", "ended_at": "x", "last_active": "2026-06-14T13:00"},
+        {"id": "other", "title": "Alex", "ended_at": None, "last_active": "2026-06-14T11:00"},
+    ]
+    assert hermes.find_session_id_by_title(sessions, "Familie + AI") == "new"
+    assert hermes.find_session_id_by_title(sessions, "Nope") is None
+
+
+def test_hermes_find_session_id_by_session_key_matches_on_suffix():
+    """@req ORCH-R6B: the Otto-Voice session_key resolves the live Hermes
+    session whose session_key shares the chat_id:thread_id suffix, robust to
+    chat_type/prefix differences; newest wins when several share it."""
+    sessions = [
+        # Hermes prefixes/chat_type differ; suffix '-1001234567890:1' matches.
+        {"id": "old", "session_key": "agent:main:telegram:group:-1001234567890:1",
+         "ended_at": None, "last_active": "2026-06-14T10:00"},
+        {"id": "new", "session_key": "agent:main:telegram:supergroup:-1001234567890:1",
+         "ended_at": None, "last_active": "2026-06-14T12:00"},
+        {"id": "other", "session_key": "agent:main:telegram:group:-9999999999:1",
+         "ended_at": None, "last_active": "2026-06-14T13:00"},
+    ]
+    assert (
+        hermes.find_session_id_by_session_key(sessions, "telegram:-1001234567890:1")
+        == "new"
+    )
+
+
+def test_hermes_find_session_id_by_session_key_no_match_returns_none():
+    """@req ORCH-R6B: no session sharing the suffix -> None (no false match
+    when session_key is absent or the suffix differs)."""
+    sessions = [
+        {"id": "a", "session_key": "agent:main:telegram:group:-1:1", "ended_at": None},
+        {"id": "b", "ended_at": None},  # no session_key field at all
+    ]
+    assert (
+        hermes.find_session_id_by_session_key(sessions, "telegram:-1001234567890:1")
+        is None
+    )
+
+
+def test_hermes_find_session_id_by_session_key_skips_ended():
+    """@req ORCH-R6B: an ended session matching the suffix is not selected."""
+    sessions = [
+        {"id": "dead", "session_key": "agent:main:telegram:group:-1001234567890:1",
+         "ended_at": "2026-06-14T00:00", "last_active": "2026-06-14T13:00"},
+    ]
+    assert (
+        hermes.find_session_id_by_session_key(sessions, "telegram:-1001234567890:1")
+        is None
+    )
+
+
+def test_hermes_session_options_lists_live_sessions_with_label_fallbacks():
+    """@req ORCH-R6B: dropdown options skip ended/id-less sessions and derive
+    a label from title -> preview -> user_id -> id."""
+    sessions = [
+        {"id": "A", "title": "Familie + AI", "ended_at": None, "last_active": "t1", "user_id": "u"},
+        {"id": "B", "title": "", "preview": "hi there", "ended_at": None},   # label <- preview
+        {"id": "C", "ended_at": None, "user_id": "999"},                     # label <- user_id
+        {"id": "D", "ended_at": None},                                       # label <- id
+        {"id": "E", "title": "X", "ended_at": "2026-06-14T00:00"},           # ended -> skipped
+        {"ended_at": None},                                                  # no id -> skipped
+    ]
+    opts = hermes.session_options(sessions)
+    assert {o["id"] for o in opts} == {"A", "B", "C", "D"}
+    labels = {o["id"]: o["label"] for o in opts}
+    assert labels == {"A": "Familie + AI", "B": "hi there", "C": "999", "D": "D"}
+    # session_key is surfaced for the console (None when the row omits it).
+    assert all("session_key" in o for o in opts)
+
+
+def test_hermes_session_options_sorted_most_recent_first():
+    """@req ORCH-R6B: the picker lists live sessions newest-first so the
+    current conversation is at the top (the API exposes no channel id)."""
+    sessions = [
+        {"id": "old", "title": "Old", "ended_at": None, "last_active": "2026-06-14T09:00"},
+        {"id": "new", "title": "New", "ended_at": None, "last_active": "2026-06-14T18:00"},
+        {"id": "mid", "title": "Mid", "ended_at": None, "last_active": "2026-06-14T12:00"},
+    ]
+    assert [o["id"] for o in hermes.session_options(sessions)] == ["new", "mid", "old"]
+
+
+def test_hermes_summarize_sessions():
+    """@req ORCH-R6B: diagnostic summary surfaces the real fields, empty -> []."""
+    assert hermes.summarize_sessions(
+        [{"id": "A", "title": "T", "session_key": "k", "user_id": "u",
+          "last_active": "t", "ended_at": None}]
+    ) == [{"id": "A", "title": "T", "session_key": "k", "user_id": "u",
+           "last_active": "t", "ended_at": None}]
+    assert hermes.summarize_sessions([]) == []
+
+
+@pytest.mark.asyncio
+async def test_hermes_fetch_sessions(gateway_capture):
+    """@req ORCH-R6B: fetch_sessions GETs /api/sessions (Bearer, source+limit)
+    and returns the parsed list."""
+    port, state = gateway_capture
+    state["sessions"] = [{"id": "A", "title": "T", "ended_at": None}]
+    async with aiohttp.ClientSession() as http:
+        got = await hermes.fetch_sessions(http, f"http://127.0.0.1:{port}", "tok", "telegram")
+    assert got == [{"id": "A", "title": "T", "ended_at": None}]
+    assert state["sessions_auth"] == "Bearer tok"
+    assert state["sessions_query"] == {"source": "telegram", "limit": "50"}
+
+
+@pytest.mark.asyncio
+async def test_hermes_fetch_sessions_http_error_raises(gateway_capture):
+    """@req ORCH-R6B: a non-2xx list response raises SessionLookupError."""
+    port, state = gateway_capture
+    state["sessions_status"] = 500
+    async with aiohttp.ClientSession() as http:
+        with pytest.raises(hermes.SessionLookupError):
+            await hermes.fetch_sessions(http, f"http://127.0.0.1:{port}", "tok", "telegram")
+
+
+@pytest.mark.asyncio
+async def test_hermes_injects_picked_session_by_id(gateway_capture):
+    """@req ORCH-R6B: the picked id (still live) is sent as x-hermes-session-id;
+    the memory key is unaffected."""
+    port, state = gateway_capture
+    state["sessions"] = [
+        {"id": "sess-1", "title": "Familie + AI", "ended_at": None, "last_active": "t"},
+    ]
+    conn = GatewayHttpConnector(
+        f"http://127.0.0.1:{port}", "tok", gateway_provider="hermes",
+        hermes_session_id="sess-1", hermes_session_title="Familie + AI",
+    )
+    await conn.submit_voice_event("MEMORY-KEY", VoiceEvent(text="hi"))
+    assert state["headers"].get("x-hermes-session-id") == "sess-1"
+    assert state["headers"].get("x-hermes-session-key") == "MEMORY-KEY"
+    assert state["sessions_query"] == {"source": "telegram", "limit": "50"}
+
+
+@pytest.mark.asyncio
+async def test_hermes_injects_by_session_key_suffix(gateway_capture):
+    """@req ORCH-R6B: the Otto-Voice session_key auto-resolves the live group
+    session by chat_id:thread_id suffix, ahead of id/title — no manual pick."""
+    port, state = gateway_capture
+    state["sessions"] = [
+        {"id": "grp", "session_key": "agent:main:telegram:group:-1001234567890:1",
+         "ended_at": None, "last_active": "t"},
+    ]
+    conn = GatewayHttpConnector(
+        f"http://127.0.0.1:{port}", "tok", gateway_provider="hermes",
+        # No id/title configured: resolution comes from the session_key alone.
+    )
+    await conn.submit_voice_event("telegram:-1001234567890:1", VoiceEvent(text="hi"))
+    assert state["headers"].get("x-hermes-session-id") == "grp"
+    assert state["headers"].get("x-hermes-session-key") == "telegram:-1001234567890:1"
+
+
+@pytest.mark.asyncio
+async def test_hermes_refetches_by_title_when_id_rotated(gateway_capture):
+    """@req ORCH-R6B: when the persisted id is gone, fall back to the live
+    session with the same title."""
+    port, state = gateway_capture
+    state["sessions"] = [
+        {"id": "sess-NEW", "title": "Familie + AI", "ended_at": None, "last_active": "t2"},
+    ]
+    conn = GatewayHttpConnector(
+        f"http://127.0.0.1:{port}", "tok", gateway_provider="hermes",
+        hermes_session_id="sess-OLD", hermes_session_title="Familie + AI",
+    )
+    await conn.submit_voice_event("K", VoiceEvent(text="hi"))
+    assert state["headers"].get("x-hermes-session-id") == "sess-NEW"
+
+
+@pytest.mark.asyncio
+async def test_hermes_injects_by_title_only(gateway_capture):
+    """@req ORCH-R6B: a session picked by title with no id still resolves."""
+    port, state = gateway_capture
+    state["sessions"] = [{"id": "sess-T", "title": "Alex", "ended_at": None, "last_active": "t"}]
+    conn = GatewayHttpConnector(
+        f"http://127.0.0.1:{port}", "tok", gateway_provider="hermes",
+        hermes_session_title="Alex",  # no id persisted
+    )
+    await conn.submit_voice_event("K", VoiceEvent(text="hi"))
+    assert state["headers"].get("x-hermes-session-id") == "sess-T"
+
+
+@pytest.mark.asyncio
+async def test_hermes_no_session_id_when_no_match(gateway_capture):
+    """@req ORCH-R6B: neither id nor title matches -> no header, turn still
+    proceeds (memory-only) with a reply."""
+    port, state = gateway_capture
+    state["sessions"] = [{"id": "other", "title": "Other", "ended_at": None}]
+    conn = GatewayHttpConnector(
+        f"http://127.0.0.1:{port}", "tok", gateway_provider="hermes",
+        hermes_session_id="sess-OLD", hermes_session_title="Familie + AI",
+    )
+    reply = await conn.submit_voice_event("K", VoiceEvent(text="hi"))
+    assert reply.text == "hi back"
+    assert "x-hermes-session-id" not in {k.lower() for k in state["headers"]}
+
+
+@pytest.mark.asyncio
+async def test_hermes_session_lookup_http_error_is_degraded(gateway_capture):
+    """@req ORCH-R6B: a failing sessions lookup degrades to memory-only."""
+    port, state = gateway_capture
+    state["sessions_status"] = 500
+    conn = GatewayHttpConnector(
+        f"http://127.0.0.1:{port}", "tok", gateway_provider="hermes",
+        hermes_session_id="sess-1",
+    )
+    reply = await conn.submit_voice_event("K", VoiceEvent(text="hi"))
+    assert reply.text == "hi back"
+    assert "x-hermes-session-id" not in {k.lower() for k in state["headers"]}
+
+
+@pytest.mark.asyncio
+async def test_hermes_session_lookup_transport_error_returns_none(free_tcp_port):
+    """@req ORCH-R6B: a transport error on the lookup yields no session id."""
+    dead_port = free_tcp_port()  # nothing listening here
+    conn = GatewayHttpConnector(
+        f"http://127.0.0.1:{dead_port}", "tok", gateway_provider="hermes",
+        hermes_session_id="sess-1",
+    )
+    async with aiohttp.ClientSession() as session:
+        assert await conn._resolve_hermes_session_id(session) is None  # noqa: SLF001
+
+
+def test_hermes_find_session_id_by_session_key_empty_suffix_returns_none():
+    """@req ORCH-R6B: a session_key with no usable chat suffix (e.g. ':')
+    matches nothing rather than matching every session."""
+    sessions = [
+        {"id": "a", "session_key": "agent:main:telegram:group:-1:1", "ended_at": None},
+    ]
+    assert hermes.find_session_id_by_session_key(sessions, ":") is None
+
+
+@pytest.mark.asyncio
+async def test_hermes_resolves_by_id_when_no_session_key(gateway_capture):
+    """@req ORCH-R6B: with no session_key passed, resolution falls through to
+    the operator-picked id."""
+    port, state = gateway_capture
+    state["sessions"] = [
+        {"id": "sess-1", "title": "T", "ended_at": None, "last_active": "t"},
+    ]
+    conn = GatewayHttpConnector(
+        f"http://127.0.0.1:{port}", "tok", gateway_provider="hermes",
+        hermes_session_id="sess-1",
+    )
+    async with aiohttp.ClientSession() as session:
+        assert (
+            await conn._resolve_hermes_session_id(session, None) == "sess-1"  # noqa: SLF001
+        )

@@ -36,6 +36,19 @@ class GatewayConfig(BaseModel):
     # generous and tunable. A turn is aborted (GatewayTimeout) if the
     # gateway does not reply within it.
     timeout_ms: int = Field(12000, ge=1000, le=120000)
+    # Hermes-only session injection. `session_key` (above) only scopes
+    # the agent's *memory*; to actually inject a voice turn into a live
+    # agent session the connector resolves the session `id` from
+    # `GET /api/sessions`. The operator picks a session in the console
+    # dropdown, which persists its id and human-readable title here; both
+    # are filled together (not typed by hand). The connector uses the id
+    # when it is still live, else re-resolves by title (Hermes may rotate
+    # the id for a new conversation of the same chat). All three fields are
+    # ignored by the OpenClaw provider; when no session is picked, no
+    # lookup happens (memory-only behaviour).
+    hermes_session_id: str | None = None
+    hermes_session_title: str | None = None
+    hermes_session_source: str = "telegram"
 
 
 class GeminiAuConfig(BaseModel):

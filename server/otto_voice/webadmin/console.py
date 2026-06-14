@@ -304,6 +304,7 @@ function renderParamsForTab(){
   const box = $('params'); box.innerHTML = '';
   for (const p of allParams){
     if (p.path.split('.')[0] !== activeTab) continue;
+    if (p.hidden) continue;
     const row = document.createElement('div'); row.className = 'prow';
     // Drop the leading "<subsystem>." from the displayed name; the full
     // dotted path is kept for the API call and the hover tooltip.
@@ -313,6 +314,7 @@ function renderParamsForTab(){
     if (p.provider){ const chip=document.createElement('span'); chip.className='prov '+p.provider; chip.textContent=p.provider; chip.title='Only used by the '+p.provider+' gateway'; name.appendChild(chip); }
     if (p.help){ const q=document.createElement('span'); q.className='help'; q.textContent='?'; q.title=p.help; name.appendChild(q); }
     row.appendChild(name);
+    if (p.widget === 'hermes_session'){ renderHermesSession(row, p); box.appendChild(row); continue; }
     const ctl = document.createElement('div'); ctl.className = 'pctl';
     let inp;
     if (p.type==='enum'){ inp=document.createElement('select'); inp.innerHTML=p.options.map(o=>`<option>${o}</option>`).join(''); }
@@ -350,6 +352,47 @@ function renderParamsForTab(){
     };
     ctl.appendChild(btn); row.appendChild(ctl); box.appendChild(row);
   }
+}
+
+// Format a session's last_active timestamp compactly for the dropdown.
+function fmtWhen(v){ const d=new Date(v); return isNaN(d) ? String(v) : d.toLocaleString(); }
+
+// Hermes live-session picker: load sessions from the gateway by name and
+// persist the chosen session's id + title together (no id typing).
+function renderHermesSession(row, p){
+  const cur = p.path.split('.').reduce((o,k)=>(o||{})[k], paramConfig);
+  const ctl = document.createElement('div'); ctl.className = 'pctl';
+  const sel = document.createElement('select');
+  sel.innerHTML = '<option value="">— not set —</option>';
+  let titleById = {};
+  if (cur){ const o=document.createElement('option'); o.value=cur; o.selected=true; o.textContent='(saved) '+cur; sel.appendChild(o); }
+  const load = document.createElement('button'); load.className='secondary'; load.textContent='↻'; load.title='Load sessions from Hermes';
+  const set = document.createElement('button'); set.textContent='set';
+  const status = document.createElement('small'); status.style.display='block';
+  load.onclick = async ()=>{
+    status.textContent = 'loading…';
+    let r; try { r = await getJSON('/api/hermes/sessions'); } catch(e){ status.textContent='error: '+e; return; }
+    if (r.error){ status.textContent = 'error: '+(r.error.detail||r.error.code); return; }
+    titleById = {}; sel.innerHTML = '<option value="">— select a session —</option>';
+    for (const s of (r.sessions||[])){
+      const o=document.createElement('option'); o.value=s.id;
+      o.textContent = s.label + (s.last_active ? '  ·  '+fmtWhen(s.last_active) : '');
+      if (s.id===r.selected) o.selected=true;
+      titleById[s.id] = (s.title!=null ? s.title : s.label);
+      sel.appendChild(o);
+    }
+    status.textContent = (r.sessions||[]).length+' live session(s), newest first. '
+      + 'Optional: if gateway.session_key is a telegram chat key the group resolves '
+      + 'automatically — picking here is a manual fallback for a specific conversation.';
+  };
+  set.onclick = async ()=>{
+    const id = sel.value; if(!id) return;
+    const title = (titleById[id]!==undefined) ? titleById[id] : null;
+    await postJSON('/api/config', {gateway:{hermes_session_id:id, hermes_session_title:title}});
+    await loadParams();
+  };
+  ctl.appendChild(sel); ctl.appendChild(load); ctl.appendChild(set);
+  row.appendChild(ctl); row.appendChild(status);
 }
 
 function lvlName(n){ return n; }

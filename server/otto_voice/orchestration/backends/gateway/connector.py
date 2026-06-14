@@ -124,6 +124,9 @@ class GatewayHttpConnector:
         conversation_enabled: bool = True,
         gateway_provider: str = "openclaw",
         timeout_ms: int = 12000,
+        hermes_session_id: str | None = None,
+        hermes_session_title: str | None = None,
+        hermes_session_source: str = "telegram",
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._token = gateway_token
@@ -133,6 +136,9 @@ class GatewayHttpConnector:
         self._conversation_enabled = conversation_enabled
         self._gateway_provider = gateway_provider
         self._timeout_ms = timeout_ms
+        self._hermes_session_id = hermes_session_id
+        self._hermes_session_title = hermes_session_title
+        self._hermes_session_source = hermes_session_source
 
     @property
     def gateway_provider(self) -> str:
@@ -150,8 +156,8 @@ class GatewayHttpConnector:
         budget = self._timeout_ms if budget_ms is None else budget_ms
         # Imports are local to avoid circular references with the
         # provider-specific helper modules.
-        from . import openclaw as openclaw_provider
         from . import hermes as hermes_provider
+        from . import openclaw as openclaw_provider
 
         # Subsystem-level visibility (Control Web Console "gateway" lane).
         # Logs the prompt text and (below) the reply text so an operator
@@ -163,33 +169,37 @@ class GatewayHttpConnector:
             voice_event.text,
         )
         url = f"{self._base_url}/v1/chat/completions"
-        # Pydantic Literal["openclaw", "hermes"] on
-        # GatewayConfig.gateway_provider guarantees one of these two
-        # branches is taken; no else fallthrough exists.
-        if self._gateway_provider == "openclaw":
-            headers = openclaw_provider.build_headers(
-                token=self._token,
-                session_key=session_key,
-                message_channel=self._message_channel,
-                backend_model_override=self._backend_model_override,
-            )
-            body = openclaw_provider.build_body(
-                voice_event=voice_event,
-                agent_target=self._agent_target,
-                instruction=voice_intercom_instruction(),
-            )
-        elif self._gateway_provider == "hermes":  # pragma: no branch
-            headers = hermes_provider.build_headers(
-                token=self._token,
-                session_key=session_key,
-            )
-            body = hermes_provider.build_body(
-                voice_event=voice_event,
-                instruction=voice_intercom_instruction(),
-            )
         timeout = aiohttp.ClientTimeout(total=budget / 1000.0)
         try:
             async with aiohttp.ClientSession(timeout=timeout) as session:
+                # Pydantic Literal["openclaw", "hermes"] on
+                # GatewayConfig.gateway_provider guarantees one of these
+                # two branches is taken; no else fallthrough exists.
+                if self._gateway_provider == "openclaw":
+                    headers = openclaw_provider.build_headers(
+                        token=self._token,
+                        session_key=session_key,
+                        message_channel=self._message_channel,
+                        backend_model_override=self._backend_model_override,
+                    )
+                    body = openclaw_provider.build_body(
+                        voice_event=voice_event,
+                        agent_target=self._agent_target,
+                        instruction=voice_intercom_instruction(),
+                    )
+                elif self._gateway_provider == "hermes":  # pragma: no branch
+                    session_id = await self._resolve_hermes_session_id(
+                        session, session_key
+                    )
+                    headers = hermes_provider.build_headers(
+                        token=self._token,
+                        session_key=session_key,
+                        session_id=session_id,
+                    )
+                    body = hermes_provider.build_body(
+                        voice_event=voice_event,
+                        instruction=voice_intercom_instruction(),
+                    )
                 async with session.post(
                     url,
                     headers=headers,
@@ -214,6 +224,71 @@ class GatewayHttpConnector:
             raise GatewayTimeout() from e
         except aiohttp.ClientError as e:
             raise GatewayError("TRANSPORT", str(e)) from e
+
+    async def _resolve_hermes_session_id(
+        self,
+        session: aiohttp.ClientSession,
+        session_key: str | None = None,
+    ) -> str | None:
+        """Resolve the live Hermes session id to inject a voice turn into
+        (ORCH-R6B).
+
+        Hermes' `x-hermes-session-key` only scopes *memory*; injecting a
+        turn into the live agent session needs the session `id`. This lists
+        current sessions and matches, in order:
+
+        1. by the Otto-Voice `session_key` (the gateway memory scope key):
+           the live Hermes session whose `session_key` shares the
+           chat_id:thread_id suffix. Most reliable for group chats — it needs
+           no manual pick and survives Hermes rotating the id.
+        2. by the persisted `hermes_session_id`, if still live (the operator's
+           console pick).
+        3. by the persisted `hermes_session_title` — the most-recently-active
+           live session with that title (Hermes may rotate the id for a new
+           conversation of the same chat).
+
+        Returns None — the turn proceeds without session injection
+        (memory-only) — when nothing matches, the lookup fails, or there is
+        nothing to match on.
+        """
+        from . import hermes as hermes_provider
+
+        if not (session_key or self._hermes_session_id or self._hermes_session_title):
+            return None
+        try:
+            sessions = await hermes_provider.fetch_sessions(
+                session, self._base_url, self._token, self._hermes_session_source
+            )
+        except (aiohttp.ClientError, hermes_provider.SessionLookupError) as e:
+            log.warning("hermes: sessions lookup failed: %s", e)
+            return None
+
+        session_id = None
+        if session_key:
+            session_id = hermes_provider.find_session_id_by_session_key(
+                sessions, session_key
+            )
+        if session_id is None and self._hermes_session_id:
+            session_id = hermes_provider.find_session_id_by_id(
+                sessions, self._hermes_session_id
+            )
+        if session_id is None and self._hermes_session_title:
+            session_id = hermes_provider.find_session_id_by_title(
+                sessions, self._hermes_session_title
+            )
+        if session_id is None:
+            # Surface what the API actually returned so a failed match
+            # reveals the real session shape instead of silently degrading.
+            log.warning(
+                "hermes: no live session for session_key=%s id=%s title=%s; available=%s",
+                session_key,
+                self._hermes_session_id,
+                self._hermes_session_title,
+                hermes_provider.summarize_sessions(sessions),
+            )
+        else:
+            log.info("hermes: injecting into session id=%s", session_id)
+        return session_id
 
     def _parse_response(self, payload: dict) -> GatewayReply:
         try:

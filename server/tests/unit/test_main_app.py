@@ -754,3 +754,60 @@ async def test_test_turn_busy_when_injection_rejected(monkeypatch, tmp_path, cfg
         await app._orch_task  # type: ignore[attr-defined]
     except asyncio.CancelledError:
         pass
+
+
+# --- _hermes_sessions (console session picker bridge, ORCH-R6B) -------------
+
+
+@pytest.mark.asyncio
+async def test_hermes_sessions_success(monkeypatch, tmp_path, cfg_dict, free_tcp_port):
+    """@req ORCH-R6B: bridges the Hermes /api/sessions list into console
+    dropdown options."""
+    _set_env(monkeypatch, tmp_path)
+    from aiohttp import web as aioweb
+
+    async def _sessions(_req):
+        return aioweb.json_response(
+            {"data": [{"id": "A", "title": "Fam", "ended_at": None, "last_active": "t"}]}
+        )
+
+    srv = aioweb.Application()
+    srv.router.add_get("/api/sessions", _sessions)
+    runner = aioweb.AppRunner(srv)
+    await runner.setup()
+    port = free_tcp_port()
+    site = aioweb.TCPSite(runner, "127.0.0.1", port)
+    await site.start()
+    try:
+        from otto_voice.main import App
+
+        app = App()
+        cfg_dict["gateway"] = {
+            "base_url": f"http://127.0.0.1:{port}", "gateway_token": "T",
+            "session_key": "S", "gateway_provider": "hermes",
+        }
+        app.config_store.apply(cfg_dict)
+        res = await app._hermes_sessions()  # type: ignore[attr-defined]
+        assert res["ok"] is True
+        assert res["sessions"][0]["id"] == "A"
+        assert res["sessions"][0]["label"] == "Fam"
+    finally:
+        await runner.cleanup()
+
+
+@pytest.mark.asyncio
+async def test_hermes_sessions_unreachable(monkeypatch, tmp_path, cfg_dict, free_tcp_port):
+    """@req ORCH-R6B: an unreachable gateway returns ok=False (not a raise)."""
+    _set_env(monkeypatch, tmp_path)
+    from otto_voice.main import App
+
+    app = App()
+    dead_port = free_tcp_port()  # nothing listening
+    cfg_dict["gateway"] = {
+        "base_url": f"http://127.0.0.1:{dead_port}", "gateway_token": "T",
+        "session_key": "S", "gateway_provider": "hermes",
+    }
+    app.config_store.apply(cfg_dict)
+    res = await app._hermes_sessions()  # type: ignore[attr-defined]
+    assert res["ok"] is False
+    assert "session lookup failed" in res["detail"]

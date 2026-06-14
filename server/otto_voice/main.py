@@ -113,6 +113,7 @@ class App:
             on_mic_start=self._mic_start,
             on_mic_frame=self._mic_frame,
             on_mic_stop=self._mic_stop,
+            on_hermes_sessions=self._hermes_sessions,
             ssl_context=self._build_webadmin_ssl(cfg_dir),
         )
 
@@ -168,6 +169,9 @@ class App:
             conversation_enabled=cfg.conversation.enabled,
             gateway_provider=cfg.gateway.gateway_provider,
             timeout_ms=cfg.gateway.timeout_ms,
+            hermes_session_id=cfg.gateway.hermes_session_id,
+            hermes_session_title=cfg.gateway.hermes_session_title,
+            hermes_session_source=cfg.gateway.hermes_session_source,
         )
 
         def wake_factory(satellite_id: str) -> WakeWordEngine:
@@ -349,6 +353,32 @@ class App:
             return {"accepted": False, "detail": f"invalid_template:{e.code}"}
         started = await self._orch.inject_understanding(au)
         return {"accepted": started, "detail": "started" if started else "busy"}
+
+    async def _hermes_sessions(self) -> dict:
+        """List live Hermes sessions for the console picker (ORCH-R6B).
+
+        Bridges the orchestration-layer Hermes client to the core-only
+        webadmin server. Returns ``{"ok": True, "sessions": [...]}`` (one
+        dropdown option per live session) or ``{"ok": False, "detail":
+        ...}`` when the gateway is unreachable.
+        """
+        import aiohttp
+
+        from .orchestration.backends.gateway import hermes
+
+        cfg = self.config_store.config or self.config_store.load()
+        if cfg is None:  # pragma: no cover - webadmin guards this first
+            return {"ok": False, "detail": "not configured"}
+        gw = cfg.gateway
+        timeout = aiohttp.ClientTimeout(total=10)
+        try:
+            async with aiohttp.ClientSession(timeout=timeout) as http:
+                sessions = await hermes.fetch_sessions(
+                    http, gw.base_url, gw.gateway_token, gw.hermes_session_source
+                )
+        except (aiohttp.ClientError, asyncio.TimeoutError, hermes.SessionLookupError) as e:
+            return {"ok": False, "detail": f"session lookup failed: {e}"}
+        return {"ok": True, "sessions": hermes.session_options(sessions)}
 
     # --- orchestration ------------------------------------------------
 

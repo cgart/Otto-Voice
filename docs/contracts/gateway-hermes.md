@@ -15,6 +15,7 @@ It follows the upstream Hermes Agent API-server documentation
 POST {base_url}/v1/chat/completions
 Authorization: Bearer {gateway_token}
 x-hermes-session-key: {session_key}
+x-hermes-session-id: {resolved session id}   # only when a target chat is configured
 Content-Type: application/json
 ```
 
@@ -35,29 +36,78 @@ Content-Type: application/json
 | Header | Source | Purpose |
 |--------|--------|---------|
 | `Authorization` | `gateway.gateway_token` | Bearer auth on the gateway (the deployment's `API_SERVER_KEY`). |
-| `x-hermes-session-key` | `gateway.session_key` (per request) | The single session routing input: a stable per-channel identifier (e.g. `telegram:123456789`) that the Hermes deployment binds to the target agent session, so voice turns share that session's context and long-term memory scope. |
+| `x-hermes-session-key` | `gateway.session_key` (per request) | Scopes the agent's **memory** — a stable per-channel identifier (e.g. `telegram:<chat_id>:<thread_id>`) the deployment binds to a memory scope. Otto *also* uses its `chat_id:thread_id` suffix to resolve the live session id below; the header itself does not select the session. |
+| `x-hermes-session-id` | resolved per turn (see below) | Injects the turn into a specific **live agent session**. Sent when the connector resolves a live session — automatically from `gateway.session_key` (chat suffix match), or from the operator's console pick (`gateway.hermes_session_id` / `_title`). |
 
-No `x-hermes-session-id` header is sent — transcript identity is
-left to the gateway, and the channel-scoped session key is what
-binds voice turns to the pre-existing agent session. No
-`x-openclaw-*` headers are sent. `gateway.message_channel` is
-ignored by the Hermes Gateway (the field is shared with the
-OpenClaw provider in the configuration model but is not consumed
-on this wire).
+No `x-openclaw-*` headers are sent. `gateway.message_channel` is
+ignored by the Hermes Gateway (the field is shared with the OpenClaw
+provider in the configuration model but is not consumed on this wire).
 
 ### Session binding (deployment intent)
 
 The intended deployment routes voice turns into a **pre-existing
-Telegram session where a Hermes agent bot already runs**. The
-`session_key` is the only routing input on this wire: binding that
-key to the right Telegram chat/context is the **Hermes deployment's
-responsibility**, not Otto Voice's (there is no channel header like
-OpenClaw's `x-openclaw-message-channel`). When configured this way,
-Telegram and the voice intercom become two interfaces to the *same*
-agent session — a spoken question is answered with the full context
-of the prior chat history, and replies given by voice are part of
-that history for subsequent Telegram messages. See `README.md
-§Project goal`.
+Telegram session where a Hermes agent bot already runs**, so Telegram
+and the voice intercom become two interfaces to the *same* live agent
+session — a spoken question is answered with the full context of the
+prior chat history, and voice replies become part of that history for
+subsequent Telegram messages. See `README.md §Project goal`.
+
+Two pieces are needed and they are **different**:
+
+- `x-hermes-session-key` (from `gateway.session_key`) selects the
+  agent's *memory* scope (useful for multi-tenant isolation).
+- The live **session id** selects the actual conversation. It is the
+  session's own `id` from `GET /api/sessions`; Hermes may start a fresh
+  session (new `id`) for a later conversation of the same chat, so it
+  cannot be configured statically — it is resolved at request time.
+
+### Session resolution (`x-hermes-session-id`)
+
+Before each chat completion the connector lists sessions and resolves
+the live id:
+
+```
+GET {base_url}/api/sessions?source={hermes_session_source}&limit=50
+Authorization: Bearer ***
+```
+
+The API server documents the `{"object":"list","data":[...]}` envelope;
+some surfaces use `{"sessions":[...]}`, so the connector accepts both.
+Each session object carries `id`, `source`, `user_id`, **`title`**,
+`ended_at`, `last_active`, `preview`, and — on deployments that expose it
+— **`session_key`**. Resolution tries, in order:
+
+1. **By `session_key` (primary, automatic).** Otto's
+   `gateway.session_key` is the channel-scoped memory key, e.g.
+   `telegram:-1001234567890:1`. Hermes' own session_key for that chat is
+   e.g. `agent:main:telegram:group:-1001234567890:1`. They share the
+   `chat_id:thread_id` suffix but differ in prefix and chat_type, so the
+   connector matches the live session whose `session_key` **ends with**
+   the suffix of Otto's `session_key` (everything after its first `:`);
+   `last_active` breaks ties. This resolves a group chat automatically —
+   no manual pick — and follows the chat as Hermes starts new
+   conversations. Requires Hermes to expose `session_key` in the list.
+2. **By picked `id`.** If `gateway.hermes_session_id` (chosen in the
+   console picker) names a session that is present and not ended, use it.
+3. **By picked `title`.** Else if `gateway.hermes_session_title` matches a
+   live session (most recently `last_active` if several share a title),
+   use its `id` — covers id rotation for the picked conversation.
+
+If nothing matches, or the lookup fails (transport error, non-2xx), the
+turn **degrades to memory-only** (no `x-hermes-session-id`) rather than
+failing, and the returned sessions are logged for diagnosis.
+
+### Picking a session (console fallback)
+
+When `session_key` matching isn't usable (e.g. the memory key isn't a
+Telegram chat key), the Control Web Console offers a **session picker**
+(`GET /api/hermes/sessions`) that lists live sessions by **`title`**,
+most-recently-active first, and persists the chosen session's `id`
+(`gateway.hermes_session_id`) and `title` (`gateway.hermes_session_title`,
+kept so the connector can re-find the conversation if Hermes rotates the
+`id`). `gateway.hermes_session_source` is the `source` filter (default
+`telegram`). Note the picker lists per-conversation **sessions**, not
+Telegram channels.
 
 ### Body semantics
 

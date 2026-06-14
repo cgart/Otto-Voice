@@ -57,9 +57,10 @@ PARAM_META: dict[str, dict[str, Any]] = {
     "gateway.gateway_token": {"provider": None, "help": (
         "Bearer token authenticating the voice server to the gateway. Secret.")},
     "gateway.session_key": {"provider": None, "help": (
-        "Routing key selecting which existing agent session a voice turn joins, so "
-        "Otto answers with that conversation's full context (e.g. 'telegram:<chat-id>' "
-        "for Hermes). Not a credential — shown normally.")},
+        "Channel-scoped routing key (e.g. 'telegram:<chat-id>:<thread-id>'). Scopes the "
+        "agent's memory, and for Hermes its chat_id:thread_id suffix auto-resolves the "
+        "live session to inject voice turns into (no manual pick needed). Not a "
+        "credential — shown normally.")},
     "gateway.agent_target": {"provider": "openclaw", "help": (
         "OpenClaw agent/model identifier sent as the request 'model' field "
         "(e.g. 'openclaw/default'). Hermes ignores this and uses a fixed agent.")},
@@ -73,6 +74,17 @@ PARAM_META: dict[str, dict[str, Any]] = {
         "Per-call budget (ms) for the agent reply before the turn is aborted with a "
         "gateway timeout. Raise it if the agent's replies (context recall + LLM "
         "generation) routinely take longer.")},
+    "gateway.hermes_session_id": {"provider": "hermes", "widget": "hermes_session", "help": (
+        "Manual fallback session pick. Normally the live session is resolved "
+        "automatically from gateway.session_key; use this only when that key isn't a "
+        "Telegram chat key. Click ↻ to load sessions and pick one by name (Otto stores "
+        "its id + title and injects via x-hermes-session-id).")},
+    "gateway.hermes_session_title": {"provider": "hermes", "hidden": True, "help": (
+        "Human-readable title of the picked Hermes session. Set automatically with "
+        "the dropdown; used to re-find the session if Hermes rotates its id.")},
+    "gateway.hermes_session_source": {"provider": "hermes", "help": (
+        "Source filter for the Hermes session lookup (GET /api/sessions?source=...). "
+        "Default 'telegram'.")},
     "audio_understanding.backend": {"provider": None, "help": (
         "Audio-understanding backend. v1 supports 'gemini' (full multimodal "
         "analysis of the captured clip).")},

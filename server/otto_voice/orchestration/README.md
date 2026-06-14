@@ -57,7 +57,7 @@ from otto_voice.orchestration.backends.gateway import (
 | `backends/audio_understanding/gemini.py`    | `GeminiAudioUnderstandingBackend` — wraps captured PCM into WAV (using `core.wav.pcm16_to_wav`), submits to Gemini, parses JSON response into `AudioUnderstanding`. |
 | `backends/gateway/connector.py`            | `GatewayHttpConnector` — POSTs to `/v1/chat/completions`, dispatching on `gateway.gateway_provider` to the OpenClaw or Hermes request builders. Owns the shared `voice_intercom_instruction()` block, response parsing (`choices[0].message.content`), `[VOICE_CONTINUE]` handling, and the error hierarchy. |
 | `backends/gateway/openclaw.py`             | OpenClaw provider request shape: `x-openclaw-*` headers, `[VOICE_INTERCOM_API]` envelope, OpenClaw-specific notes addendum. See `docs/contracts/gateway-openclaw.md`. |
-| `backends/gateway/hermes.py`               | Hermes provider request shape: `x-hermes-session-key` header, plain OpenAI-compatible body with the cosmetic `"hermes-agent"` as `model`. See `docs/contracts/gateway-hermes.md`. |
+| `backends/gateway/hermes.py`               | Hermes provider request shape: `x-hermes-session-key` (memory) + optional `x-hermes-session-id` (live session) headers, plain OpenAI-compatible body with the cosmetic `"hermes-agent"` as `model`; `fetch_sessions` + `find_session_id_by_session_key`/`_by_id`/`_by_title` resolve the live session id from `GET /api/sessions`, and `session_options` builds the console dropdown (ORCH-R6B). See `docs/contracts/gateway-hermes.md`. |
 | `backends/gateway/event_builder.py`        | `build_voice_event(au, room, when) -> VoiceEvent` — formats the captured turn as `[Speaker via voice, tone: …, scene: …]: transcript` for the agent backend. |
 
 ## How it interplays with the rest
@@ -407,14 +407,14 @@ shapes live in `gateway/openclaw.py` and `gateway/hermes.py`.
 - **ORCH-R67** When `gateway_provider == "hermes"` the request
   shall include headers:
    - `Authorization: Bearer <gateway_token>`,
-   - `x-hermes-session-key: <session_key>` — the single session
-     routing input: a stable per-channel identifier (e.g.
-     `telegram:<chat-id>`) the Hermes deployment binds to the
-     target agent session,
+   - `x-hermes-session-key: <session_key>` — scopes the agent's
+     **memory** (a stable per-channel identifier the deployment binds
+     to a memory scope); it does NOT select the live session,
+   - `x-hermes-session-id: <resolved id>` — only when ORCH-R6B
+     resolves a live session id,
    - `Content-Type: application/json`.
-  No `x-hermes-session-id` and no `x-openclaw-*` header shall be
-  sent. `message_channel` is ignored (the Hermes Gateway does not
-  consume it).
+  No `x-openclaw-*` header shall be sent. `message_channel` is ignored
+  (the Hermes Gateway does not consume it).
 - **ORCH-R68** When `gateway_provider == "hermes"` the request body
   shall be `{"model": "hermes-agent", "messages":
   [{"role":"user", "content": "<voice_event.text>\n\n<instruction>"}]}`
@@ -445,6 +445,36 @@ shapes live in `gateway/openclaw.py` and `gateway/hermes.py`.
      turn (conversation mode, CONV-R42).
   Because both providers share this helper, the `[VOICE_CONTINUE]`
   protocol works identically regardless of `gateway_provider`.
+- **ORCH-R6B** Hermes live-session injection. Before each chat
+  completion the Hermes connector shall list sessions by
+  `GET {base_url}/api/sessions?source=<hermes_session_source>&limit=50`
+  (Bearer auth, accepting either a `data` or `sessions` array) and
+  resolve the live session `id` to inject, trying in order:
+  1. **By `session_key`** (primary, automatic): the most-recently-active
+     live session whose Hermes `session_key` ends with the
+     `chat_id:thread_id` suffix of Otto's `gateway.session_key` (e.g.
+     Otto `telegram:-1001234567890:1` matches Hermes
+     `agent:main:telegram:group:-1001234567890:1`). This is robust to
+     chat_type/prefix differences and needs no manual pick, so a group
+     chat resolves automatically and follows the chat across new
+     conversations. Requires Hermes to expose `session_key` in the
+     sessions list.
+  2. **By picked `id`** (`gateway.hermes_session_id`), if it names a live
+     session — the operator's Control Web Console pick.
+  3. **By picked `title`** (`gateway.hermes_session_title`): the
+     most-recently-active live session with that title (covers Hermes
+     rotating the id for a new conversation).
+  The resolved `id` is sent as `x-hermes-session-id`;
+  `hermes_session_source` defaults to `telegram`. When there is nothing
+  to match on (no `session_key`, no picked id, no title) no lookup
+  happens. A failed lookup (transport error, non-2xx) or no matching live
+  session shall **degrade to memory-only** (log a warning with the
+  returned sessions, send no session id) rather than fail the turn. The
+  fetch, matchers (`find_session_id_by_session_key` / `_by_id` /
+  `_by_title`), and `session_options` (console dropdown) live in
+  `gateway/hermes.py`; the console picker endpoint
+  (`GET /api/hermes/sessions`) is wired by `main` so `webadmin` stays
+  core-only (WEB-R1).
 
 ### Turn signal sink (`TurnSignalSink`)
 
