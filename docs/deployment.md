@@ -113,6 +113,12 @@ If you must use bridge networking:
 
 - File: `/logs/otto-voice.jsonl` (structured JSON).
 - Rotation: 10 × 10 MB (handled by `logging.handlers`).
+- **Container stdout** is capped by the compose `logging:` block
+  (`json-file`, `max-size: 10m`, `max-file: 5` → ≤ 50 MB). Docker's
+  default json-file driver is *unbounded*, so without this a runaway
+  logging burst from a dependency can fill the host disk. If you run the
+  image outside this compose file, pass
+  `--log-opt max-size=10m --log-opt max-file=5` yourself.
 - Levels: `INFO` default; `DEBUG` only when `OTTO_DEBUG=1` is set in
   `.env` and explicitly DOES NOT include raw audio bytes.
 - Live view: the Control Web Console (`http://<host>:8768`) shows the

@@ -7,6 +7,14 @@ services:
     container_name: otto-voice
     restart: unless-stopped
     network_mode: host
+    # Cap the container's stdout/stderr log so a runaway logging burst
+    # (e.g. a misbehaving dependency) can never fill the host disk. The
+    # default json-file driver is unbounded.
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
     env_file:
       - .env
     environment:
