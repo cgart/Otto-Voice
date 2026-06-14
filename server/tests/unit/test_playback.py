@@ -2,19 +2,20 @@
 
 Covers:
 - ``FakePlayer`` device list, accept, reject (unknown device)
-- ``ChromecastPlayer.list_devices`` happy path with mocked
-  ``pychromecast.get_chromecasts``
-- ``ChromecastPlayer._discover_names`` browser.stop_discovery exception
-  swallowed
+- ``ChromecastPlayer.list_devices`` via discovery-only ``CastBrowser``
+  (no connection), friendly-name filtering, stop_discovery swallowed
 - ``ChromecastPlayer._play_blocking`` happy path: wait, set_volume,
-  play_media, block_until_active, idle loop, browser.stop swallowed
-- ``_play_blocking`` paths: device not discovered, browser.stop raises
-  (swallowed), generic exception returns ok=False, playback timeout
+  play_media, block_until_active, idle loop
+- ``_play_blocking`` paths: device not discovered, generic exception,
+  playback timeout, get_listed failure
+- cleanup (``finally``) disconnects the cast + stops the browser and
+  swallows cleanup errors (no leaked reconnecting socket workers)
 """
 from __future__ import annotations
 
 import sys
 import types
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -48,26 +49,55 @@ async def test_fake_player_unknown_device_rejected():
 
 def _install_fake_pychromecast(monkeypatch, *, casts=None, raise_on_stop=False):
     """Install a fake pychromecast module with the calls used by the
-    ChromecastPlayer code path."""
+    ChromecastPlayer *play* code path."""
     fake = types.ModuleType("pychromecast")
     casts = casts or []
     browser = MagicMock(name="browser")
     if raise_on_stop:
         browser.stop_discovery.side_effect = RuntimeError("stop boom")
 
-    fake.get_chromecasts = MagicMock(return_value=(casts, browser))
     fake.get_listed_chromecasts = MagicMock(return_value=(casts, browser))
     monkeypatch.setitem(sys.modules, "pychromecast", fake)
     return fake, browser
 
 
-def _make_cast(name: str, *, status_idle=True, raise_on_set_volume=False):
+def _install_fake_discovery(monkeypatch, *, devices, raise_on_stop=False):
+    """Install fake `pychromecast.discovery` + `zeroconf` for the
+    discovery-only (CastBrowser) list path. `devices` is a list of
+    friendly names (use None to simulate an unresolved device)."""
+
+    class _FakeBrowser:
+        def __init__(self, listener, zconf):
+            self.devices = {i: SimpleNamespace(friendly_name=n) for i, n in enumerate(devices)}
+
+        def start_discovery(self):
+            pass
+
+        def stop_discovery(self):
+            if raise_on_stop:
+                raise RuntimeError("stop boom")
+
+    fake_pc = types.ModuleType("pychromecast")
+    disc = types.ModuleType("pychromecast.discovery")
+    disc.CastBrowser = _FakeBrowser
+    disc.SimpleCastListener = MagicMock
+    fake_pc.discovery = disc
+    monkeypatch.setitem(sys.modules, "pychromecast", fake_pc)
+    monkeypatch.setitem(sys.modules, "pychromecast.discovery", disc)
+    zc = types.ModuleType("zeroconf")
+    zc.Zeroconf = MagicMock  # Zeroconf() -> MagicMock with .close()
+    monkeypatch.setitem(sys.modules, "zeroconf", zc)
+
+
+def _make_cast(name: str, *, status_idle=True, raise_on_set_volume=False, raise_on_disconnect=False):
     """Build a fake cast device that simulates pychromecast's API."""
     cast = MagicMock(name=f"cast-{name}")
     cast.name = name
     cast.wait = MagicMock()
     if raise_on_set_volume:
         cast.set_volume.side_effect = RuntimeError("vol")
+    if raise_on_disconnect:
+        cast.disconnect.side_effect = RuntimeError("disc boom")
     mc = MagicMock(name=f"mc-{name}")
     mc.play_media = MagicMock()
     mc.block_until_active = MagicMock()
@@ -77,15 +107,14 @@ def _make_cast(name: str, *, status_idle=True, raise_on_set_volume=False):
     return cast
 
 
-# ---------- list_devices --------------------------------------------------
+# ---------- list_devices (CastBrowser discovery, no connection) -----------
 
 
 @pytest.mark.asyncio
 async def test_list_devices_returns_names_and_caches(monkeypatch):
-    cast_a = _make_cast("Living Room")
-    cast_b = _make_cast("Kitchen")
-    _install_fake_pychromecast(monkeypatch, casts=[cast_a, cast_b])
-    p = ChromecastPlayer()
+    # A None friendly_name (unresolved device) is filtered out.
+    _install_fake_discovery(monkeypatch, devices=["Living Room", None, "Kitchen"])
+    p = ChromecastPlayer(discover_timeout=0)
     devs = await p.list_devices()
     assert devs == ["Living Room", "Kitchen"]
     assert p._cached == devs  # type: ignore[attr-defined]
@@ -93,9 +122,9 @@ async def test_list_devices_returns_names_and_caches(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_list_devices_swallows_browser_stop_exception(monkeypatch):
-    _install_fake_pychromecast(monkeypatch, casts=[], raise_on_stop=True)
-    p = ChromecastPlayer()
-    # Should not raise even though stop_discovery throws
+    _install_fake_discovery(monkeypatch, devices=[], raise_on_stop=True)
+    p = ChromecastPlayer(discover_timeout=0)
+    # Should not raise even though stop_discovery throws.
     assert await p.list_devices() == []
 
 
@@ -209,3 +238,27 @@ async def test_play_idle_loop_iterates_then_exits(monkeypatch):
     res = await p.play("Living Room", "http://x", content_type="audio/mpeg", volume=10)
     assert res.ok is True
     assert state["reads"] >= 2  # we entered the loop and exited cleanly
+
+
+@pytest.mark.asyncio
+async def test_play_disconnects_cast_and_swallows_disconnect_error(monkeypatch):
+    """Cleanup disconnects the cast (so no zombie socket worker is left)
+    and swallows a disconnect error."""
+    cast = _make_cast("Living Room", raise_on_disconnect=True)
+    _install_fake_pychromecast(monkeypatch, casts=[cast])
+    p = ChromecastPlayer()
+    res = await p.play("Living Room", "http://x", content_type="audio/mpeg", volume=10)
+    assert res.ok is True
+    cast.disconnect.assert_called_once()  # cleanup ran despite the error
+
+
+@pytest.mark.asyncio
+async def test_play_get_listed_raises_returns_failure(monkeypatch):
+    """get_listed_chromecasts failing leaves cast/browser unset; cleanup
+    is a no-op and the failure is reported."""
+    fake, _ = _install_fake_pychromecast(monkeypatch, casts=[])
+    fake.get_listed_chromecasts.side_effect = RuntimeError("discover boom")
+    p = ChromecastPlayer()
+    res = await p.play("Living Room", "http://x", content_type="audio/mpeg", volume=10)
+    assert res.ok is False
+    assert "discover boom" in res.detail

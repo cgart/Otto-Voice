@@ -156,10 +156,14 @@ normative; "may" is permissive. Companion docs:
   `play(friendly_name, url, *, content_type, volume) ->
   PlaybackResult`. `PlaybackResult` shall carry `ok: bool` and a
   best-effort `detail: str`.
-- **MS-R21** `ChromecastPlayer.list_devices()` shall enumerate every
-  device discoverable via `pychromecast.get_chromecasts(timeout=5.0)`
-  and return their friendly names. The discovery browser shall be
-  stopped after enumeration.
+- **MS-R21** `ChromecastPlayer.list_devices()` shall enumerate cast
+  devices by **discovery only** via the modern `CastBrowser` (browse
+  mDNS for the discovery timeout, read `browser.devices`, then stop the
+  browser and close the `zeroconf` instance) and return their friendly
+  names (skipping unresolved entries). It shall NOT use
+  `get_chromecasts`, which *connects* to every device — repeatedly
+  connecting and dropping devices on each periodic scan leaves
+  reconnecting socket-worker threads that hammer the cast device.
 - **MS-R22** `ChromecastPlayer.play(name, url, content_type, volume)`
   shall execute the blocking `pychromecast` flow on a thread (so
   the asyncio loop is never blocked):
@@ -172,6 +176,9 @@ normative; "may" is permissive. Companion docs:
       until it goes idle, with a hard 60 s ceiling. Exceeding the
       ceiling shall return `PlaybackResult(False, "playback timeout")`.
    4. On any exception, return `PlaybackResult(False, str(e))`.
+   5. **Always** (a `finally`) disconnect the cast and stop the
+      discovery browser, so no reconnecting socket-worker threads are
+      left behind. Cleanup errors are swallowed.
 - **MS-R23** `volume` shall be passed in as `0..100`. The adapter
   shall clamp before scaling to `[0.0, 1.0]`. `silent` (volume `0`)
   shall play at `0.0` not skip the call (the orchestrator may rely
