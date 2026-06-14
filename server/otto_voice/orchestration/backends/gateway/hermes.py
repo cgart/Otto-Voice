@@ -148,11 +148,12 @@ def session_options(sessions: list[dict]) -> list[dict]:
     `hermes_session_id`), `title` (persisted alongside as
     `hermes_session_title` for the rotation fallback), a human-readable
     `label` falling back to preview/user_id/id when the title is blank,
-    and `user_id` + `last_active` for disambiguation.
+    and `user_id` + `last_active` + `session_key` for disambiguation.
 
-    Note: Hermes' `/api/sessions` exposes no Telegram chat/channel id, so
-    these are per-conversation *sessions*, not channels — the API gives no
-    way to group them by chat.
+    These are per-conversation *sessions* (the manual-pick fallback). When
+    Hermes exposes `session_key`, the connector usually resolves the live
+    session automatically from `gateway.session_key` (ORCH-R6B), so the
+    picker is only needed when that key isn't a Telegram chat key.
     """
     out: list[dict] = []
     for s in sessions:

@@ -36,8 +36,8 @@ Content-Type: application/json
 | Header | Source | Purpose |
 |--------|--------|---------|
 | `Authorization` | `gateway.gateway_token` | Bearer auth on the gateway (the deployment's `API_SERVER_KEY`). |
-| `x-hermes-session-key` | `gateway.session_key` (per request) | Scopes the agent's **memory** — a stable per-channel identifier the deployment binds to a memory scope. It does **not** select the live conversation session. |
-| `x-hermes-session-id` | resolved per turn (see below) | Injects the turn into a specific **live agent session**. Sent only when the operator has picked a session (`gateway.hermes_session_id`) and it (or another live session with the same `gateway.hermes_session_title`) is found. |
+| `x-hermes-session-key` | `gateway.session_key` (per request) | Scopes the agent's **memory** — a stable per-channel identifier (e.g. `telegram:<chat_id>:<thread_id>`) the deployment binds to a memory scope. Otto *also* uses its `chat_id:thread_id` suffix to resolve the live session id below; the header itself does not select the session. |
+| `x-hermes-session-id` | resolved per turn (see below) | Injects the turn into a specific **live agent session**. Sent when the connector resolves a live session — automatically from `gateway.session_key` (chat suffix match), or from the operator's console pick (`gateway.hermes_session_id` / `_title`). |
 
 No `x-openclaw-*` headers are sent. `gateway.message_channel` is
 ignored by the Hermes Gateway (the field is shared with the OpenClaw
@@ -61,35 +61,10 @@ Two pieces are needed and they are **different**:
   session (new `id`) for a later conversation of the same chat, so it
   cannot be configured statically — it is resolved at request time.
 
-### Picking a session (console)
-
-The operator does not type ids. The Control Web Console offers a
-**session picker** (`GET /api/hermes/sessions`) that lists live sessions
-on the configured Hermes gateway by **`title`** (the human-readable name),
-most-recently-active first, and persists the chosen session's `id` and
-`title`.
-
-> **Not channels.** Hermes' `/api/sessions` exposes no Telegram chat or
-> channel id (the `_session_response` whitelist has `id`, `source`,
-> `user_id`, `title`, `last_active`, … but no `chat_id`/`thread_id`, and
-> `user_id` is the message *sender*, not the group). So the picker can
-> only list per-conversation **sessions**, not Telegram channels — there
-> is no API field to group sessions by chat. The operator picks the
-> specific conversation voice should join.
-
-The picker persists:
-
-- `gateway.hermes_session_id` — the picked session's `id` (the stable
-  handle used for `x-hermes-session-id`).
-- `gateway.hermes_session_title` — the picked session's `title`, kept so
-  the connector can re-find the conversation if Hermes rotates the `id`.
-- `gateway.hermes_session_source` — the `source` filter (default
-  `telegram`).
-
 ### Session resolution (`x-hermes-session-id`)
 
-When a session is picked, before each chat completion the connector
-lists sessions and resolves the live id:
+Before each chat completion the connector lists sessions and resolves
+the live id:
 
 ```
 GET {base_url}/api/sessions?source={hermes_session_source}&limit=50
@@ -99,17 +74,40 @@ Authorization: Bearer ***
 The API server documents the `{"object":"list","data":[...]}` envelope;
 some surfaces use `{"sessions":[...]}`, so the connector accepts both.
 Each session object carries `id`, `source`, `user_id`, **`title`**,
-`ended_at`, `last_active`, `preview`, … (there is no `chat_id`,
-`thread_id`, or `session_key` field). Resolution:
+`ended_at`, `last_active`, `preview`, and — on deployments that expose it
+— **`session_key`**. Resolution tries, in order:
 
-1. If `hermes_session_id` names a session that is still present and not
-   ended, use it.
-2. Otherwise, if `hermes_session_title` matches a live session (the most
-   recently `last_active` one if several share a title), use that
-   session's `id` — this covers id rotation for the same chat.
-3. Otherwise, or if the lookup fails (transport error, non-2xx), the
-   turn **degrades to memory-only** (no `x-hermes-session-id`) rather
-   than failing, and the returned sessions are logged for diagnosis.
+1. **By `session_key` (primary, automatic).** Otto's
+   `gateway.session_key` is the channel-scoped memory key, e.g.
+   `telegram:-1001234567890:1`. Hermes' own session_key for that chat is
+   e.g. `agent:main:telegram:group:-1001234567890:1`. They share the
+   `chat_id:thread_id` suffix but differ in prefix and chat_type, so the
+   connector matches the live session whose `session_key` **ends with**
+   the suffix of Otto's `session_key` (everything after its first `:`);
+   `last_active` breaks ties. This resolves a group chat automatically —
+   no manual pick — and follows the chat as Hermes starts new
+   conversations. Requires Hermes to expose `session_key` in the list.
+2. **By picked `id`.** If `gateway.hermes_session_id` (chosen in the
+   console picker) names a session that is present and not ended, use it.
+3. **By picked `title`.** Else if `gateway.hermes_session_title` matches a
+   live session (most recently `last_active` if several share a title),
+   use its `id` — covers id rotation for the picked conversation.
+
+If nothing matches, or the lookup fails (transport error, non-2xx), the
+turn **degrades to memory-only** (no `x-hermes-session-id`) rather than
+failing, and the returned sessions are logged for diagnosis.
+
+### Picking a session (console fallback)
+
+When `session_key` matching isn't usable (e.g. the memory key isn't a
+Telegram chat key), the Control Web Console offers a **session picker**
+(`GET /api/hermes/sessions`) that lists live sessions by **`title`**,
+most-recently-active first, and persists the chosen session's `id`
+(`gateway.hermes_session_id`) and `title` (`gateway.hermes_session_title`,
+kept so the connector can re-find the conversation if Hermes rotates the
+`id`). `gateway.hermes_session_source` is the `source` filter (default
+`telegram`). Note the picker lists per-conversation **sessions**, not
+Telegram channels.
 
 ### Body semantics
 

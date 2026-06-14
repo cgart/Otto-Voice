@@ -277,15 +277,31 @@ async def test_hermes_sends_x_hermes_session_key(gateway_capture):
 
 
 @pytest.mark.asyncio
-async def test_hermes_no_session_id_when_none_picked(gateway_capture):
-    """@req ORCH-R6B: with no session picked, no session lookup happens and
-    no x-hermes-session-id is sent (memory-only behaviour)."""
+async def test_hermes_no_session_id_when_nothing_matches(gateway_capture):
+    """@req ORCH-R6B: when the memory session_key matches no live session
+    and nothing is picked, no x-hermes-session-id is sent (memory-only).
+
+    The connector still lists sessions (the memory key is always passed and
+    is the primary resolution input), but finds no match here, so it
+    degrades to memory-only rather than injecting."""
     port, state = gateway_capture
     conn = GatewayHttpConnector(
         f"http://127.0.0.1:{port}", "tok", gateway_provider="hermes",
     )
-    await conn.submit_voice_event("HERMES-SESS", VoiceEvent(text="hi"))
+    await conn.submit_voice_event("memory-only-key", VoiceEvent(text="hi"))
     assert "x-hermes-session-id" not in {k.lower() for k in state["headers"]}
+
+
+@pytest.mark.asyncio
+async def test_hermes_no_lookup_when_nothing_to_match_on(gateway_capture):
+    """@req ORCH-R6B: with no session_key, no picked id and no title, the
+    connector returns None without even listing sessions."""
+    port, state = gateway_capture
+    conn = GatewayHttpConnector(
+        f"http://127.0.0.1:{port}", "tok", gateway_provider="hermes",
+    )
+    async with aiohttp.ClientSession() as session:
+        assert await conn._resolve_hermes_session_id(session, None) is None  # noqa: SLF001
     assert state["sessions_query"] is None  # never looked up sessions
 
 
@@ -721,3 +737,30 @@ async def test_hermes_session_lookup_transport_error_returns_none(free_tcp_port)
     )
     async with aiohttp.ClientSession() as session:
         assert await conn._resolve_hermes_session_id(session) is None  # noqa: SLF001
+
+
+def test_hermes_find_session_id_by_session_key_empty_suffix_returns_none():
+    """@req ORCH-R6B: a session_key with no usable chat suffix (e.g. ':')
+    matches nothing rather than matching every session."""
+    sessions = [
+        {"id": "a", "session_key": "agent:main:telegram:group:-1:1", "ended_at": None},
+    ]
+    assert hermes.find_session_id_by_session_key(sessions, ":") is None
+
+
+@pytest.mark.asyncio
+async def test_hermes_resolves_by_id_when_no_session_key(gateway_capture):
+    """@req ORCH-R6B: with no session_key passed, resolution falls through to
+    the operator-picked id."""
+    port, state = gateway_capture
+    state["sessions"] = [
+        {"id": "sess-1", "title": "T", "ended_at": None, "last_active": "t"},
+    ]
+    conn = GatewayHttpConnector(
+        f"http://127.0.0.1:{port}", "tok", gateway_provider="hermes",
+        hermes_session_id="sess-1",
+    )
+    async with aiohttp.ClientSession() as session:
+        assert (
+            await conn._resolve_hermes_session_id(session, None) == "sess-1"  # noqa: SLF001
+        )

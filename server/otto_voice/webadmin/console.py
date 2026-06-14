@@ -381,8 +381,9 @@ function renderHermesSession(row, p){
       titleById[s.id] = (s.title!=null ? s.title : s.label);
       sel.appendChild(o);
     }
-    status.textContent = (r.sessions||[]).length+' live session(s), newest first — these are '
-      + 'Hermes conversations, not Telegram channels (the API exposes no chat id)';
+    status.textContent = (r.sessions||[]).length+' live session(s), newest first. '
+      + 'Optional: if gateway.session_key is a telegram chat key the group resolves '
+      + 'automatically — picking here is a manual fallback for a specific conversation.';
   };
   set.onclick = async ()=>{
     const id = sel.value; if(!id) return;
