@@ -56,7 +56,7 @@ async def gateway_capture(free_tcp_port):
     async def sessions_handler(request: web.Request) -> web.Response:
         state["sessions_query"] = dict(request.query)
         state["sessions_auth"] = request.headers.get("Authorization")
-        return web.json_response({"data": state["sessions"]}, status=state["sessions_status"])
+        return web.json_response({"sessions": state["sessions"]}, status=state["sessions_status"])
 
     app = web.Application()
     app.router.add_post("/v1/chat/completions", handler)

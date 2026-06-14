@@ -70,7 +70,7 @@ GET {base_url}/api/sessions?source={hermes_session_source}&limit=20
 Authorization: Bearer {gateway_token}
 ```
 
-Response: `{"data": [ {"id": "...", "user_id": "<telegram chat id>",
+Response: `{"sessions": [ {"id": "...", "user_id": "<telegram chat id>",
 "ended_at": null | "...", …}, … ]}`. The endpoint has no `user_id`
 filter, so the connector matches **client-side**: the first session
 whose `user_id == hermes_target_user_id` and `ended_at` is null; its

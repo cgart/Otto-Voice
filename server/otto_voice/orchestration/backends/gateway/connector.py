@@ -249,7 +249,7 @@ class GatewayHttpConnector:
             log.warning("hermes: sessions lookup failed: %s", e)
             return None
         session_id = hermes_provider.find_session_id(
-            payload.get("data", []), self._hermes_target_user_id
+            payload.get("sessions", []), self._hermes_target_user_id
         )
         if session_id is None:
             log.warning(
