@@ -109,6 +109,37 @@ def find_session_id_by_title(sessions: list[dict], target_title: str) -> str | N
     return _active_session_id(best)
 
 
+def find_session_id_by_session_key(
+    sessions: list[dict], session_key: str
+) -> str | None:
+    """Return the id of the most-recently-active live session whose Hermes
+    `session_key` ends with the chat_id:thread_id suffix extracted from the
+    Otto-Voice `session_key`, else None.
+
+    Otto-Voice session_key: ``telegram:-1001234567890:1``
+    Hermes session_key:     ``agent:main:telegram:group:-1001234567890:1``
+
+    The two share the chat_id and thread_id but differ in prefix and the
+    Otto-Voice key omits the chat_type (``group``). We match on the portion of
+    the Otto-Voice key after its first ``:`` (here ``-1001234567890:1``): the
+    Hermes session_key must end with that suffix. This is robust to chat_type
+    differences (group/supergroup/forum) and prefix differences, so it
+    resolves the live group session without the operator picking one by hand.
+    `last_active` disambiguates if several live sessions share the suffix.
+    """
+    suffix = session_key.split(":", 1)[1] if ":" in session_key else session_key
+    if not suffix:
+        return None
+    matches = [
+        s for s in sessions
+        if str(s.get("session_key") or "").endswith(suffix) and _active_session_id(s)
+    ]
+    if not matches:
+        return None
+    best = max(matches, key=lambda s: str(s.get("last_active") or ""))
+    return _active_session_id(best)
+
+
 def session_options(sessions: list[dict]) -> list[dict]:
     """Dropdown options for the console session picker (ORCH-R6B).
 
@@ -137,6 +168,7 @@ def session_options(sessions: list[dict]) -> list[dict]:
                 "label": str(label),
                 "user_id": s.get("user_id"),
                 "last_active": s.get("last_active"),
+                "session_key": s.get("session_key"),
             }
         )
     out.sort(key=lambda o: str(o["last_active"] or ""), reverse=True)
@@ -155,6 +187,7 @@ def summarize_sessions(sessions: list[dict]) -> list[dict]:
         {
             "id": s.get("id"),
             "title": s.get("title"),
+            "session_key": s.get("session_key"),
             "user_id": s.get("user_id"),
             "last_active": s.get("last_active"),
             "ended_at": s.get("ended_at"),

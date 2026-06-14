@@ -188,7 +188,9 @@ class GatewayHttpConnector:
                         instruction=voice_intercom_instruction(),
                     )
                 elif self._gateway_provider == "hermes":  # pragma: no branch
-                    session_id = await self._resolve_hermes_session_id(session)
+                    session_id = await self._resolve_hermes_session_id(
+                        session, session_key
+                    )
                     headers = hermes_provider.build_headers(
                         token=self._token,
                         session_key=session_key,
@@ -223,24 +225,35 @@ class GatewayHttpConnector:
         except aiohttp.ClientError as e:
             raise GatewayError("TRANSPORT", str(e)) from e
 
-    async def _resolve_hermes_session_id(self, session: aiohttp.ClientSession) -> str | None:
-        """Resolve the live Hermes session id for the operator-picked
-        session (ORCH-R6B).
+    async def _resolve_hermes_session_id(
+        self,
+        session: aiohttp.ClientSession,
+        session_key: str | None = None,
+    ) -> str | None:
+        """Resolve the live Hermes session id to inject a voice turn into
+        (ORCH-R6B).
 
         Hermes' `x-hermes-session-key` only scopes *memory*; injecting a
-        turn into the live agent session needs the session `id`. The
-        operator picks a session in the console dropdown, which persists its
-        `id` (`hermes_session_id`) and `title` (`hermes_session_title`).
-        This lists current sessions and matches: the persisted `id` if it is
-        still live, else the most-recently-active session with the same
-        `title` (Hermes may rotate the id for a new conversation of the same
-        chat). Returns None — the turn proceeds without session injection
-        (memory-only) — when nothing is picked, the lookup fails, or no live
-        session matches.
+        turn into the live agent session needs the session `id`. This lists
+        current sessions and matches, in order:
+
+        1. by the Otto-Voice `session_key` (the gateway memory scope key):
+           the live Hermes session whose `session_key` shares the
+           chat_id:thread_id suffix. Most reliable for group chats — it needs
+           no manual pick and survives Hermes rotating the id.
+        2. by the persisted `hermes_session_id`, if still live (the operator's
+           console pick).
+        3. by the persisted `hermes_session_title` — the most-recently-active
+           live session with that title (Hermes may rotate the id for a new
+           conversation of the same chat).
+
+        Returns None — the turn proceeds without session injection
+        (memory-only) — when nothing matches, the lookup fails, or there is
+        nothing to match on.
         """
         from . import hermes as hermes_provider
 
-        if not self._hermes_session_id and not self._hermes_session_title:
+        if not (session_key or self._hermes_session_id or self._hermes_session_title):
             return None
         try:
             sessions = await hermes_provider.fetch_sessions(
@@ -251,7 +264,11 @@ class GatewayHttpConnector:
             return None
 
         session_id = None
-        if self._hermes_session_id:
+        if session_key:
+            session_id = hermes_provider.find_session_id_by_session_key(
+                sessions, session_key
+            )
+        if session_id is None and self._hermes_session_id:
             session_id = hermes_provider.find_session_id_by_id(
                 sessions, self._hermes_session_id
             )
@@ -263,7 +280,8 @@ class GatewayHttpConnector:
             # Surface what the API actually returned so a failed match
             # reveals the real session shape instead of silently degrading.
             log.warning(
-                "hermes: no live session for id=%s title=%s; available=%s",
+                "hermes: no live session for session_key=%s id=%s title=%s; available=%s",
+                session_key,
                 self._hermes_session_id,
                 self._hermes_session_title,
                 hermes_provider.summarize_sessions(sessions),

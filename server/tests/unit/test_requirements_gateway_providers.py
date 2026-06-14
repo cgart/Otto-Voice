@@ -510,6 +510,50 @@ def test_hermes_find_session_id_by_title_picks_most_recent_active():
     assert hermes.find_session_id_by_title(sessions, "Nope") is None
 
 
+def test_hermes_find_session_id_by_session_key_matches_on_suffix():
+    """@req ORCH-R6B: the Otto-Voice session_key resolves the live Hermes
+    session whose session_key shares the chat_id:thread_id suffix, robust to
+    chat_type/prefix differences; newest wins when several share it."""
+    sessions = [
+        # Hermes prefixes/chat_type differ; suffix '-1001234567890:1' matches.
+        {"id": "old", "session_key": "agent:main:telegram:group:-1001234567890:1",
+         "ended_at": None, "last_active": "2026-06-14T10:00"},
+        {"id": "new", "session_key": "agent:main:telegram:supergroup:-1001234567890:1",
+         "ended_at": None, "last_active": "2026-06-14T12:00"},
+        {"id": "other", "session_key": "agent:main:telegram:group:-9999999999:1",
+         "ended_at": None, "last_active": "2026-06-14T13:00"},
+    ]
+    assert (
+        hermes.find_session_id_by_session_key(sessions, "telegram:-1001234567890:1")
+        == "new"
+    )
+
+
+def test_hermes_find_session_id_by_session_key_no_match_returns_none():
+    """@req ORCH-R6B: no session sharing the suffix -> None (no false match
+    when session_key is absent or the suffix differs)."""
+    sessions = [
+        {"id": "a", "session_key": "agent:main:telegram:group:-1:1", "ended_at": None},
+        {"id": "b", "ended_at": None},  # no session_key field at all
+    ]
+    assert (
+        hermes.find_session_id_by_session_key(sessions, "telegram:-1001234567890:1")
+        is None
+    )
+
+
+def test_hermes_find_session_id_by_session_key_skips_ended():
+    """@req ORCH-R6B: an ended session matching the suffix is not selected."""
+    sessions = [
+        {"id": "dead", "session_key": "agent:main:telegram:group:-1001234567890:1",
+         "ended_at": "2026-06-14T00:00", "last_active": "2026-06-14T13:00"},
+    ]
+    assert (
+        hermes.find_session_id_by_session_key(sessions, "telegram:-1001234567890:1")
+        is None
+    )
+
+
 def test_hermes_session_options_lists_live_sessions_with_label_fallbacks():
     """@req ORCH-R6B: dropdown options skip ended/id-less sessions and derive
     a label from title -> preview -> user_id -> id."""
@@ -525,6 +569,8 @@ def test_hermes_session_options_lists_live_sessions_with_label_fallbacks():
     assert {o["id"] for o in opts} == {"A", "B", "C", "D"}
     labels = {o["id"]: o["label"] for o in opts}
     assert labels == {"A": "Familie + AI", "B": "hi there", "C": "999", "D": "D"}
+    # session_key is surfaced for the console (None when the row omits it).
+    assert all("session_key" in o for o in opts)
 
 
 def test_hermes_session_options_sorted_most_recent_first():
@@ -541,8 +587,10 @@ def test_hermes_session_options_sorted_most_recent_first():
 def test_hermes_summarize_sessions():
     """@req ORCH-R6B: diagnostic summary surfaces the real fields, empty -> []."""
     assert hermes.summarize_sessions(
-        [{"id": "A", "title": "T", "user_id": "u", "last_active": "t", "ended_at": None}]
-    ) == [{"id": "A", "title": "T", "user_id": "u", "last_active": "t", "ended_at": None}]
+        [{"id": "A", "title": "T", "session_key": "k", "user_id": "u",
+          "last_active": "t", "ended_at": None}]
+    ) == [{"id": "A", "title": "T", "session_key": "k", "user_id": "u",
+           "last_active": "t", "ended_at": None}]
     assert hermes.summarize_sessions([]) == []
 
 
@@ -585,6 +633,24 @@ async def test_hermes_injects_picked_session_by_id(gateway_capture):
     assert state["headers"].get("x-hermes-session-id") == "sess-1"
     assert state["headers"].get("x-hermes-session-key") == "MEMORY-KEY"
     assert state["sessions_query"] == {"source": "telegram", "limit": "50"}
+
+
+@pytest.mark.asyncio
+async def test_hermes_injects_by_session_key_suffix(gateway_capture):
+    """@req ORCH-R6B: the Otto-Voice session_key auto-resolves the live group
+    session by chat_id:thread_id suffix, ahead of id/title — no manual pick."""
+    port, state = gateway_capture
+    state["sessions"] = [
+        {"id": "grp", "session_key": "agent:main:telegram:group:-1001234567890:1",
+         "ended_at": None, "last_active": "t"},
+    ]
+    conn = GatewayHttpConnector(
+        f"http://127.0.0.1:{port}", "tok", gateway_provider="hermes",
+        # No id/title configured: resolution comes from the session_key alone.
+    )
+    await conn.submit_voice_event("telegram:-1001234567890:1", VoiceEvent(text="hi"))
+    assert state["headers"].get("x-hermes-session-id") == "grp"
+    assert state["headers"].get("x-hermes-session-key") == "telegram:-1001234567890:1"
 
 
 @pytest.mark.asyncio
