@@ -73,6 +73,13 @@ PARAM_META: dict[str, dict[str, Any]] = {
         "Per-call budget (ms) for the agent reply before the turn is aborted with a "
         "gateway timeout. Raise it if the agent's replies (context recall + LLM "
         "generation) routinely take longer.")},
+    "gateway.hermes_target_user_id": {"provider": "hermes", "help": (
+        "Telegram chat id (the 'user_id' in GET /api/sessions) to inject voice turns "
+        "into, e.g. -1001234567890. Leave empty for memory-only routing. The live "
+        "session id is looked up per turn and sent as x-hermes-session-id.")},
+    "gateway.hermes_session_source": {"provider": "hermes", "help": (
+        "Source filter for the Hermes session lookup (GET /api/sessions?source=...). "
+        "Default 'telegram'.")},
     "audio_understanding.backend": {"provider": None, "help": (
         "Audio-understanding backend. v1 supports 'gemini' (full multimodal "
         "analysis of the captured clip).")},

@@ -39,6 +39,11 @@ async def gateway_capture(free_tcp_port):
         "headers": {},
         "body": None,
         "reply_text": "hi back",
+        # Hermes session lookup (GET /api/sessions) controls.
+        "sessions": [],
+        "sessions_status": 200,
+        "sessions_query": None,
+        "sessions_auth": None,
     }
 
     async def handler(request: web.Request) -> web.Response:
@@ -48,8 +53,14 @@ async def gateway_capture(free_tcp_port):
             {"choices": [{"message": {"content": state["reply_text"]}}]}
         )
 
+    async def sessions_handler(request: web.Request) -> web.Response:
+        state["sessions_query"] = dict(request.query)
+        state["sessions_auth"] = request.headers.get("Authorization")
+        return web.json_response({"data": state["sessions"]}, status=state["sessions_status"])
+
     app = web.Application()
     app.router.add_post("/v1/chat/completions", handler)
+    app.router.add_get("/api/sessions", sessions_handler)
     runner = web.AppRunner(app)
     await runner.setup()
     port = free_tcp_port()
@@ -267,16 +278,17 @@ async def test_hermes_sends_x_hermes_session_key(gateway_capture):
 
 
 @pytest.mark.asyncio
-async def test_hermes_does_not_send_x_hermes_session_id(gateway_capture):
-    """@req ORCH-R67: the session key is the single routing input —
-    no x-hermes-session-id header is sent (the deployment binds the
-    channel-scoped key, e.g. telegram:<chat-id>, to the session)."""
+async def test_hermes_no_session_id_without_target_user(gateway_capture):
+    """@req ORCH-R6B: with no hermes_target_user_id configured, no
+    session lookup happens and no x-hermes-session-id is sent
+    (memory-only — the old behaviour)."""
     port, state = gateway_capture
     conn = GatewayHttpConnector(
         f"http://127.0.0.1:{port}", "tok", gateway_provider="hermes",
     )
     await conn.submit_voice_event("HERMES-SESS", VoiceEvent(text="hi"))
     assert "x-hermes-session-id" not in {k.lower() for k in state["headers"]}
+    assert state["sessions_query"] is None  # never looked up sessions
 
 
 @pytest.mark.asyncio
@@ -450,3 +462,107 @@ def test_connector_default_provider_is_openclaw():
     """@req ORCH-R61: connector default provider is 'openclaw'."""
     conn = GatewayHttpConnector("http://x", "t")
     assert conn.gateway_provider == "openclaw"
+
+
+# ---------------------------------------------------------------------------
+# ORCH-R6B — Hermes live-session injection (resolve session id by chat id)
+# ---------------------------------------------------------------------------
+
+
+from otto_voice.orchestration.backends.gateway import hermes  # noqa: E402
+
+
+def test_hermes_sessions_url():
+    """@req ORCH-R6B: list-sessions URL shape."""
+    assert (
+        hermes.sessions_url("http://h", "telegram")
+        == "http://h/api/sessions?source=telegram&limit=20"
+    )
+
+
+def test_hermes_find_session_id_matches_active_chat():
+    """@req ORCH-R6B: match the active session by user_id; skip mismatches
+    and ended sessions."""
+    sessions = [
+        {"id": "A", "user_id": "123456789", "ended_at": None},            # mismatch
+        {"id": "B", "user_id": "-1001234567890", "ended_at": "2026-..."},  # ended
+        {"id": "C", "user_id": "-1001234567890", "ended_at": None},        # match
+    ]
+    assert hermes.find_session_id(sessions, "-1001234567890") == "C"
+
+
+def test_hermes_find_session_id_no_match_returns_none():
+    """@req ORCH-R6B."""
+    assert hermes.find_session_id([{"id": "A", "user_id": "x", "ended_at": None}], "y") is None
+
+
+def test_hermes_find_session_id_missing_id_returns_none():
+    """@req ORCH-R6B: a matched session lacking an id yields None."""
+    assert hermes.find_session_id([{"user_id": "z", "ended_at": None}], "z") is None
+
+
+@pytest.mark.asyncio
+async def test_hermes_injects_resolved_session_id(gateway_capture):
+    """@req ORCH-R6B: with a target chat id, the live session id is looked
+    up and sent as x-hermes-session-id on the chat completion."""
+    port, state = gateway_capture
+    state["sessions"] = [
+        {"id": "sess-DM", "user_id": "123456789", "ended_at": None},
+        {"id": "sess-GROUP", "user_id": "-1001234567890", "ended_at": None},
+    ]
+    conn = GatewayHttpConnector(
+        f"http://127.0.0.1:{port}", "tok",
+        gateway_provider="hermes",
+        hermes_target_user_id="-1001234567890",
+    )
+    await conn.submit_voice_event("MEMORY-KEY", VoiceEvent(text="hi"))
+    assert state["headers"].get("x-hermes-session-id") == "sess-GROUP"
+    assert state["headers"].get("x-hermes-session-key") == "MEMORY-KEY"
+    assert state["sessions_auth"] == "Bearer tok"
+    assert state["sessions_query"] == {"source": "telegram", "limit": "20"}
+
+
+@pytest.mark.asyncio
+async def test_hermes_no_session_id_when_chat_not_found(gateway_capture):
+    """@req ORCH-R6B: no matching active session -> no header, turn still
+    proceeds (memory-only) and a reply is returned."""
+    port, state = gateway_capture
+    state["sessions"] = [{"id": "X", "user_id": "999", "ended_at": None}]
+    conn = GatewayHttpConnector(
+        f"http://127.0.0.1:{port}", "tok",
+        gateway_provider="hermes",
+        hermes_target_user_id="-1001234567890",
+    )
+    reply = await conn.submit_voice_event("K", VoiceEvent(text="hi"))
+    assert reply.text == "hi back"
+    assert "x-hermes-session-id" not in {k.lower() for k in state["headers"]}
+
+
+@pytest.mark.asyncio
+async def test_hermes_session_lookup_http_error_is_degraded(gateway_capture):
+    """@req ORCH-R6B: a failing sessions lookup degrades to memory-only
+    rather than failing the turn."""
+    port, state = gateway_capture
+    state["sessions_status"] = 500
+    conn = GatewayHttpConnector(
+        f"http://127.0.0.1:{port}", "tok",
+        gateway_provider="hermes",
+        hermes_target_user_id="-1001234567890",
+    )
+    reply = await conn.submit_voice_event("K", VoiceEvent(text="hi"))
+    assert reply.text == "hi back"
+    assert "x-hermes-session-id" not in {k.lower() for k in state["headers"]}
+
+
+@pytest.mark.asyncio
+async def test_hermes_session_lookup_transport_error_returns_none(free_tcp_port):
+    """@req ORCH-R6B: a transport error on the sessions lookup yields no
+    session id (degrade to memory-only)."""
+    dead_port = free_tcp_port()  # nothing listening here
+    conn = GatewayHttpConnector(
+        f"http://127.0.0.1:{dead_port}", "tok",
+        gateway_provider="hermes",
+        hermes_target_user_id="-1001234567890",
+    )
+    async with aiohttp.ClientSession() as session:
+        assert await conn._resolve_hermes_session_id(session) is None  # noqa: SLF001

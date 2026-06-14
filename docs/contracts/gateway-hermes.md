@@ -15,6 +15,7 @@ It follows the upstream Hermes Agent API-server documentation
 POST {base_url}/v1/chat/completions
 Authorization: Bearer {gateway_token}
 x-hermes-session-key: {session_key}
+x-hermes-session-id: {resolved session id}   # only when a target chat is configured
 Content-Type: application/json
 ```
 
@@ -35,29 +36,55 @@ Content-Type: application/json
 | Header | Source | Purpose |
 |--------|--------|---------|
 | `Authorization` | `gateway.gateway_token` | Bearer auth on the gateway (the deployment's `API_SERVER_KEY`). |
-| `x-hermes-session-key` | `gateway.session_key` (per request) | The single session routing input: a stable per-channel identifier (e.g. `telegram:123456789`) that the Hermes deployment binds to the target agent session, so voice turns share that session's context and long-term memory scope. |
+| `x-hermes-session-key` | `gateway.session_key` (per request) | Scopes the agent's **memory** — a stable per-channel identifier the deployment binds to a memory scope. It does **not** select the live conversation session. |
+| `x-hermes-session-id` | resolved per turn (see below) | Injects the turn into a specific **live agent session**. Sent only when `gateway.hermes_target_user_id` is configured and a matching active session is found. |
 
-No `x-hermes-session-id` header is sent — transcript identity is
-left to the gateway, and the channel-scoped session key is what
-binds voice turns to the pre-existing agent session. No
-`x-openclaw-*` headers are sent. `gateway.message_channel` is
-ignored by the Hermes Gateway (the field is shared with the
-OpenClaw provider in the configuration model but is not consumed
-on this wire).
+No `x-openclaw-*` headers are sent. `gateway.message_channel` is
+ignored by the Hermes Gateway (the field is shared with the OpenClaw
+provider in the configuration model but is not consumed on this wire).
 
 ### Session binding (deployment intent)
 
 The intended deployment routes voice turns into a **pre-existing
-Telegram session where a Hermes agent bot already runs**. The
-`session_key` is the only routing input on this wire: binding that
-key to the right Telegram chat/context is the **Hermes deployment's
-responsibility**, not Otto Voice's (there is no channel header like
-OpenClaw's `x-openclaw-message-channel`). When configured this way,
-Telegram and the voice intercom become two interfaces to the *same*
-agent session — a spoken question is answered with the full context
-of the prior chat history, and replies given by voice are part of
-that history for subsequent Telegram messages. See `README.md
-§Project goal`.
+Telegram session where a Hermes agent bot already runs**, so Telegram
+and the voice intercom become two interfaces to the *same* live agent
+session — a spoken question is answered with the full context of the
+prior chat history, and voice replies become part of that history for
+subsequent Telegram messages. See `README.md §Project goal`.
+
+Two pieces are needed and they are **different**:
+
+- `x-hermes-session-key` (from `gateway.session_key`) selects the
+  agent's *memory* scope (useful for multi-tenant isolation).
+- The live **session id** selects the actual conversation. Hermes
+  rotates it, so it cannot be configured statically — it must be
+  resolved at request time.
+
+### Session lookup (`x-hermes-session-id`)
+
+When `gateway.hermes_target_user_id` is set, before each chat
+completion the connector resolves the live session id:
+
+```
+GET {base_url}/api/sessions?source={hermes_session_source}&limit=20
+Authorization: Bearer {gateway_token}
+```
+
+Response: `{"data": [ {"id": "...", "user_id": "<telegram chat id>",
+"ended_at": null | "...", …}, … ]}`. The endpoint has no `user_id`
+filter, so the connector matches **client-side**: the first session
+whose `user_id == hermes_target_user_id` and `ended_at` is null; its
+`id` is sent as `x-hermes-session-id` on the chat completion.
+
+- `gateway.hermes_target_user_id` — the Telegram chat id to inject
+  into (e.g. `-1001234567890` for a group, `123456789` for a DM).
+  When unset, no lookup happens and no `x-hermes-session-id` is sent
+  (memory-only — the legacy behaviour).
+- `gateway.hermes_session_source` — the `source` filter (default
+  `telegram`).
+- If the lookup fails (transport error, non-2xx) or no active session
+  matches, the turn **degrades to memory-only** (no
+  `x-hermes-session-id`) rather than failing, and a warning is logged.
 
 ### Body semantics
 

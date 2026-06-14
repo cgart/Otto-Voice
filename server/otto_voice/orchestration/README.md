@@ -57,7 +57,7 @@ from otto_voice.orchestration.backends.gateway import (
 | `backends/audio_understanding/gemini.py`    | `GeminiAudioUnderstandingBackend` — wraps captured PCM into WAV (using `core.wav.pcm16_to_wav`), submits to Gemini, parses JSON response into `AudioUnderstanding`. |
 | `backends/gateway/connector.py`            | `GatewayHttpConnector` — POSTs to `/v1/chat/completions`, dispatching on `gateway.gateway_provider` to the OpenClaw or Hermes request builders. Owns the shared `voice_intercom_instruction()` block, response parsing (`choices[0].message.content`), `[VOICE_CONTINUE]` handling, and the error hierarchy. |
 | `backends/gateway/openclaw.py`             | OpenClaw provider request shape: `x-openclaw-*` headers, `[VOICE_INTERCOM_API]` envelope, OpenClaw-specific notes addendum. See `docs/contracts/gateway-openclaw.md`. |
-| `backends/gateway/hermes.py`               | Hermes provider request shape: `x-hermes-session-key` header, plain OpenAI-compatible body with the cosmetic `"hermes-agent"` as `model`. See `docs/contracts/gateway-hermes.md`. |
+| `backends/gateway/hermes.py`               | Hermes provider request shape: `x-hermes-session-key` (memory) + optional `x-hermes-session-id` (live session) headers, plain OpenAI-compatible body with the cosmetic `"hermes-agent"` as `model`; `sessions_url` + `find_session_id` resolve the live session id from `GET /api/sessions` (ORCH-R6B). See `docs/contracts/gateway-hermes.md`. |
 | `backends/gateway/event_builder.py`        | `build_voice_event(au, room, when) -> VoiceEvent` — formats the captured turn as `[Speaker via voice, tone: …, scene: …]: transcript` for the agent backend. |
 
 ## How it interplays with the rest
@@ -407,14 +407,14 @@ shapes live in `gateway/openclaw.py` and `gateway/hermes.py`.
 - **ORCH-R67** When `gateway_provider == "hermes"` the request
   shall include headers:
    - `Authorization: Bearer <gateway_token>`,
-   - `x-hermes-session-key: <session_key>` — the single session
-     routing input: a stable per-channel identifier (e.g.
-     `telegram:<chat-id>`) the Hermes deployment binds to the
-     target agent session,
+   - `x-hermes-session-key: <session_key>` — scopes the agent's
+     **memory** (a stable per-channel identifier the deployment binds
+     to a memory scope); it does NOT select the live session,
+   - `x-hermes-session-id: <resolved id>` — only when ORCH-R6B
+     resolves a live session id,
    - `Content-Type: application/json`.
-  No `x-hermes-session-id` and no `x-openclaw-*` header shall be
-  sent. `message_channel` is ignored (the Hermes Gateway does not
-  consume it).
+  No `x-openclaw-*` header shall be sent. `message_channel` is ignored
+  (the Hermes Gateway does not consume it).
 - **ORCH-R68** When `gateway_provider == "hermes"` the request body
   shall be `{"model": "hermes-agent", "messages":
   [{"role":"user", "content": "<voice_event.text>\n\n<instruction>"}]}`
@@ -445,6 +445,19 @@ shapes live in `gateway/openclaw.py` and `gateway/hermes.py`.
      turn (conversation mode, CONV-R42).
   Because both providers share this helper, the `[VOICE_CONTINUE]`
   protocol works identically regardless of `gateway_provider`.
+- **ORCH-R6B** Hermes live-session injection. When
+  `gateway.hermes_target_user_id` is set, the Hermes connector shall,
+  before each chat completion, resolve the rotating live session id by
+  `GET {base_url}/api/sessions?source=<hermes_session_source>&limit=20`
+  (Bearer auth) and matching **client-side** the first session whose
+  `user_id == hermes_target_user_id` and `ended_at` is null; its `id`
+  is sent as `x-hermes-session-id`. `hermes_session_source` defaults to
+  `telegram`. When `hermes_target_user_id` is unset, no lookup happens
+  and no `x-hermes-session-id` is sent (memory-only). A failed lookup
+  (transport error, non-2xx) or no matching active session shall
+  **degrade to memory-only** (log a warning, send no session id) rather
+  than fail the turn. The matcher (`find_session_id`) and URL builder
+  (`sessions_url`) live in `gateway/hermes.py`.
 
 ### Turn signal sink (`TurnSignalSink`)
 
