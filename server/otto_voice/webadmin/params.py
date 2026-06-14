@@ -73,17 +73,13 @@ PARAM_META: dict[str, dict[str, Any]] = {
         "Per-call budget (ms) for the agent reply before the turn is aborted with a "
         "gateway timeout. Raise it if the agent's replies (context recall + LLM "
         "generation) routinely take longer.")},
-    "gateway.hermes_target_chat_id": {"provider": "hermes", "help": (
-        "Telegram group/channel chat id to inject voice turns into, e.g. "
-        "-1001234567890 for a supergroup. Use this for group chats/topics; Hermes "
-        "stores sessions.user_id as the sender there, not the group id.")},
-    "gateway.hermes_target_thread_id": {"provider": "hermes", "help": (
-        "Optional Telegram forum topic/thread id inside hermes_target_chat_id, e.g. "
-        "1 for the General topic. Leave empty for a non-topic group/channel.")},
-    "gateway.hermes_target_user_id": {"provider": "hermes", "help": (
-        "Telegram sender/user id for PRIVATE DM session injection only, e.g. "
-        "123456789. Do not use this for group chats: in groups Hermes stores "
-        "sessions.user_id as the sender, so use hermes_target_chat_id instead.")},
+    "gateway.hermes_session_id": {"provider": "hermes", "widget": "hermes_session", "help": (
+        "Which live Hermes session voice turns join. Click ↻ to load sessions from "
+        "Hermes and pick one by name; Otto stores its id (and title) and injects "
+        "into it via x-hermes-session-id. Leave unpicked for memory-only routing.")},
+    "gateway.hermes_session_title": {"provider": "hermes", "hidden": True, "help": (
+        "Human-readable title of the picked Hermes session. Set automatically with "
+        "the dropdown; used to re-find the session if Hermes rotates its id.")},
     "gateway.hermes_session_source": {"provider": "hermes", "help": (
         "Source filter for the Hermes session lookup (GET /api/sessions?source=...). "
         "Default 'telegram'.")},

@@ -37,7 +37,7 @@ Content-Type: application/json
 |--------|--------|---------|
 | `Authorization` | `gateway.gateway_token` | Bearer auth on the gateway (the deployment's `API_SERVER_KEY`). |
 | `x-hermes-session-key` | `gateway.session_key` (per request) | Scopes the agent's **memory** — a stable per-channel identifier the deployment binds to a memory scope. It does **not** select the live conversation session. |
-| `x-hermes-session-id` | resolved per turn (see below) | Injects the turn into a specific **live agent session**. Sent only when a Hermes target (`gateway.hermes_target_chat_id` for groups/topics, or `gateway.hermes_target_user_id` for private DMs) is configured and a matching active session is found. |
+| `x-hermes-session-id` | resolved per turn (see below) | Injects the turn into a specific **live agent session**. Sent only when the operator has picked a session (`gateway.hermes_session_id`) and it (or another live session with the same `gateway.hermes_session_title`) is found. |
 
 No `x-openclaw-*` headers are sent. `gateway.message_channel` is
 ignored by the Hermes Gateway (the field is shared with the OpenClaw
@@ -56,38 +56,49 @@ Two pieces are needed and they are **different**:
 
 - `x-hermes-session-key` (from `gateway.session_key`) selects the
   agent's *memory* scope (useful for multi-tenant isolation).
-- The live **session id** selects the actual conversation. Hermes
-  rotates it, so it cannot be configured statically — it must be
-  resolved at request time.
+- The live **session id** selects the actual conversation. It is the
+  session's own `id` from `GET /api/sessions`; Hermes may start a fresh
+  session (new `id`) for a later conversation of the same chat, so it
+  cannot be configured statically — it is resolved at request time.
 
-### Session lookup (`x-hermes-session-id`)
+### Picking a session (console)
 
-When a Hermes target is configured, before each chat completion the
-connector resolves the live session id:
+The operator does not type ids. The Control Web Console offers a
+**session picker** (`GET /api/hermes/sessions`) that lists live sessions
+on the configured Hermes gateway by **`title`** (the human-readable name)
+and persists the chosen session's `id` and `title`:
+
+- `gateway.hermes_session_id` — the picked session's `id` (the stable
+  handle used for `x-hermes-session-id`).
+- `gateway.hermes_session_title` — the picked session's `title`, kept so
+  the connector can re-find the conversation if Hermes rotates the `id`.
+- `gateway.hermes_session_source` — the `source` filter (default
+  `telegram`).
+
+### Session resolution (`x-hermes-session-id`)
+
+When a session is picked, before each chat completion the connector
+lists sessions and resolves the live id:
 
 ```
-GET {base_url}/api/sessions?source={hermes_session_source}&limit=20
+GET {base_url}/api/sessions?source={hermes_session_source}&limit=50
 Authorization: Bearer ***
 ```
 
-Response envelopes differ by Hermes surface (`{"data": [...]}` on the
-OpenAI-compatible API server, `{"sessions": [...]}` on some dashboard
-surfaces), so the connector accepts both. For group chats/topics, the
-connector matches by Hermes gateway session key/origin, not by
-`user_id`: Telegram group sessions store `user_id` as the human sender,
-not the group chat id.
+The API server documents the `{"object":"list","data":[...]}` envelope;
+some surfaces use `{"sessions":[...]}`, so the connector accepts both.
+Each session object carries `id`, `source`, `user_id`, **`title`**,
+`ended_at`, `last_active`, `preview`, … (there is no `chat_id`,
+`thread_id`, or `session_key` field). Resolution:
 
-- `gateway.hermes_target_chat_id` — Telegram group/channel chat id to
-  inject into, e.g. `-1001234567890`.
-- `gateway.hermes_target_thread_id` — optional Telegram forum topic id,
-  e.g. `1` for the General topic; omitted for non-topic chats.
-- `gateway.hermes_target_user_id` — private DM sender/user id only,
-  e.g. `123456789`. Do **not** use this for groups.
-- `gateway.hermes_session_source` — the `source` filter (default
-  `telegram`).
-- If the lookup fails (transport error, non-2xx) or no active session
-  matches, the turn **degrades to memory-only** (no
-  `x-hermes-session-id`) rather than failing, and a warning is logged.
+1. If `hermes_session_id` names a session that is still present and not
+   ended, use it.
+2. Otherwise, if `hermes_session_title` matches a live session (the most
+   recently `last_active` one if several share a title), use that
+   session's `id` — this covers id rotation for the same chat.
+3. Otherwise, or if the lookup fails (transport error, non-2xx), the
+   turn **degrades to memory-only** (no `x-hermes-session-id`) rather
+   than failing, and the returned sessions are logged for diagnosis.
 
 ### Body semantics
 

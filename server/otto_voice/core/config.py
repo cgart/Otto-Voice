@@ -38,16 +38,16 @@ class GatewayConfig(BaseModel):
     timeout_ms: int = Field(12000, ge=1000, le=120000)
     # Hermes-only session injection. `session_key` (above) only scopes
     # the agent's *memory*; to actually inject a voice turn into a live
-    # agent session the connector must resolve the live session id.
-    # For Telegram groups/topics use `hermes_target_chat_id` (and
-    # optionally `hermes_target_thread_id`) because Hermes stores
-    # `sessions.user_id` as the sender. `hermes_target_user_id` is kept
-    # for private DMs where the sender id is the conversation target.
-    # All fields are ignored by the OpenClaw provider. When no Hermes
-    # target is set, no session lookup happens (memory-only behaviour).
-    hermes_target_chat_id: str | None = None
-    hermes_target_thread_id: str | None = None
-    hermes_target_user_id: str | None = None
+    # agent session the connector resolves the session `id` from
+    # `GET /api/sessions`. The operator picks a session in the console
+    # dropdown, which persists its id and human-readable title here; both
+    # are filled together (not typed by hand). The connector uses the id
+    # when it is still live, else re-resolves by title (Hermes may rotate
+    # the id for a new conversation of the same chat). All three fields are
+    # ignored by the OpenClaw provider; when no session is picked, no
+    # lookup happens (memory-only behaviour).
+    hermes_session_id: str | None = None
+    hermes_session_title: str | None = None
     hermes_session_source: str = "telegram"
 
 

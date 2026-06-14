@@ -768,3 +768,92 @@ async def test_ws_loop_initial_send_failure_skips_loop(monkeypatch, tmp_path):
     monkeypatch.setattr("otto_voice.webadmin.server.web.WebSocketResponse", lambda **k: fake)
     await server._ws(object())  # type: ignore[arg-type]
     assert len(fake.sent) == 1  # only the failed initial state send
+
+
+# -------------------- hermes session picker (ORCH-R6B) ----------------------
+
+
+@pytest.mark.asyncio
+async def test_hermes_sessions_unconfigured_returns_409(web):
+    """@req WEB-R53 @req ORCH-R6B: the picker needs a configured gateway."""
+    server, *_ = web
+    async with aiohttp.ClientSession() as s:
+        async with s.get(f"{_url(server)}/api/hermes/sessions") as r:
+            assert r.status == 409
+
+
+@pytest.mark.asyncio
+async def test_hermes_sessions_rejects_non_hermes_provider(web):
+    """@req ORCH-R6B: the picker only applies to the Hermes provider."""
+    server, *_ = web
+    async with aiohttp.ClientSession() as s:
+        await _configure(s, server)  # default provider = openclaw
+        async with s.get(f"{_url(server)}/api/hermes/sessions") as r:
+            assert r.status == 400
+            assert (await r.json())["error"]["code"] == "NOT_HERMES"
+
+
+@pytest.mark.asyncio
+async def test_hermes_sessions_unwired_handler_returns_unsupported(web):
+    """@req ORCH-R6B: hermes provider but no wired fetcher -> UNSUPPORTED."""
+    server, *_ = web
+    async with aiohttp.ClientSession() as s:
+        async with s.post(
+            f"{_url(server)}/api/control/reload",
+            json=_bootstrap_payload(gateway={
+                "base_url": "http://x", "gateway_token": "T", "session_key": "S",
+                "gateway_provider": "hermes",
+            }),
+        ) as r:
+            assert r.status == 200
+        async with s.get(f"{_url(server)}/api/hermes/sessions") as r:
+            assert r.status == 400
+            assert (await r.json())["error"]["code"] == "UNSUPPORTED"
+
+
+@pytest.mark.asyncio
+async def test_hermes_sessions_ok_and_unreachable(tmp_path, free_tcp_port):
+    """@req WEB-R53 @req ORCH-R6B: with a wired fetcher, success returns
+    options + the selected id; a failed fetch maps to 502."""
+    state = StateMachine()
+    store = ConfigStore(tmp_path / "r.json")
+    handler_result = {
+        "v": {"ok": True, "sessions": [{"id": "A", "title": "Fam", "label": "Fam"}]}
+    }
+
+    async def on_reload(cfg):
+        state.set_configured(True, degraded=False)
+        if state.state == RuntimeState.UNCONFIGURED:
+            state.transition(RuntimeState.IDLE)
+
+    async def on_hermes():
+        return handler_result["v"]
+
+    server = WebAdminServer(
+        host="127.0.0.1", port=free_tcp_port(), state=state, config_store=store,
+        log_buffer=LogRingBuffer(),
+        on_reload=on_reload,
+        on_restart=lambda: asyncio.sleep(0),
+        on_test_announcement=lambda _t: asyncio.sleep(0),
+        on_hermes_sessions=on_hermes,
+    )
+    await server.start()
+    base = f"http://127.0.0.1:{server._port}"  # type: ignore[attr-defined]
+    try:
+        async with aiohttp.ClientSession() as s:
+            async with s.post(f"{base}/api/control/reload", json=_bootstrap_payload(gateway={
+                "base_url": "http://x", "gateway_token": "T", "session_key": "S",
+                "gateway_provider": "hermes", "hermes_session_id": "A",
+            })) as r:
+                assert r.status == 200
+            async with s.get(f"{base}/api/hermes/sessions") as r:
+                assert r.status == 200
+                body = await r.json()
+                assert body["selected"] == "A"
+                assert body["sessions"][0]["id"] == "A"
+            handler_result["v"] = {"ok": False, "detail": "boom"}
+            async with s.get(f"{base}/api/hermes/sessions") as r:
+                assert r.status == 502
+                assert (await r.json())["error"]["code"] == "HERMES_UNREACHABLE"
+    finally:
+        await server.stop()

@@ -9,7 +9,12 @@ server-side on the Hermes deployment).
 """
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from .connector import VoiceEvent
+
+if TYPE_CHECKING:  # pragma: no cover
+    import aiohttp
 
 # The Hermes API server treats the body `model` as a cosmetic
 # identifier; the real LLM is selected in the deployment's
@@ -17,128 +22,138 @@ from .connector import VoiceEvent
 HERMES_MODEL_NAME = "hermes-agent"
 
 
-def sessions_url(base_url: str, source: str, *, limit: int = 20) -> str:
-    """URL for listing active Hermes sessions (ORCH-R6B).
+class SessionLookupError(Exception):
+    """Raised when `GET /api/sessions` returns a non-2xx status."""
 
-    `GET {base_url}/api/sessions?source=telegram&limit=20`. The API-server
-    adapter returns `{"data": [...]}` while other Hermes surfaces may return
-    `{"sessions": [...]}`; the connector accepts both envelopes.
+
+def sessions_url(base_url: str, source: str, *, limit: int = 50) -> str:
+    """URL for listing Hermes sessions (ORCH-R6B).
+
+    `GET {base_url}/api/sessions?source=telegram&limit=50`. The API-server
+    documents the `data` envelope; some surfaces return `sessions` instead,
+    so `parse_sessions` accepts both.
     """
     return f"{base_url}/api/sessions?source={source}&limit={limit}"
 
 
-def gateway_session_key(
-    *,
-    platform: str,
-    chat_type: str,
-    chat_id: str,
-    thread_id: str | None = None,
-) -> str:
-    """Return Hermes' gateway session key for a chat/thread target.
+def parse_sessions(payload: dict) -> list[dict]:
+    """Extract the session list from a `GET /api/sessions` response.
 
-    Hermes' Telegram group/topic routing key is
-    `agent:main:telegram:group:<chat_id>[:<thread_id>]`. This is the value
-    surfaced as `session_key` by `/api/sessions` on Hermes versions that expose
-    gateway session origins. Matching this key is required for group chats
-    because `sessions.user_id` is the sender id, not the group chat id.
+    The API server wraps it in `{"object": "list", "data": [...]}`; other
+    surfaces use `{"sessions": [...]}`. Accept either.
     """
-    parts = ["agent:main", platform, chat_type, str(chat_id)]
-    if thread_id:
-        parts.append(str(thread_id))
-    return ":".join(parts)
+    sessions = payload.get("data")
+    if sessions is None:
+        sessions = payload.get("sessions")
+    return sessions or []
+
+
+async def fetch_sessions(
+    http: "aiohttp.ClientSession",
+    base_url: str,
+    token: str,
+    source: str,
+    *,
+    limit: int = 50,
+) -> list[dict]:
+    """List Hermes sessions via `GET /api/sessions` (ORCH-R6B).
+
+    Shared by the connector's per-turn resolve and the console session
+    picker. Raises `SessionLookupError` on a non-2xx status; transport
+    errors propagate as `aiohttp.ClientError` for the caller to handle.
+    """
+    url = sessions_url(base_url.rstrip("/"), source, limit=limit)
+    async with http.get(url, headers={"Authorization": f"Bearer {token}"}) as resp:
+        if resp.status >= 400:
+            raise SessionLookupError(f"HTTP {resp.status}")
+        payload = await resp.json()
+    return parse_sessions(payload)
 
 
 def _active_session_id(session: dict) -> str | None:
+    """The session `id` as a string if the session is live (no `ended_at`),
+    else None."""
     if session.get("ended_at"):
         return None
-    sid = session.get("id") or session.get("session_id")
+    sid = session.get("id")
     return str(sid) if sid is not None else None
 
 
-def find_session_id_by_chat_id(
-    sessions: list[dict],
-    *,
-    platform: str,
-    chat_id: str,
-    thread_id: str | None = None,
-    chat_type: str = "group",
-) -> str | None:
-    """Return the first active session id for a Telegram group/topic chat.
+def find_session_id_by_id(sessions: list[dict], target_id: str) -> str | None:
+    """Return `target_id` if it names a live session in the list, else None.
 
-    Prefer Hermes' gateway `session_key` when the API exposes it. Also accept
-    `origin.chat_id` / `origin.thread_id` (or equivalent top-level fields) so
-    the matcher works with either future API shape. `user_id` is intentionally
-    ignored here: in Telegram groups it is the sender id, not the group id.
+    The session `id` is the stable identifier the operator picked from the
+    console dropdown; this confirms it is still present and not ended.
     """
-    target_session_key = gateway_session_key(
-        platform=platform,
-        chat_type=chat_type,
-        chat_id=chat_id,
-        thread_id=thread_id,
-    )
+    for s in sessions:
+        if str(s.get("id")) == str(target_id):
+            return _active_session_id(s)
+    return None
+
+
+def find_session_id_by_title(sessions: list[dict], target_title: str) -> str | None:
+    """Return the id of the most-recently-active live session whose `title`
+    matches `target_title`, else None.
+
+    Fallback used when the persisted session `id` is gone (Hermes rotated it,
+    e.g. a new conversation): the human-readable title is the stable handle on
+    "the same chat", and `last_active` disambiguates if several share a title.
+    """
+    matches = [
+        s for s in sessions
+        if str(s.get("title")) == str(target_title) and _active_session_id(s)
+    ]
+    if not matches:
+        return None
+    best = max(matches, key=lambda s: str(s.get("last_active") or ""))
+    return _active_session_id(best)
+
+
+def session_options(sessions: list[dict]) -> list[dict]:
+    """Dropdown options for the console session picker (ORCH-R6B).
+
+    One entry per *live* session: `id` (the value persisted as
+    `hermes_session_id`), `title` (persisted alongside as
+    `hermes_session_title` for the rotation fallback), and a human-readable
+    `label` falling back to preview/user_id/id when the title is blank.
+    """
+    out: list[dict] = []
     for s in sessions:
         sid = _active_session_id(s)
         if sid is None:
             continue
-        if str(s.get("session_key")) == target_session_key:
-            return sid
-        raw_origin = s.get("origin")
-        origin: dict = raw_origin if isinstance(raw_origin, dict) else {}
-        candidate_chat_id = origin.get("chat_id") or s.get("chat_id")
-        candidate_thread_id = origin.get("thread_id") or s.get("thread_id")
-        candidate_chat_type = origin.get("chat_type") or s.get("chat_type") or chat_type
-        if str(candidate_chat_id) != str(chat_id):
-            continue
-        if str(candidate_chat_type) != str(chat_type):
-            continue
-        if thread_id is not None and str(candidate_thread_id) != str(thread_id):
-            continue
-        return sid
-    return None
-
-
-def find_session_id_by_user_id(sessions: list[dict], target_user_id: str) -> str | None:
-    """Return the id of the first *active* session whose `user_id`
-    matches `target_user_id`, else None (ORCH-R6B).
-
-    Use this only for private DMs. In Telegram groups, Hermes stores
-    `user_id` as the sender/participant id, not the group chat id, so group
-    targeting must use `find_session_id_by_chat_id` instead. Comparison is
-    string-based so int/str mismatches never silently fail.
-    """
-    for s in sessions:
-        if str(s.get("user_id")) == str(target_user_id):
-            sid = _active_session_id(s)
-            if sid is not None:
-                return sid
-    return None
+        title = s.get("title")
+        label = title or s.get("preview") or s.get("user_id") or sid
+        out.append(
+            {
+                "id": sid,
+                "title": title,
+                "label": str(label),
+                "user_id": s.get("user_id"),
+                "last_active": s.get("last_active"),
+            }
+        )
+    return out
 
 
 def summarize_sessions(sessions: list[dict]) -> list[dict]:
     """Compact identifying fields of each returned session, for diagnostics
     when a target match fails (ORCH-R6B).
 
-    The exact `/api/sessions` shape varies by Hermes version, and the
-    matchers rely on `session_key` / `origin` / `user_id`. When nothing
-    matches, logging this summary reveals the real field names and values so
-    the target config (or the matcher) can be corrected — without dumping
-    full, possibly large, session payloads.
+    When neither the persisted id nor title matches, logging this summary
+    reveals what `/api/sessions` actually returned — without dumping full,
+    possibly large, session payloads.
     """
-    out: list[dict] = []
-    for s in sessions:
-        raw_origin = s.get("origin")
-        origin: dict = raw_origin if isinstance(raw_origin, dict) else {}
-        out.append(
-            {
-                "id": s.get("id") or s.get("session_id"),
-                "session_key": s.get("session_key"),
-                "user_id": s.get("user_id"),
-                "chat_id": origin.get("chat_id") or s.get("chat_id"),
-                "thread_id": origin.get("thread_id") or s.get("thread_id"),
-                "ended_at": s.get("ended_at"),
-            }
-        )
-    return out
+    return [
+        {
+            "id": s.get("id"),
+            "title": s.get("title"),
+            "user_id": s.get("user_id"),
+            "last_active": s.get("last_active"),
+            "ended_at": s.get("ended_at"),
+        }
+        for s in sessions
+    ]
 
 
 def build_headers(
@@ -152,10 +167,10 @@ def build_headers(
     `x-hermes-session-key` scopes the agent's *memory* (a stable
     per-channel identifier the deployment binds to a memory scope).
     `x-hermes-session-id`, when a live session was resolved
-    (`find_session_id_by_chat_id` for groups or `find_session_id_by_user_id`
-    for DMs), injects the turn into that specific agent session so voice and
-    Telegram share the same live conversation. No `x-openclaw-*` headers are
-    sent; `message_channel` is ignored by the Hermes Gateway.
+    (`find_session_id_by_id`, falling back to `find_session_id_by_title`),
+    injects the turn into that specific agent session so voice and Telegram
+    share the same live conversation. No `x-openclaw-*` headers are sent;
+    `message_channel` is ignored by the Hermes Gateway.
     """
     headers = {
         "Authorization": f"Bearer {token}",

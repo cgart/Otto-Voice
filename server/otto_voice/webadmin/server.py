@@ -43,6 +43,11 @@ TestTurnHandler = Callable[[str, "str | None"], Awaitable[dict]]
 MicStartHandler = Callable[[bool], Awaitable[bool]]
 MicFrameHandler = Callable[[bytes], Awaitable[None]]
 MicStopHandler = Callable[[], Awaitable[None]]
+# Hermes session picker: list live sessions on the configured Hermes
+# gateway. Returns {"ok": True, "sessions": [{id,title,label,…}]} or
+# {"ok": False, "detail": "…"}. Wired by main (which owns the
+# orchestration layer) so webadmin stays core-only (WEB-R1).
+HermesSessionsHandler = Callable[[], Awaitable[dict]]
 
 
 class WebAdminServer:
@@ -62,6 +67,7 @@ class WebAdminServer:
         on_mic_start: MicStartHandler | None = None,
         on_mic_frame: MicFrameHandler | None = None,
         on_mic_stop: MicStopHandler | None = None,
+        on_hermes_sessions: HermesSessionsHandler | None = None,
         ssl_context: "ssl.SSLContext | None" = None,
         poll_interval: float = 1.0,
     ) -> None:
@@ -78,6 +84,7 @@ class WebAdminServer:
         self._on_mic_start = on_mic_start
         self._on_mic_frame = on_mic_frame
         self._on_mic_stop = on_mic_stop
+        self._on_hermes_sessions = on_hermes_sessions
         self._ssl_context = ssl_context
         self._poll_interval = poll_interval
         self._app = self._build_app()
@@ -93,6 +100,7 @@ class WebAdminServer:
         r.add_get("/api/subsystems", self._get_subsystems)
         r.add_get("/api/parameters", self._get_parameters)
         r.add_get("/api/config", self._get_config)
+        r.add_get("/api/hermes/sessions", self._get_hermes_sessions)
         r.add_get("/api/secret", self._get_secret)
         r.add_post("/api/config", self._set_config)
         r.add_get("/api/logs", self._get_logs)
@@ -178,6 +186,32 @@ class WebAdminServer:
         if cfg is None:
             return web.json_response({"config": None, "configured": False})
         return web.json_response({"config": redact(cfg.model_dump()), "configured": True})
+
+    async def _get_hermes_sessions(self, _: web.Request) -> web.Response:
+        """Live Hermes session list for the console picker (ORCH-R6B).
+
+        Returns dropdown options (`id` + human-readable `label`/`title`)
+        plus the currently-`selected` id. Only valid when the Hermes
+        provider is selected. The actual gateway call is delegated to the
+        wired handler so this module stays core-only (WEB-R1).
+        """
+        cfg = self._config_store.config or self._config_store.load()
+        if cfg is None:
+            return self._bad("server not yet configured", code="UNCONFIGURED", status=409)
+        if cfg.gateway.gateway_provider != "hermes":
+            return self._bad("hermes provider not selected", code="NOT_HERMES")
+        if self._on_hermes_sessions is None:
+            return self._bad("session lookup not wired", code="UNSUPPORTED")
+        result = await self._on_hermes_sessions()
+        if not result.get("ok"):
+            return self._bad(
+                result.get("detail", "session lookup failed"),
+                code="HERMES_UNREACHABLE",
+                status=502,
+            )
+        return web.json_response(
+            {"sessions": result.get("sessions", []), "selected": cfg.gateway.hermes_session_id}
+        )
 
     async def _get_secret(self, request: web.Request) -> web.Response:
         """Reveal a single secret leaf for the console's eye toggle.

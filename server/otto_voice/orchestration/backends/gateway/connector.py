@@ -124,9 +124,8 @@ class GatewayHttpConnector:
         conversation_enabled: bool = True,
         gateway_provider: str = "openclaw",
         timeout_ms: int = 12000,
-        hermes_target_chat_id: str | None = None,
-        hermes_target_thread_id: str | None = None,
-        hermes_target_user_id: str | None = None,
+        hermes_session_id: str | None = None,
+        hermes_session_title: str | None = None,
         hermes_session_source: str = "telegram",
     ) -> None:
         self._base_url = base_url.rstrip("/")
@@ -137,9 +136,8 @@ class GatewayHttpConnector:
         self._conversation_enabled = conversation_enabled
         self._gateway_provider = gateway_provider
         self._timeout_ms = timeout_ms
-        self._hermes_target_chat_id = hermes_target_chat_id
-        self._hermes_target_thread_id = hermes_target_thread_id
-        self._hermes_target_user_id = hermes_target_user_id
+        self._hermes_session_id = hermes_session_id
+        self._hermes_session_title = hermes_session_title
         self._hermes_session_source = hermes_session_source
 
     @property
@@ -226,66 +224,52 @@ class GatewayHttpConnector:
             raise GatewayError("TRANSPORT", str(e)) from e
 
     async def _resolve_hermes_session_id(self, session: aiohttp.ClientSession) -> str | None:
-        """Resolve the live Hermes session id for the configured target
-        Telegram chat/DM (ORCH-R6B).
+        """Resolve the live Hermes session id for the operator-picked
+        session (ORCH-R6B).
 
         Hermes' `x-hermes-session-key` only scopes *memory*; injecting a
-        turn into the live agent session needs the rotating session id.
-        This lists active sessions and matches client-side. For Telegram
-        groups/topics, match by the Hermes gateway session key derived
-        from chat id + optional thread id; for private DMs, match by
-        `user_id`. Returns None — and the turn proceeds without session
-        injection (memory-only) — when no target is configured, the
-        lookup fails, or no active session matches.
+        turn into the live agent session needs the session `id`. The
+        operator picks a session in the console dropdown, which persists its
+        `id` (`hermes_session_id`) and `title` (`hermes_session_title`).
+        This lists current sessions and matches: the persisted `id` if it is
+        still live, else the most-recently-active session with the same
+        `title` (Hermes may rotate the id for a new conversation of the same
+        chat). Returns None — the turn proceeds without session injection
+        (memory-only) — when nothing is picked, the lookup fails, or no live
+        session matches.
         """
         from . import hermes as hermes_provider
 
-        if not self._hermes_target_chat_id and not self._hermes_target_user_id:
+        if not self._hermes_session_id and not self._hermes_session_title:
             return None
-        url = hermes_provider.sessions_url(self._base_url, self._hermes_session_source)
         try:
-            async with session.get(
-                url, headers={"Authorization": f"Bearer {self._token}"}
-            ) as resp:
-                if resp.status >= 400:
-                    log.warning("hermes: sessions lookup HTTP %s", resp.status)
-                    return None
-                payload = await resp.json()
-        except aiohttp.ClientError as e:
+            sessions = await hermes_provider.fetch_sessions(
+                session, self._base_url, self._token, self._hermes_session_source
+            )
+        except (aiohttp.ClientError, hermes_provider.SessionLookupError) as e:
             log.warning("hermes: sessions lookup failed: %s", e)
             return None
 
-        sessions = payload.get("sessions") or payload.get("data") or []
-        if self._hermes_target_chat_id:
-            session_id = hermes_provider.find_session_id_by_chat_id(
-                sessions,
-                platform=self._hermes_session_source,
-                chat_id=self._hermes_target_chat_id,
-                thread_id=self._hermes_target_thread_id,
+        session_id = None
+        if self._hermes_session_id:
+            session_id = hermes_provider.find_session_id_by_id(
+                sessions, self._hermes_session_id
             )
-            target_label = f"chat_id={self._hermes_target_chat_id}"
-            if self._hermes_target_thread_id:
-                target_label += f" thread_id={self._hermes_target_thread_id}"
-        else:
-            session_id = hermes_provider.find_session_id_by_user_id(
-                sessions, self._hermes_target_user_id or ""
+        if session_id is None and self._hermes_session_title:
+            session_id = hermes_provider.find_session_id_by_title(
+                sessions, self._hermes_session_title
             )
-            target_label = f"user_id={self._hermes_target_user_id}"
         if session_id is None:
             # Surface what the API actually returned so a failed match
-            # reveals the real session shape (key format / origin fields)
-            # instead of silently degrading on a wrong assumption.
+            # reveals the real session shape instead of silently degrading.
             log.warning(
-                "hermes: no active session for %s; available=%s",
-                target_label,
+                "hermes: no live session for id=%s title=%s; available=%s",
+                self._hermes_session_id,
+                self._hermes_session_title,
                 hermes_provider.summarize_sessions(sessions),
             )
         else:
-            log.info(
-                "hermes: injecting into session id=%s (%s)",
-                session_id,
-                target_label,
-            )
+            log.info("hermes: injecting into session id=%s", session_id)
         return session_id
 
     def _parse_response(self, payload: dict) -> GatewayReply:
