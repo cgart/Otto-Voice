@@ -97,23 +97,13 @@ def find_session_id_by_chat_id(
     return None
 
 
-def find_session_id_by_gateway_key(sessions: list[dict], target_session_key: str) -> str | None:
-    """Return the first active session id whose gateway `session_key` matches."""
-    for s in sessions:
-        if str(s.get("session_key")) == str(target_session_key):
-            sid = _active_session_id(s)
-            if sid is not None:
-                return sid
-    return None
-
-
 def find_session_id_by_user_id(sessions: list[dict], target_user_id: str) -> str | None:
     """Return the id of the first *active* session whose `user_id`
     matches `target_user_id`, else None (ORCH-R6B).
 
     Use this only for private DMs. In Telegram groups, Hermes stores
     `user_id` as the sender/participant id, not the group chat id, so group
-    targeting must use `find_session_id_by_gateway_key` instead. Comparison is
+    targeting must use `find_session_id_by_chat_id` instead. Comparison is
     string-based so int/str mismatches never silently fail.
     """
     for s in sessions:
@@ -122,11 +112,6 @@ def find_session_id_by_user_id(sessions: list[dict], target_user_id: str) -> str
             if sid is not None:
                 return sid
     return None
-
-
-# Backwards-compatible alias used by older tests/imports. The semantics are
-# explicitly DM/user-id based; group chat lookup must use the gateway key.
-find_session_id = find_session_id_by_user_id
 
 
 def build_headers(
@@ -140,10 +125,10 @@ def build_headers(
     `x-hermes-session-key` scopes the agent's *memory* (a stable
     per-channel identifier the deployment binds to a memory scope).
     `x-hermes-session-id`, when a live session was resolved
-    (`find_session_id_by_gateway_key` or `find_session_id_by_user_id`),
-    injects the turn into that specific agent session so voice and Telegram
-    share the same live conversation. No `x-openclaw-*` headers are sent;
-    `message_channel` is ignored by the Hermes Gateway.
+    (`find_session_id_by_chat_id` for groups or `find_session_id_by_user_id`
+    for DMs), injects the turn into that specific agent session so voice and
+    Telegram share the same live conversation. No `x-openclaw-*` headers are
+    sent; `message_channel` is ignored by the Hermes Gateway.
     """
     headers = {
         "Authorization": f"Bearer {token}",

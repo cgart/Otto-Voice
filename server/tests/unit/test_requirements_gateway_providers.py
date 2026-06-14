@@ -745,21 +745,6 @@ def test_hermes_find_session_id_by_chat_id_without_thread_matches_origin():
     )
 
 
-def test_hermes_find_session_id_by_gateway_key():
-    """@req ORCH-R6B: the gateway-key helper returns the first active match
-    and skips ended sessions / non-matches."""
-    sessions = [
-        {"session_key": "other", "id": "A", "ended_at": None},                       # key mismatch
-        {"session_key": "agent:main:telegram:group:-100:1", "id": "ended", "ended_at": "x"},  # match but ended
-        {"session_key": "agent:main:telegram:group:-100:1", "id": "B", "ended_at": None},     # active match
-    ]
-    assert (
-        hermes.find_session_id_by_gateway_key(sessions, "agent:main:telegram:group:-100:1")
-        == "B"
-    )
-    assert hermes.find_session_id_by_gateway_key([], "agent:main:telegram:group:-100:1") is None
-
-
 @pytest.mark.asyncio
 async def test_hermes_injects_group_session_id_without_thread(gateway_capture):
     """@req ORCH-R6B: a non-topic group target (chat id, no thread id) still
