@@ -62,24 +62,27 @@ Two pieces are needed and they are **different**:
 
 ### Session lookup (`x-hermes-session-id`)
 
-When `gateway.hermes_target_user_id` is set, before each chat
-completion the connector resolves the live session id:
+When a Hermes target is configured, before each chat completion the
+connector resolves the live session id:
 
 ```
 GET {base_url}/api/sessions?source={hermes_session_source}&limit=20
-Authorization: Bearer {gateway_token}
+Authorization: Bearer ***
 ```
 
-Response: `{"sessions": [ {"id": "...", "user_id": "<telegram chat id>",
-"ended_at": null | "...", …}, … ]}`. The endpoint has no `user_id`
-filter, so the connector matches **client-side**: the first session
-whose `user_id == hermes_target_user_id` and `ended_at` is null; its
-`id` is sent as `x-hermes-session-id` on the chat completion.
+Response envelopes differ by Hermes surface (`{"data": [...]}` on the
+OpenAI-compatible API server, `{"sessions": [...]}` on some dashboard
+surfaces), so the connector accepts both. For group chats/topics, the
+connector matches by Hermes gateway session key/origin, not by
+`user_id`: Telegram group sessions store `user_id` as the human sender,
+not the group chat id.
 
-- `gateway.hermes_target_user_id` — the Telegram chat id to inject
-  into (e.g. `-1001234567890` for a group, `123456789` for a DM).
-  When unset, no lookup happens and no `x-hermes-session-id` is sent
-  (memory-only — the legacy behaviour).
+- `gateway.hermes_target_chat_id` — Telegram group/channel chat id to
+  inject into, e.g. `-1001234567890`.
+- `gateway.hermes_target_thread_id` — optional Telegram forum topic id,
+  e.g. `1` for the General topic; omitted for non-topic chats.
+- `gateway.hermes_target_user_id` — private DM sender/user id only,
+  e.g. `123456789`. Do **not** use this for groups.
 - `gateway.hermes_session_source` — the `source` filter (default
   `telegram`).
 - If the lookup fails (transport error, non-2xx) or no active session

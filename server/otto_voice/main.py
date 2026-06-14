@@ -168,6 +168,8 @@ class App:
             conversation_enabled=cfg.conversation.enabled,
             gateway_provider=cfg.gateway.gateway_provider,
             timeout_ms=cfg.gateway.timeout_ms,
+            hermes_target_chat_id=cfg.gateway.hermes_target_chat_id,
+            hermes_target_thread_id=cfg.gateway.hermes_target_thread_id,
             hermes_target_user_id=cfg.gateway.hermes_target_user_id,
             hermes_session_source=cfg.gateway.hermes_session_source,
         )

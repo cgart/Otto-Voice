@@ -73,10 +73,17 @@ PARAM_META: dict[str, dict[str, Any]] = {
         "Per-call budget (ms) for the agent reply before the turn is aborted with a "
         "gateway timeout. Raise it if the agent's replies (context recall + LLM "
         "generation) routinely take longer.")},
+    "gateway.hermes_target_chat_id": {"provider": "hermes", "help": (
+        "Telegram group/channel chat id to inject voice turns into, e.g. "
+        "-1001234567890 for a supergroup. Use this for group chats/topics; Hermes "
+        "stores sessions.user_id as the sender there, not the group id.")},
+    "gateway.hermes_target_thread_id": {"provider": "hermes", "help": (
+        "Optional Telegram forum topic/thread id inside hermes_target_chat_id, e.g. "
+        "1 for the General topic. Leave empty for a non-topic group/channel.")},
     "gateway.hermes_target_user_id": {"provider": "hermes", "help": (
-        "Telegram chat id (the 'user_id' in GET /api/sessions) to inject voice turns "
-        "into, e.g. -1001234567890. Leave empty for memory-only routing. The live "
-        "session id is looked up per turn and sent as x-hermes-session-id.")},
+        "Telegram sender/user id for PRIVATE DM session injection only, e.g. "
+        "123456789. Do not use this for group chats: in groups Hermes stores "
+        "sessions.user_id as the sender, so use hermes_target_chat_id instead.")},
     "gateway.hermes_session_source": {"provider": "hermes", "help": (
         "Source filter for the Hermes session lookup (GET /api/sessions?source=...). "
         "Default 'telegram'.")},
