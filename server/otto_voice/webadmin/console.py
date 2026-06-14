@@ -354,6 +354,9 @@ function renderParamsForTab(){
   }
 }
 
+// Format a session's last_active timestamp compactly for the dropdown.
+function fmtWhen(v){ const d=new Date(v); return isNaN(d) ? String(v) : d.toLocaleString(); }
+
 // Hermes live-session picker: load sessions from the gateway by name and
 // persist the chosen session's id + title together (no id typing).
 function renderHermesSession(row, p){
@@ -372,12 +375,14 @@ function renderHermesSession(row, p){
     if (r.error){ status.textContent = 'error: '+(r.error.detail||r.error.code); return; }
     titleById = {}; sel.innerHTML = '<option value="">— select a session —</option>';
     for (const s of (r.sessions||[])){
-      const o=document.createElement('option'); o.value=s.id; o.textContent=s.label;
+      const o=document.createElement('option'); o.value=s.id;
+      o.textContent = s.label + (s.last_active ? '  ·  '+fmtWhen(s.last_active) : '');
       if (s.id===r.selected) o.selected=true;
       titleById[s.id] = (s.title!=null ? s.title : s.label);
       sel.appendChild(o);
     }
-    status.textContent = (r.sessions||[]).length+' live session(s)';
+    status.textContent = (r.sessions||[]).length+' live session(s), newest first — these are '
+      + 'Hermes conversations, not Telegram channels (the API exposes no chat id)';
   };
   set.onclick = async ()=>{
     const id = sel.value; if(!id) return;

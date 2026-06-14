@@ -65,8 +65,19 @@ Two pieces are needed and they are **different**:
 
 The operator does not type ids. The Control Web Console offers a
 **session picker** (`GET /api/hermes/sessions`) that lists live sessions
-on the configured Hermes gateway by **`title`** (the human-readable name)
-and persists the chosen session's `id` and `title`:
+on the configured Hermes gateway by **`title`** (the human-readable name),
+most-recently-active first, and persists the chosen session's `id` and
+`title`.
+
+> **Not channels.** Hermes' `/api/sessions` exposes no Telegram chat or
+> channel id (the `_session_response` whitelist has `id`, `source`,
+> `user_id`, `title`, `last_active`, … but no `chat_id`/`thread_id`, and
+> `user_id` is the message *sender*, not the group). So the picker can
+> only list per-conversation **sessions**, not Telegram channels — there
+> is no API field to group sessions by chat. The operator picks the
+> specific conversation voice should join.
+
+The picker persists:
 
 - `gateway.hermes_session_id` — the picked session's `id` (the stable
   handle used for `x-hermes-session-id`).

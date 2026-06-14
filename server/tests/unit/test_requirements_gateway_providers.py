@@ -522,9 +522,20 @@ def test_hermes_session_options_lists_live_sessions_with_label_fallbacks():
         {"ended_at": None},                                                  # no id -> skipped
     ]
     opts = hermes.session_options(sessions)
-    assert [o["id"] for o in opts] == ["A", "B", "C", "D"]
-    assert [o["label"] for o in opts] == ["Familie + AI", "hi there", "999", "D"]
-    assert opts[0]["title"] == "Familie + AI"
+    assert {o["id"] for o in opts} == {"A", "B", "C", "D"}
+    labels = {o["id"]: o["label"] for o in opts}
+    assert labels == {"A": "Familie + AI", "B": "hi there", "C": "999", "D": "D"}
+
+
+def test_hermes_session_options_sorted_most_recent_first():
+    """@req ORCH-R6B: the picker lists live sessions newest-first so the
+    current conversation is at the top (the API exposes no channel id)."""
+    sessions = [
+        {"id": "old", "title": "Old", "ended_at": None, "last_active": "2026-06-14T09:00"},
+        {"id": "new", "title": "New", "ended_at": None, "last_active": "2026-06-14T18:00"},
+        {"id": "mid", "title": "Mid", "ended_at": None, "last_active": "2026-06-14T12:00"},
+    ]
+    assert [o["id"] for o in hermes.session_options(sessions)] == ["new", "mid", "old"]
 
 
 def test_hermes_summarize_sessions():

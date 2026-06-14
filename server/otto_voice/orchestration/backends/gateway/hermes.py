@@ -112,10 +112,16 @@ def find_session_id_by_title(sessions: list[dict], target_title: str) -> str | N
 def session_options(sessions: list[dict]) -> list[dict]:
     """Dropdown options for the console session picker (ORCH-R6B).
 
-    One entry per *live* session: `id` (the value persisted as
+    One entry per *live* session, most-recently-active first (so the
+    current conversation is at the top): `id` (the value persisted as
     `hermes_session_id`), `title` (persisted alongside as
-    `hermes_session_title` for the rotation fallback), and a human-readable
-    `label` falling back to preview/user_id/id when the title is blank.
+    `hermes_session_title` for the rotation fallback), a human-readable
+    `label` falling back to preview/user_id/id when the title is blank,
+    and `user_id` + `last_active` for disambiguation.
+
+    Note: Hermes' `/api/sessions` exposes no Telegram chat/channel id, so
+    these are per-conversation *sessions*, not channels — the API gives no
+    way to group them by chat.
     """
     out: list[dict] = []
     for s in sessions:
@@ -133,6 +139,7 @@ def session_options(sessions: list[dict]) -> list[dict]:
                 "last_active": s.get("last_active"),
             }
         )
+    out.sort(key=lambda o: str(o["last_active"] or ""), reverse=True)
     return out
 
 
