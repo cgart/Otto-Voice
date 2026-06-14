@@ -45,27 +45,51 @@ class FakePlayer:
 
 
 class ChromecastPlayer:
-    def __init__(self) -> None:
+    def __init__(self, discover_timeout: float = 5.0) -> None:
         self._cached: list[str] = []
+        self._discover_timeout = discover_timeout
 
     async def list_devices(self) -> list[str]:
-        names = await asyncio.to_thread(self._discover_names)
+        names = await asyncio.to_thread(self._discover_names, self._discover_timeout)
         self._cached = names
         return names
 
     @staticmethod
-    def _discover_names() -> list[str]:
+    def _discover_names(timeout: float) -> list[str]:
+        """List cast device friendly names via *discovery only*.
+
+        Uses the modern `CastBrowser` (not `get_chromecasts`, which
+        *connects* to every device and is deprecated): repeatedly
+        connecting and dropping devices on each 30 s scan left
+        reconnecting socket-worker threads behind that hammered the cast
+        device. CastBrowser only browses mDNS — it never opens a
+        connection.
+        """
         try:
-            import pychromecast  # type: ignore
-        except Exception as e:  # pragma: no cover
+            import zeroconf  # type: ignore
+            from pychromecast.discovery import (  # type: ignore
+                CastBrowser,
+                SimpleCastListener,
+            )
+        except Exception as e:  # pragma: no cover - import guard
             log.warning("pychromecast import failed: %s", e)
             return []
-        casts, browser = pychromecast.get_chromecasts(timeout=5.0)
-        names = [c.name for c in casts]
+        zconf = zeroconf.Zeroconf()
+        browser = CastBrowser(SimpleCastListener(), zconf)
+        browser.start_discovery()
         try:
-            browser.stop_discovery()
-        except Exception:
-            pass
+            time.sleep(timeout)
+            names = [
+                info.friendly_name
+                for info in browser.devices.values()
+                if info.friendly_name
+            ]
+        finally:
+            try:
+                browser.stop_discovery()
+            except Exception:
+                pass
+            zconf.close()
         return names
 
     async def play(
@@ -84,6 +108,8 @@ class ChromecastPlayer:
             import pychromecast  # type: ignore
         except Exception as e:  # pragma: no cover
             return PlaybackResult(False, f"pychromecast missing: {e}")
+        cast = None
+        browser = None
         try:
             casts, browser = pychromecast.get_listed_chromecasts(friendly_names=[name], timeout=5.0)
             if not casts:
@@ -100,10 +126,24 @@ class ChromecastPlayer:
                 time.sleep(0.5)
                 if time.monotonic() - t0 > 60:
                     return PlaybackResult(False, "playback timeout")
-            try:
-                browser.stop_discovery()
-            except Exception:
-                pass
             return PlaybackResult(True)
         except Exception as e:
             return PlaybackResult(False, str(e))
+        finally:
+            # Always tear down the connection + browser so no
+            # reconnecting socket-worker threads are left behind.
+            ChromecastPlayer._cleanup(cast, browser)
+
+    @staticmethod
+    def _cleanup(cast: object | None, browser: object | None) -> None:
+        if cast is not None:
+            try:
+                cast.disconnect(blocking=False)  # type: ignore[attr-defined]
+            except Exception:
+                pass
+        if browser is not None:
+            try:
+                browser.stop_discovery()  # type: ignore[attr-defined]
+            except Exception:
+                pass
+

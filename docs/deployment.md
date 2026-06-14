@@ -43,6 +43,22 @@ Console (8768) exposes per-subsystem logs and live parameter switching;
 like the control API it assumes LAN trust — do not expose it to an
 untrusted network.
 
+### Console HTTPS (for the microphone injection)
+
+The console can stream your browser microphone into the pipeline (the
+"Speak (use mic)" button on the Test message tab). Browsers only allow
+microphone access on a **secure context** — `https://` or
+`http://localhost`. On a plain `http://<LAN-IP>:8768` origin the mic is
+blocked. To use it on the LAN, set `OTTO_WEBADMIN_TLS=1`: the console is
+then served over HTTPS with a self-signed certificate (auto-generated as
+`webadmin-cert.pem` / `webadmin-key.pem` under the `/config` volume, so
+it is stable across restarts). Your browser will show a one-time
+"untrusted certificate" warning — accept it, after which the origin is
+secure and the mic works. To use a CA-issued certificate instead, drop
+your own `webadmin-cert.pem` / `webadmin-key.pem` into `/config`. Without
+TLS you can still use the mic by browsing to `http://localhost:8768`
+(e.g. via an SSH tunnel to the host).
+
 ## Healthcheck
 
 `docker/healthcheck.sh` runs `curl -fsS http://localhost:8766/healthz`.
@@ -97,6 +113,12 @@ If you must use bridge networking:
 
 - File: `/logs/otto-voice.jsonl` (structured JSON).
 - Rotation: 10 × 10 MB (handled by `logging.handlers`).
+- **Container stdout** is capped by the compose `logging:` block
+  (`json-file`, `max-size: 10m`, `max-file: 5` → ≤ 50 MB). Docker's
+  default json-file driver is *unbounded*, so without this a runaway
+  logging burst from a dependency can fill the host disk. If you run the
+  image outside this compose file, pass
+  `--log-opt max-size=10m --log-opt max-file=5` yourself.
 - Levels: `INFO` default; `DEBUG` only when `OTTO_DEBUG=1` is set in
   `.env` and explicitly DOES NOT include raw audio bytes.
 - Live view: the Control Web Console (`http://<host>:8768`) shows the

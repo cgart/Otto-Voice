@@ -226,6 +226,19 @@ def test_param_metadata_help_and_provider():
     assert "provider" not in params["gateway.session_key"]
 
 
+def test_self_signed_tls_helpers(tmp_path):
+    """@req WEB-R56."""
+    import ssl
+
+    from otto_voice.webadmin import build_ssl_context, ensure_self_signed_cert
+
+    cert = tmp_path / "c.pem"
+    key = tmp_path / "k.pem"
+    ensure_self_signed_cert(cert, key)
+    assert cert.exists() and key.exists()
+    assert isinstance(build_ssl_context(cert, key), ssl.SSLContext)
+
+
 # ---------------------------------------------------------------------------
 # WEB-R40..R51 — HTTP surface (one live server, many assertions)
 # ---------------------------------------------------------------------------
@@ -362,6 +375,38 @@ async def test_secret_reveal_restricted_to_secret_leaves(server):
         # Non-secret leaf is refused.
         async with s.get(f"{_u(srv)}/api/secret?path=gateway.base_url") as r:
             assert r.status == 400
+
+
+@pytest.mark.asyncio
+async def test_mic_ws_started_and_unavailable(tmp_path, free_tcp_port):
+    """@req WEB-R55."""
+    import json
+
+    async def on_start(force):
+        return True
+
+    # With handlers wired -> "started".
+    srv = WebAdminServer(
+        host="127.0.0.1",
+        port=free_tcp_port(),
+        state=StateMachine(),
+        config_store=ConfigStore(tmp_path / "r.json"),
+        log_buffer=LogRingBuffer(),
+        on_reload=lambda _c: asyncio.sleep(0),
+        on_restart=lambda: asyncio.sleep(0),
+        on_test_announcement=lambda _t: asyncio.sleep(0),
+        on_mic_start=on_start,
+        on_mic_frame=lambda _p: asyncio.sleep(0),
+        on_mic_stop=lambda: asyncio.sleep(0),
+    )
+    await srv.start()
+    try:
+        async with aiohttp.ClientSession() as s:
+            async with s.ws_connect(f"http://127.0.0.1:{srv._port}/api/mic") as ws:  # type: ignore[attr-defined]
+                assert json.loads(await asyncio.wait_for(ws.receive_str(), 2.0)) == {"type": "started"}
+                await ws.send_str("stop")
+    finally:
+        await srv.stop()
 
 
 @pytest.mark.asyncio

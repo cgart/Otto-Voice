@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import ssl
 from typing import Any, Awaitable, Callable
 
 from aiohttp import web
@@ -37,6 +38,11 @@ ReloadHandler = Callable[[RuntimeConfig], Awaitable[None]]
 RestartHandler = Callable[[], Awaitable[None]]
 TestAnnouncementHandler = Callable[[str], Awaitable[None]]
 TestTurnHandler = Callable[[str, "str | None"], Awaitable[dict]]
+# Console microphone injection: start a capture (returns False when the
+# server is busy/not idle), feed PCM16 frames, and stop (force-seal).
+MicStartHandler = Callable[[bool], Awaitable[bool]]
+MicFrameHandler = Callable[[bytes], Awaitable[None]]
+MicStopHandler = Callable[[], Awaitable[None]]
 
 
 class WebAdminServer:
@@ -53,6 +59,10 @@ class WebAdminServer:
         on_test_announcement: TestAnnouncementHandler,
         on_test_turn: TestTurnHandler | None = None,
         extra_status: Callable[[], dict[str, Any]] | None = None,
+        on_mic_start: MicStartHandler | None = None,
+        on_mic_frame: MicFrameHandler | None = None,
+        on_mic_stop: MicStopHandler | None = None,
+        ssl_context: "ssl.SSLContext | None" = None,
         poll_interval: float = 1.0,
     ) -> None:
         self._host = host
@@ -65,6 +75,10 @@ class WebAdminServer:
         self._on_test = on_test_announcement
         self._on_test_turn = on_test_turn
         self._extra_status = extra_status
+        self._on_mic_start = on_mic_start
+        self._on_mic_frame = on_mic_frame
+        self._on_mic_stop = on_mic_stop
+        self._ssl_context = ssl_context
         self._poll_interval = poll_interval
         self._app = self._build_app()
         self._runner: web.AppRunner | None = None
@@ -92,14 +106,18 @@ class WebAdminServer:
         r.add_post("/api/control/restart", self._ctl_restart)
         r.add_post("/api/control/reload", self._ctl_reload)
         r.add_get("/api/ws", self._ws)
+        r.add_get("/api/mic", self._ws_mic)
         return app
 
     async def start(self) -> None:
         self._runner = web.AppRunner(self._app)
         await self._runner.setup()
-        self._site = web.TCPSite(self._runner, self._host, self._port)
+        self._site = web.TCPSite(
+            self._runner, self._host, self._port, ssl_context=self._ssl_context
+        )
         await self._site.start()
-        log.info("control web console on http://%s:%d", self._host, self._port)
+        scheme = "https" if self._ssl_context is not None else "http"
+        log.info("control web console on %s://%s:%d", scheme, self._host, self._port)
 
     async def stop(self) -> None:
         if self._runner:
@@ -343,6 +361,39 @@ class WebAdminServer:
                 ok = await self._send(ws, {"type": "logs", "payload": entries})
             if ok:
                 ok = await self._send(ws, {"type": "state", "payload": self._state_payload()})
+        return ws
+
+    async def _ws_mic(self, request: web.Request) -> web.WebSocketResponse:
+        """Stream browser-microphone PCM16 frames into the pipeline.
+
+        On connect, asks the orchestrator to open a capture (as if a wake
+        word had just fired). Each binary frame is forwarded as audio; a
+        text `"stop"` message (or the socket closing) force-seals the
+        capture so the turn runs (capture → understanding → agent → TTS →
+        cast). The whole pipeline is exercised except wake-word detection.
+        """
+        ws = web.WebSocketResponse(heartbeat=20.0)
+        await ws.prepare(request)
+        if self._on_mic_start is None or self._on_mic_frame is None or self._on_mic_stop is None:
+            await ws.send_json({"type": "error", "detail": "mic injection not available"})
+            await ws.close()
+            return ws
+        # `force=1` runs the turn even on non-directed/unintelligible
+        # speech (console mic "reply even if not addressed to Otto").
+        force = request.query.get("force") == "1"
+        if not await self._on_mic_start(force):
+            await ws.send_json({"type": "error", "detail": "busy"})
+            await ws.close()
+            return ws
+        await ws.send_json({"type": "started"})
+        try:
+            async for msg in ws:
+                if msg.type == web.WSMsgType.BINARY:
+                    await self._on_mic_frame(msg.data)
+                elif msg.type == web.WSMsgType.TEXT and msg.data == "stop":
+                    break
+        finally:
+            await self._on_mic_stop()
         return ws
 
     @staticmethod

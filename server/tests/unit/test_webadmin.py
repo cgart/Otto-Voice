@@ -530,6 +530,36 @@ async def test_ws_streams_state_and_logs(web):
 
 
 @pytest.mark.asyncio
+async def test_serves_over_https_with_ssl_context(tmp_path, free_tcp_port):
+    """When given an SSL context the console serves over HTTPS (needed so
+    the browser treats it as a secure context for the mic)."""
+    from otto_voice.webadmin.tls import build_ssl_context, ensure_self_signed_cert
+
+    cert = tmp_path / "c.pem"
+    key = tmp_path / "k.pem"
+    ensure_self_signed_cert(cert, key)
+    server = WebAdminServer(
+        host="127.0.0.1",
+        port=free_tcp_port(),
+        state=StateMachine(),
+        config_store=ConfigStore(tmp_path / "r.json"),
+        log_buffer=LogRingBuffer(),
+        on_reload=lambda _c: asyncio.sleep(0),
+        on_restart=lambda: asyncio.sleep(0),
+        on_test_announcement=lambda _t: asyncio.sleep(0),
+        ssl_context=build_ssl_context(cert, key),
+    )
+    await server.start()
+    try:
+        async with aiohttp.ClientSession() as s:
+            # ssl=False skips verification of the self-signed cert.
+            async with s.get(f"https://127.0.0.1:{server._port}/api/health", ssl=False) as r:  # type: ignore[attr-defined]
+                assert (await r.json()) == {"status": "ok"}
+    finally:
+        await server.stop()
+
+
+@pytest.mark.asyncio
 async def test_stop_without_start_is_noop(free_tcp_port):
     server = WebAdminServer(
         host="127.0.0.1",
@@ -542,6 +572,113 @@ async def test_stop_without_start_is_noop(free_tcp_port):
         on_test_announcement=lambda _t: asyncio.sleep(0),
     )
     await server.stop()  # no runner -> short-circuit
+
+
+# -------------------- microphone injection websocket ------------------------
+
+
+def _mic_server(free_tcp_port, *, start_ok=True):
+    """Build a WebAdminServer wired with recording mic callbacks."""
+    rec = {"start": 0, "stop": 0, "frames": [], "force": None}
+
+    async def on_start(force):
+        rec["start"] += 1
+        rec["force"] = force
+        return start_ok
+
+    async def on_frame(pcm):
+        rec["frames"].append(pcm)
+
+    async def on_stop():
+        rec["stop"] += 1
+
+    server = WebAdminServer(
+        host="127.0.0.1",
+        port=free_tcp_port(),
+        state=StateMachine(),
+        config_store=ConfigStore(Path("/tmp/_mic_unused.json")),
+        log_buffer=LogRingBuffer(),
+        on_reload=lambda _c: asyncio.sleep(0),
+        on_restart=lambda: asyncio.sleep(0),
+        on_test_announcement=lambda _t: asyncio.sleep(0),
+        on_mic_start=on_start,
+        on_mic_frame=on_frame,
+        on_mic_stop=on_stop,
+    )
+    return server, rec
+
+
+@pytest.mark.asyncio
+async def test_mic_ws_streams_frames_and_stops(free_tcp_port):
+    server, rec = _mic_server(free_tcp_port)
+    await server.start()
+    try:
+        async with aiohttp.ClientSession() as s:
+            async with s.ws_connect(f"ws://127.0.0.1:{server._port}/api/mic") as ws:  # type: ignore[attr-defined]
+                assert json.loads(await asyncio.wait_for(ws.receive_str(), 2.0)) == {"type": "started"}
+                await ws.send_bytes(b"\x01\x02\x03\x04")
+                await ws.send_str("noise")  # non-stop text is ignored
+                await ws.send_str("stop")
+                await asyncio.wait_for(ws.receive(), 2.0)  # server closes after stop
+    finally:
+        await server.stop()
+    assert rec["start"] == 1 and rec["stop"] == 1
+    assert rec["frames"] == [b"\x01\x02\x03\x04"]
+    assert rec["force"] is False  # no ?force -> not forced
+
+
+@pytest.mark.asyncio
+async def test_mic_ws_force_query_param(free_tcp_port):
+    server, rec = _mic_server(free_tcp_port)
+    await server.start()
+    try:
+        async with aiohttp.ClientSession() as s:
+            async with s.ws_connect(f"ws://127.0.0.1:{server._port}/api/mic?force=1") as ws:  # type: ignore[attr-defined]
+                await asyncio.wait_for(ws.receive_str(), 2.0)
+                await ws.send_str("stop")
+                await asyncio.wait_for(ws.receive(), 2.0)
+    finally:
+        await server.stop()
+    assert rec["force"] is True
+
+
+@pytest.mark.asyncio
+async def test_mic_ws_stop_on_disconnect(free_tcp_port):
+    server, rec = _mic_server(free_tcp_port)
+    await server.start()
+    try:
+        async with aiohttp.ClientSession() as s:
+            ws = await s.ws_connect(f"ws://127.0.0.1:{server._port}/api/mic")  # type: ignore[attr-defined]
+            await asyncio.wait_for(ws.receive_str(), 2.0)
+            await ws.send_bytes(b"\x00\x00")
+            await ws.close()  # disconnect without "stop"
+            await asyncio.sleep(0.05)
+    finally:
+        await server.stop()
+    assert rec["stop"] == 1 and rec["frames"] == [b"\x00\x00"]
+
+
+@pytest.mark.asyncio
+async def test_mic_ws_busy_when_start_declines(free_tcp_port):
+    server, rec = _mic_server(free_tcp_port, start_ok=False)
+    await server.start()
+    try:
+        async with aiohttp.ClientSession() as s:
+            async with s.ws_connect(f"ws://127.0.0.1:{server._port}/api/mic") as ws:  # type: ignore[attr-defined]
+                msg = json.loads(await asyncio.wait_for(ws.receive_str(), 2.0))
+                assert msg == {"type": "error", "detail": "busy"}
+    finally:
+        await server.stop()
+    assert rec["stop"] == 0  # not started -> not stopped
+
+
+@pytest.mark.asyncio
+async def test_mic_ws_unavailable_without_handlers(web):
+    server, *_ = web  # default fixture wires no mic handlers
+    async with aiohttp.ClientSession() as s:
+        async with s.ws_connect(f"ws://127.0.0.1:{server._port}/api/mic") as ws:  # type: ignore[attr-defined]
+            msg = json.loads(await asyncio.wait_for(ws.receive_str(), 2.0))
+            assert msg["type"] == "error" and "not available" in msg["detail"]
 
 
 # -------------------- websocket branch coverage via fake ws -----------------

@@ -785,3 +785,122 @@ async def test_inject_understanding_recovers_from_unexpected_exception():
         assert signals.idle_resets >= 1
     finally:
         await media.stop()
+
+
+# --------------------------------------------------------------------------
+# Console microphone injection: start_capture + end_capture
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_start_then_end_capture_runs_turn():
+    """Streaming mic frames into an injected capture and forcing it to
+    end runs the full capture → AU → gateway → TTS → playback turn."""
+    cfg = _make_config()
+    sm = _idle_sm(cfg)
+    oc = FakeOpenClaw(reply="ok")
+    media = MediaServer(MediaConfig(port=0))
+    await media.start()
+    try:
+        orch = _make_inject_orch(sm, cfg, gateway=oc, media=media)
+        assert await orch.start_capture("console-mic") is True
+        assert sm.state == RuntimeState.CAPTURING
+        for _ in range(3):
+            await orch.on_audio_frame("console-mic", _tone(100))
+        assert await orch.end_capture("console-mic") is True
+        await orch._turn_task  # type: ignore[attr-defined]
+        for _ in range(60):
+            if sm.state == RuntimeState.IDLE:
+                break
+            await asyncio.sleep(0.01)
+        assert sm.state == RuntimeState.IDLE
+        assert oc.events  # AU + gateway ran on the streamed audio
+    finally:
+        await media.stop()
+
+
+@pytest.mark.asyncio
+async def test_end_capture_without_active_capture_returns_false():
+    cfg = _make_config()
+    sm = _idle_sm(cfg)
+    media = MediaServer(MediaConfig(port=0))
+    await media.start()
+    try:
+        orch = _make_inject_orch(sm, cfg, gateway=FakeOpenClaw(), media=media)
+        assert await orch.end_capture("console-mic") is False
+    finally:
+        await media.stop()
+
+
+@pytest.mark.asyncio
+async def test_force_capture_replies_even_when_not_directed():
+    """ORCH-R91 force: a forced (console-mic) capture runs the turn even
+    when the AU marks the speech as not directed at the assistant."""
+    cfg = _make_config()
+    sm = _idle_sm(cfg)
+    au = _au_directed("test test 1 2 3")
+    au.is_directed_at_assistant = False  # would normally drop the turn
+    oc = FakeOpenClaw(reply="hi")
+    media = MediaServer(MediaConfig(port=0))
+    await media.start()
+    try:
+        orch = Orchestrator(
+            state=sm,
+            config=cfg,
+            wake_engine_factory=lambda s: FakeWakeEngine(satellite_id=s),
+            au_backend=FakeAU(au),
+            gateway=oc,
+            tts=FakeTts(),
+            media=media,
+            player=FakePlayer(devices=["Living Room speaker"]),
+        )
+        assert await orch.start_capture("console-mic", force=True) is True
+        for _ in range(3):
+            await orch.on_audio_frame("console-mic", _tone(100))
+        assert await orch.end_capture("console-mic") is True
+        await orch._turn_task  # type: ignore[attr-defined]
+        for _ in range(60):
+            if sm.state == RuntimeState.IDLE:
+                break
+            await asyncio.sleep(0.01)
+        assert sm.state == RuntimeState.IDLE
+        assert oc.events  # forced through despite is_directed_at_assistant=False
+    finally:
+        await media.stop()
+
+
+@pytest.mark.asyncio
+async def test_drop_satellite_clears_stale_prebuffer_between_sessions():
+    """Regression: the console mic streams intermittently, so its ring
+    buffer must be dropped between sessions — otherwise the next
+    capture's pre-roll carries the stale tail of the previous utterance.
+    """
+    cfg = _make_config()
+    sm = _idle_sm(cfg)
+    media = MediaServer(MediaConfig(port=0))
+    await media.start()
+    try:
+        orch = _make_inject_orch(sm, cfg, gateway=FakeOpenClaw(), media=media)
+        # First session streams audio into the ring.
+        assert await orch.start_capture("console-mic") is True
+        for _ in range(3):
+            await orch.on_audio_frame("console-mic", _tone(100))
+        ring = orch._ring["console-mic"]  # type: ignore[attr-defined]
+        assert ring.bytes_written > 0
+        assert await orch.end_capture("console-mic") is True
+        await orch._turn_task  # type: ignore[attr-defined]
+        # The ring still holds that audio after the turn ...
+        assert ring.extract_last(cfg.audio.prebuffer_seconds) != b""
+        # ... but dropping the satellite forgets it, so a fresh
+        # start_capture sees an empty pre-roll.
+        orch.drop_satellite("console-mic")
+        assert "console-mic" not in orch._ring  # type: ignore[attr-defined]
+        for _ in range(60):
+            if sm.state == RuntimeState.IDLE:
+                break
+            await asyncio.sleep(0.01)
+        assert await orch.start_capture("console-mic") is True
+        fresh = orch._ring["console-mic"]  # type: ignore[attr-defined]
+        assert fresh.extract_last(cfg.audio.prebuffer_seconds) == b""
+    finally:
+        await media.stop()

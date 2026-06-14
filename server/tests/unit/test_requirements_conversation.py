@@ -577,8 +577,8 @@ async def test_followup_too_short_calls_finished_not_error():
         orch._capture_satellite = "sat1"  # noqa: SLF001
         orch._capture_is_conversation_followup = True  # noqa: SLF001
 
-        session, was_followup = orch._detach_capture()  # noqa: SLF001
-        await orch._finalize_capture(session, was_followup)  # noqa: SLF001
+        session, was_followup, force = orch._detach_capture()  # noqa: SLF001
+        await orch._finalize_capture(session, was_followup, force)  # noqa: SLF001
 
         assert signals.finished == 1  # notify_turn_finished was called
         assert signals.errors == []   # NOT notify_turn_error

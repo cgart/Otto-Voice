@@ -523,6 +523,26 @@ PE device. It is *optional* and activated by `OTTO_ESPHOME_HOST`.
   ends the chain at `IDLE` instead of opening a follow-up capture.
   Unexpected exceptions in the background turn shall be recovered to
   `IDLE` (same `_recover_from_exception` path as a real turn).
+- **ORCH-R91** `Orchestrator.end_capture(satellite_id)` shall
+  force-finalize an in-flight capture for `satellite_id` — sealing the
+  streamed audio and running the turn on its own task, exactly as the
+  frame path does when a capture completes naturally — and return
+  `False` when there is no matching active capture in `CAPTURING`. It is
+  the companion to `start_capture` (which opens a capture without
+  wake-word detection) used by the Control Web Console microphone
+  injection: `start_capture("console-mic", force=…)`, stream PCM16
+  frames via `on_audio_frame`, then `end_capture("console-mic")`. This
+  exercises the whole pipeline (capture, understanding, gateway, TTS,
+  playback) except wake-word detection. `start_capture`'s `force` flag
+  (default `False`) makes the resulting turn skip the directed/
+  intelligible drop, so a test utterance reaches the agent even when the
+  AU marks it `is_directed_at_assistant=false`. The flag rides the
+  capture markers and is reset on detach/fail so it never leaks into a
+  later wake-triggered turn. Because the mic streams only while
+  recording, the console drops the mic satellite's ring buffer between
+  sessions via `Orchestrator.drop_satellite(satellite_id)` (forgets the
+  ring + wake engine) so the next session's pre-roll starts clean
+  instead of replaying the stale tail of the previous utterance.
 
 ### Conversation mode
 

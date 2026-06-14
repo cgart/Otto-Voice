@@ -5,6 +5,7 @@ import asyncio
 import logging
 import os
 import signal
+import ssl
 from pathlib import Path
 
 from .capture.wakeword import OpenWakeWordEngine, WakeWordEngine
@@ -109,6 +110,10 @@ class App:
             on_test_announcement=self._on_test_announcement,
             on_test_turn=self._on_test_turn,
             extra_status=self._extra_status,
+            on_mic_start=self._mic_start,
+            on_mic_frame=self._mic_frame,
+            on_mic_stop=self._mic_stop,
+            ssl_context=self._build_webadmin_ssl(cfg_dir),
         )
 
         async def _frame(sat_id: str, pcm16: bytes) -> None:
@@ -232,6 +237,44 @@ class App:
             except Exception as e:  # CancelledError is BaseException — not caught
                 logging.getLogger(__name__).warning("cast discovery failed: %s", e)
             await asyncio.sleep(self.discover_interval_seconds)
+
+    def _build_webadmin_ssl(self, cfg_dir: Path) -> ssl.SSLContext | None:
+        """Build the console's TLS context when `OTTO_WEBADMIN_TLS=1`.
+
+        Serving over HTTPS makes the browser treat the console as a
+        secure context, which is required for the microphone injection on
+        a LAN IP. A self-signed cert/key is generated under the config
+        dir on first use (drop your own `webadmin-cert.pem` /
+        `webadmin-key.pem` there to use a real certificate instead).
+        """
+        if os.environ.get("OTTO_WEBADMIN_TLS", "0") != "1":
+            return None
+        from .webadmin import build_ssl_context, ensure_self_signed_cert
+
+        cert = cfg_dir / "webadmin-cert.pem"
+        key = cfg_dir / "webadmin-key.pem"
+        ensure_self_signed_cert(cert, key)
+        return build_ssl_context(cert, key)
+
+    # Console microphone injection: stream browser mic audio into the
+    # pipeline as if a wake word had fired ("console-mic" satellite).
+    _MIC_SATELLITE = "console-mic"
+
+    async def _mic_start(self, force: bool = False) -> bool:
+        if self._orch is None:
+            return False
+        return await self._orch.start_capture(self._MIC_SATELLITE, force=force)
+
+    async def _mic_frame(self, pcm16: bytes) -> None:
+        if self._orch is not None:
+            await self._orch.on_audio_frame(self._MIC_SATELLITE, pcm16)
+
+    async def _mic_stop(self) -> None:
+        if self._orch is not None:
+            await self._orch.end_capture(self._MIC_SATELLITE)
+            # Drop the mic's rolling buffer so the next session starts
+            # clean (no stale pre-roll from the previous utterance).
+            self._orch.drop_satellite(self._MIC_SATELLITE)
 
     def _extra_status(self) -> dict:
         """Extra status fields merged into the Control Web Console state
