@@ -449,7 +449,8 @@ shapes live in `gateway/openclaw.py` and `gateway/hermes.py`.
   `gateway.hermes_target_user_id` is set, the Hermes connector shall,
   before each chat completion, resolve the rotating live session id by
   `GET {base_url}/api/sessions?source=<hermes_session_source>&limit=20`
-  (Bearer auth) and matching **client-side** the first session whose
+  (Bearer auth) and matching **client-side**, over the response's
+  `sessions` array, the first session whose
   `user_id == hermes_target_user_id` and `ended_at` is null; its `id`
   is sent as `x-hermes-session-id`. `hermes_session_source` defaults to
   `telegram`. When `hermes_target_user_id` is unset, no lookup happens
