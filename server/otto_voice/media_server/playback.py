@@ -177,7 +177,15 @@ class ChromecastPlayer:
     def _cleanup(cast: object | None, browser: object | None) -> None:
         if cast is not None:
             try:
-                cast.disconnect(blocking=False)  # type: ignore[attr-defined]
+                # `disconnect(timeout=...)` stops the socket client AND joins
+                # its worker thread, so no reconnecting zombie thread is left
+                # hammering the device. NOTE: pychromecast's signature is
+                # `disconnect(timeout=None)` — it has NO `blocking` keyword
+                # (passing one raises TypeError, which the except below would
+                # swallow, silently leaving the connection — and a reconnect
+                # storm — alive). `timeout` is finite so teardown can't block
+                # forever.
+                cast.disconnect(timeout=5.0)  # type: ignore[attr-defined]
             except Exception:
                 pass
         if browser is not None:

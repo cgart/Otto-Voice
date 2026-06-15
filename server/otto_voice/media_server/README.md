@@ -191,7 +191,12 @@ normative; "may" is permissive. Companion docs:
    4. On any exception, return `PlaybackResult(False, str(e))`.
    5. **Always** (a `finally`) disconnect the cast and stop the
       discovery browser, so no reconnecting socket-worker threads are
-      left behind. Cleanup errors are swallowed.
+      left behind. The disconnect shall use `pychromecast`'s real API,
+      `cast.disconnect(timeout=<finite>)` — which stops the socket client
+      **and** joins its worker thread — NOT a `blocking=` keyword (which
+      that version does not accept; the resulting `TypeError`, swallowed
+      by the cleanup, would leave the connection and a reconnect storm
+      alive). Cleanup errors are swallowed.
 - **MS-R23** `volume` shall be passed in as `0..100`. The adapter
   shall clamp before scaling to `[0.0, 1.0]`. `silent` (volume `0`)
   shall play at `0.0` not skip the call (the orchestrator may rely

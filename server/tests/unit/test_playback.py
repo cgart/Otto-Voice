@@ -94,6 +94,10 @@ def _make_cast(name: str, *, status_idle=True, playing=True, raise_on_set_volume
     cast = MagicMock(name=f"cast-{name}")
     cast.name = name
     cast.wait = MagicMock()
+    # Mirror pychromecast's real signature `disconnect(timeout=None)` so a
+    # call passing the wrong kwarg (e.g. the old `blocking=`) raises here
+    # instead of being silently accepted by a bare MagicMock.
+    cast.disconnect = MagicMock(spec=lambda timeout=None: None)
     if raise_on_set_volume:
         cast.set_volume.side_effect = RuntimeError("vol")
     if raise_on_disconnect:
@@ -302,7 +306,10 @@ async def test_play_disconnects_cast_and_swallows_disconnect_error(monkeypatch):
     p = ChromecastPlayer()
     res = await p.play("Living Room", "http://x", content_type="audio/mpeg", volume=10)
     assert res.ok is True
-    cast.disconnect.assert_called_once()  # cleanup ran despite the error
+    # Cleanup ran despite the error, and used the real API shape
+    # (`timeout=`, not the old `blocking=`) so the socket worker is stopped
+    # and joined rather than left reconnecting.
+    cast.disconnect.assert_called_once_with(timeout=5.0)
 
 
 @pytest.mark.asyncio
