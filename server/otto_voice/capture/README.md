@@ -169,6 +169,11 @@ normative; "may" is permissive. Companion docs:
   configured at construction. After a positive emission it shall
   reset its internal state so the next emission requires a fresh
   speech onset.
+- **CAP-R28** `OpenWakeWordEngine.feed` shall log for observability /
+  threshold tuning (audio_processing lane): a detection at INFO
+  (`confidence` + `threshold`), and a *near-miss* at DEBUG for scores in
+  `[0.1, confidence_threshold)` — so an operator can watch the score
+  stream at DEBUG without flooding INFO with the ~0.0 scores of silence.
 - **CAP-R24** `FakeWakeEngine` shall emit one `WakeEvent` on the
   next `feed()` call after `trigger()` is invoked, and nothing
   otherwise. It exists for tests and for compatibility paths where

@@ -24,6 +24,12 @@ from ..core.events import WakeEvent
 
 log = logging.getLogger(__name__)
 
+# Wake scores at/above this floor but below the trigger threshold are logged
+# at DEBUG ("near-miss") so an operator can watch the score stream and tune
+# `wakeword.confidence_threshold` from the console's audio_processing lane,
+# without flooding INFO with the per-frame ~0.0 scores of silence.
+_WAKE_NEAR_MISS_FLOOR = 0.1
+
 
 class WakeWordEngine(Protocol):
     """Anything that turns PCM16 audio into wake events."""
@@ -98,9 +104,10 @@ class OpenWakeWordEngine:
             # Subsystem-level visibility (Control Web Console
             # "audio_processing" lane).
             log.info(
-                "wake word %r detected (confidence %.2f) on %s",
+                "wake word %r DETECTED: confidence=%.3f (threshold=%.3f) on %s",
                 self.phrase_id,
                 score,
+                self._threshold,
                 self.satellite_id,
             )
             self._model.reset()
@@ -108,6 +115,15 @@ class OpenWakeWordEngine:
                 satellite_id=self.satellite_id,
                 phrase_id=self.phrase_id,
                 confidence=score,
+            )
+        if score >= _WAKE_NEAR_MISS_FLOOR:
+            # Below the trigger threshold but worth seeing for tuning.
+            log.debug(
+                "wake word %r near-miss: confidence=%.3f (threshold=%.3f) on %s",
+                self.phrase_id,
+                score,
+                self._threshold,
+                self.satellite_id,
             )
         return None
 
