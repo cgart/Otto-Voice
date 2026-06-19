@@ -43,7 +43,7 @@ def _build_au_backend(cfg: RuntimeConfig):
     if not gem or not gem.api_key:
         return None
     return GeminiAudioUnderstandingBackend(
-        api_key=gem.api_key, model=gem.model, timeout_ms=gem.timeout_ms
+        api_key=gem.api_key, model=gem.model, prompt=gem.prompt, timeout_ms=gem.timeout_ms
     )
 
 

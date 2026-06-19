@@ -11,6 +11,10 @@ from __future__ import annotations
 import asyncio
 import logging
 
+# The AU prompt is configurable (`audio_understanding.gemini.prompt`); the
+# default lives in core.config as the single source shared with the console
+# editor. When no prompt is supplied the backend falls back to it.
+from ....core.config import DEFAULT_GEMINI_AU_PROMPT
 from ....core.wav import pcm16_to_wav
 from .base import (
     AudioClip,
@@ -23,35 +27,21 @@ from .base import (
 log = logging.getLogger(__name__)
 
 
-PROMPT = """You will receive an audio clip captured by a home voice assistant.
-Analyze the clip and return ONLY a JSON object with this exact schema:
-
-{
-  "speaker": "<guessed identity or 'unknown'>",
-  "heard": "<verbatim transcript>",
-  "tone": "<short emotional/delivery description>",
-  "background": {"type": "<broad category>", "detail": "<short detail>"},
-  "actions": ["<non-verbal action>", ...],
-  "scene": "<short acoustic situation>",
-  "is_intelligible_speech": <true|false>,
-  "is_directed_at_assistant": <true|false>
-}
-
-Rules:
-- "is_intelligible_speech" is false ONLY for clear non-speech or unusable speech.
-- "is_directed_at_assistant" is true only if the user appears to be addressing the assistant.
-- Do NOT include any other fields.
-- Do NOT wrap the JSON in markdown.
-- Output the JSON object and nothing else.
-"""
-
-
 class GeminiAudioUnderstandingBackend:
     name = "gemini"
 
-    def __init__(self, *, api_key: str, model: str = "gemini-2.5-pro", timeout_ms: int = 20000) -> None:
+    def __init__(
+        self,
+        *,
+        api_key: str,
+        model: str = "gemini-2.5-pro",
+        prompt: str | None = None,
+        timeout_ms: int = 20000,
+    ) -> None:
         self._api_key = api_key
         self._model = model
+        # Empty/None prompt falls back to the shipped default.
+        self._prompt = prompt or DEFAULT_GEMINI_AU_PROMPT
         self._timeout_ms = timeout_ms
         self._client = None  # lazily constructed, reused across turns
 
@@ -94,7 +84,7 @@ class GeminiAudioUnderstandingBackend:
                 model=self._model,
                 contents=[
                     gtypes.Part.from_bytes(data=wav, mime_type="audio/wav"),
-                    PROMPT,
+                    self._prompt,
                 ],
                 config=gtypes.GenerateContentConfig(
                     response_mime_type="application/json",

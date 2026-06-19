@@ -321,7 +321,8 @@ function renderParamsForTab(){
     if (p.widget === 'hermes_session'){ renderHermesSession(row, p); box.appendChild(row); continue; }
     const ctl = document.createElement('div'); ctl.className = 'pctl';
     let inp;
-    if (p.type==='enum'){ inp=document.createElement('select'); inp.innerHTML=p.options.map(o=>`<option>${o}</option>`).join(''); }
+    if (p.widget==='textarea'){ inp=document.createElement('textarea'); inp.rows=14; inp.spellcheck=false; inp.style.flex='1 1 auto'; inp.style.minWidth='0'; inp.style.fontFamily='ui-monospace,monospace'; inp.style.fontSize='12px'; }
+    else if (p.type==='enum'){ inp=document.createElement('select'); inp.innerHTML=p.options.map(o=>`<option>${o}</option>`).join(''); }
     else if (p.type==='bool'){ inp=document.createElement('input'); inp.type='checkbox'; }
     else { inp=document.createElement('input'); inp.type=(p.type==='int'||p.type==='float')?'number':'text'; }
     const cur = get(p.path);

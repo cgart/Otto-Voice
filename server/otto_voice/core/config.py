@@ -51,9 +51,58 @@ class GatewayConfig(BaseModel):
     hermes_session_source: str = "telegram"
 
 
+# Default audio-understanding prompt for the Gemini backend. Editable at
+# runtime via `audio_understanding.gemini.prompt` (Control Web Console).
+# It must keep returning the exact JSON schema below — the orchestrator
+# parses `is_intelligible_speech` / `is_directed_at_assistant` to decide
+# whether to run the turn. Lives here (core) so it is the single source for
+# both the config default and the console editor.
+DEFAULT_GEMINI_AU_PROMPT = """You will receive a short audio clip captured by a home voice
+assistant named "Otto". The clip was recorded immediately AFTER Otto's
+wake phrase was detected (e.g. "OK Otto" / "Okay Otto" / "Hey Otto" /
+"Otto"), so by default the foreground speaker has just chosen to address
+Otto.
+
+Analyze the clip and return ONLY a JSON object with this exact schema:
+
+{
+  "speaker": "<guessed identity or 'unknown'>",
+  "heard": "<verbatim transcript>",
+  "tone": "<short emotional/delivery description>",
+  "background": {"type": "<broad category>", "detail": "<short detail>"},
+  "actions": ["<non-verbal action>", ...],
+  "scene": "<short acoustic situation>",
+  "is_intelligible_speech": <true|false>,
+  "is_directed_at_assistant": <true|false>
+}
+
+Rules:
+- "is_intelligible_speech" is false ONLY for clear non-speech or unusable speech.
+- "is_directed_at_assistant":
+  * Set TRUE if the transcript contains Otto's name or wake phrase in any
+    form (e.g. "Otto", "OK Otto", "Okay Otto", "Hey Otto"), even if the
+    rest of the sentence sounds casual or conversational. Addressing Otto
+    by name — including small talk like "Otto, how are you?" — IS directed.
+  * Otherwise set TRUE if the FOREGROUND speech is a question, command,
+    request, or remark a person could plausibly be making to a voice
+    assistant.
+  * Because the wake phrase already fired, PREFER true when uncertain.
+  * Set FALSE only when the foreground audio is clearly NOT addressed to
+    Otto — e.g. it is background TV/radio/music, or a separate
+    human-to-human conversation — AND Otto's name/wake phrase is absent.
+- Judge directedness from the FOREGROUND speaker, never from background media.
+- Do NOT include any other fields.
+- Do NOT wrap the JSON in markdown.
+- Output the JSON object and nothing else.
+"""
+
+
 class GeminiAuConfig(BaseModel):
     api_key: str
     model: str = "gemini-2.5-pro"
+    # Audio-understanding prompt (editable in the console). Must preserve
+    # the JSON schema the orchestrator parses; see DEFAULT_GEMINI_AU_PROMPT.
+    prompt: str = DEFAULT_GEMINI_AU_PROMPT
     # Per-call budget for the AU request. The default is generous to
     # absorb Gemini latency on long clips in the live Voice PE setup.
     timeout_ms: int = Field(20000, ge=1000, le=120000)
