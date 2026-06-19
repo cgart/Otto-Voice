@@ -134,9 +134,33 @@ class TtsConfig(BaseModel):
     piper: PiperTtsConfig | None = None
 
 
+class VolumeThresholdsConfig(BaseModel):
+    """Ambient room-loudness cut points (RMS on the int16 linear scale,
+    ~0–32767) for automatic volume-profile selection.
+
+    Ascending: a measured loudness below `quiet_max` picks the `quiet`
+    profile, below `normal_max` picks `normal`, and anything louder picks
+    `loud`. A noisier room therefore plays back louder so the reply stays
+    audible over the ambient noise.
+    """
+    quiet_max: float = Field(500.0, ge=0.0)
+    normal_max: float = Field(2000.0, ge=0.0)
+
+
+class AutoVolumeConfig(BaseModel):
+    """Automatic, loudness-driven volume-profile selection (spec §13 v3)."""
+    enabled: bool = False
+    sample_interval_seconds: float = Field(30.0, ge=1.0, le=600.0)
+    thresholds: VolumeThresholdsConfig = Field(default_factory=VolumeThresholdsConfig)
+
+
 class PlaybackConfig(BaseModel):
     default_device: str | None = None
     default_profile: str = "normal"
+    # When False, volume profiles are bypassed entirely and the active
+    # playback volume is the runtime manual slider (`state.volume`).
+    profile_enabled: bool = True
+    auto_volume: AutoVolumeConfig = Field(default_factory=AutoVolumeConfig)
     cooldown_seconds: float = 2.0
 
 

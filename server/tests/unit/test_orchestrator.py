@@ -788,6 +788,126 @@ async def test_inject_understanding_recovers_from_unexpected_exception():
 
 
 # --------------------------------------------------------------------------
+# Playback volume resolution (ORCH-R40/R41): manual slider / manual profile /
+# automatic loudness-driven selection.
+# --------------------------------------------------------------------------
+
+
+def _cfg_with_playback(**playback) -> RuntimeConfig:
+    from otto_voice.core.config import PlaybackConfig
+
+    base = {
+        "default_device": "Living Room speaker",
+        "default_profile": "normal",
+        "cooldown_seconds": 0.05,
+    }
+    base.update(playback)
+    cfg = _make_config()
+    return cfg.model_copy(update={"playback": PlaybackConfig.model_validate(base)})
+
+
+async def _run_inject_and_get_volume(cfg, sm, *, selector=None, monitor=None) -> int:
+    media = MediaServer(MediaConfig(port=0))
+    await media.start()
+    try:
+        player = FakePlayer(devices=["Living Room speaker"])
+        orch = Orchestrator(
+            state=sm,
+            config=cfg,
+            wake_engine_factory=lambda s: FakeWakeEngine(satellite_id=s),
+            au_backend=FakeAU(_au_directed()),
+            gateway=FakeOpenClaw(reply="hello"),
+            tts=FakeTts(),
+            media=media,
+            player=player,
+            profile_selector=selector,
+            loudness_monitor=monitor,
+        )
+        assert await orch.inject_understanding(_au_directed("hi")) is True
+        await orch._turn_task  # type: ignore[attr-defined]
+        assert player.calls, "player should have been called"
+        return player.calls[0][3]  # (name, url, content_type, volume)
+    finally:
+        await media.stop()
+
+
+@pytest.mark.asyncio
+async def test_manual_slider_mode_uses_state_volume():
+    """@req ORCH-R41: with profiles disabled the runtime volume slider is
+    the active playback volume."""
+    cfg = _cfg_with_playback(profile_enabled=False)
+    sm = _idle_sm(cfg)
+    sm.set_volume(33)
+    assert await _run_inject_and_get_volume(cfg, sm) == 33
+
+
+@pytest.mark.asyncio
+async def test_manual_profile_mode_uses_runtime_profile():
+    """@req ORCH-R40: with profiles on and auto off, the operator's runtime
+    profile choice drives the volume (the dropdown now has effect)."""
+    cfg = _cfg_with_playback(profile_enabled=True)
+    sm = _idle_sm(cfg)
+    sm.set_volume_profile("loud")
+    from otto_voice.core.profiles import ManualProfileSelector
+
+    vol = await _run_inject_and_get_volume(cfg, sm, selector=ManualProfileSelector())
+    assert vol == 85  # loud profile
+    # The active profile + volume are reflected into runtime state.
+    assert sm.snapshot().volume_profile == "loud"
+    assert sm.snapshot().volume == 85
+
+
+@pytest.mark.asyncio
+async def test_auto_mode_selects_profile_from_loudness():
+    """@req ORCH-R42: with auto_volume on, the profile is chosen from the
+    measured room loudness and reflected into runtime state."""
+    cfg = _cfg_with_playback(
+        profile_enabled=True,
+        auto_volume={"enabled": True, "thresholds": {"quiet_max": 500.0, "normal_max": 2000.0}},
+    )
+    sm = _idle_sm(cfg)
+    sm.set_volume_profile("quiet")  # would be the manual pick; auto overrides
+    from otto_voice.capture.loudness import LoudnessMonitor
+    from otto_voice.core.profiles import AutoProfileSelector
+
+    monitor = LoudnessMonitor(sample_interval_seconds=30.0)
+    monitor.current_rms = 3000.0  # a loud room
+    vol = await _run_inject_and_get_volume(
+        cfg, sm, selector=AutoProfileSelector(), monitor=monitor
+    )
+    assert vol == 85  # loud profile chosen from loudness, not the "quiet" pick
+    assert sm.snapshot().volume_profile == "loud"
+
+
+@pytest.mark.asyncio
+async def test_idle_frames_sample_loudness_and_broadcast():
+    """@req CORE-R36/ORCH-R42: ambient idle frames feed the loudness monitor
+    and emit a 'loudness' event for the console."""
+    cfg = _cfg_with_playback()
+    sm = _idle_sm(cfg)
+    events: list[tuple[str, dict]] = []
+    from otto_voice.capture.loudness import LoudnessMonitor
+
+    monitor = LoudnessMonitor(sample_interval_seconds=30.0)
+    orch = Orchestrator(
+        state=sm,
+        config=cfg,
+        wake_engine_factory=lambda s: FakeWakeEngine(satellite_id=s),
+        au_backend=FakeAU(_au_directed()),
+        gateway=FakeOpenClaw(),
+        tts=FakeTts(),
+        media=MediaServer(MediaConfig(port=0)),
+        player=FakePlayer(devices=["Living Room speaker"]),
+        loudness_monitor=monitor,
+        event_broadcaster=lambda t, p: events.append((t, p)),
+    )
+    await orch.on_satellite_connection("sat1", True)
+    await orch.on_audio_frame("sat1", _tone(400))
+    assert monitor.current_rms is not None and monitor.current_rms > 0
+    assert any(t == "loudness" and "rms" in p and "profile" in p for t, p in events)
+
+
+# --------------------------------------------------------------------------
 # Console microphone injection: start_capture + end_capture
 # --------------------------------------------------------------------------
 

@@ -118,7 +118,25 @@ PARAM_META: dict[str, dict[str, Any]] = {
         "Friendly name of the Chromecast/Nest device replies play on by default. "
         "Overridable at runtime via the output-device control.")},
     "playback.default_profile": {"provider": None, "help": (
-        "Default volume profile (silent/quiet/normal/loud) applied to playback.")},
+        "Fallback volume profile (silent/quiet/normal/loud) used before the operator "
+        "picks one at runtime or the first room-loudness sample arrives.")},
+    "playback.profile_enabled": {"provider": None, "help": (
+        "When on, playback volume comes from a volume profile (manual pick or "
+        "auto-selected). Turn OFF to bypass profiles entirely and let the runtime "
+        "volume slider set the playback volume directly.")},
+    "playback.auto_volume.enabled": {"provider": None, "help": (
+        "Automatically choose the volume profile from the measured room loudness. "
+        "When OFF, the operator's selected profile stays active. Ignored when "
+        "playback.profile_enabled is off.")},
+    "playback.auto_volume.sample_interval_seconds": {"provider": None, "help": (
+        "How often (s, 1-600) the running microphone is sampled to estimate room "
+        "loudness. Larger saves CPU; the level is logged on each sample.")},
+    "playback.auto_volume.thresholds.quiet_max": {"provider": None, "help": (
+        "Ambient loudness (RMS) below which the 'quiet' profile is auto-selected. "
+        "Between this and normal_max selects 'normal'.")},
+    "playback.auto_volume.thresholds.normal_max": {"provider": None, "help": (
+        "Ambient loudness (RMS) below which the 'normal' profile is auto-selected; "
+        "louder rooms select 'loud'. Must be >= quiet_max.")},
     "playback.cooldown_seconds": {"provider": None, "help": (
         "Quiet period (s) after a reply finishes during which new wake words are "
         "ignored.")},

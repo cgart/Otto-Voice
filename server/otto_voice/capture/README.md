@@ -216,6 +216,19 @@ normative; "may" is permissive. Companion docs:
   `speech_peak_threshold=1500.0`, `silence_ratio=0.20`,
   `silence_duration_ms=1500`, `smoothing_alpha=0.2`.
 
+### Ambient loudness monitor (`loudness.py`)
+
+- **CAP-R36** `LoudnessMonitor(sample_interval_seconds, smoothing_alpha
+  =0.4, clock=time.monotonic)` shall keep an EMA-smoothed estimate of
+  ambient room loudness in `current_rms` (`None` until the first
+  sample). `observe(pcm16)` shall, *at most once per
+  `sample_interval_seconds`* (a CPU saver — between ticks it is a no-op
+  returning `None` and leaving `current_rms` unchanged), compute the
+  frame's `rms_energy`, fold it into the EMA, and return the updated
+  smoothed RMS. The first observed frame is always sampled. The
+  orchestrator feeds idle (between-turn) frames in for the automatic
+  volume profile (ORCH-R42).
+
 ### Capture session (`capture.py`)
 
 - **CAP-R40** `CaptureSession` shall own exactly one in-flight

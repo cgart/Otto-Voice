@@ -624,7 +624,8 @@ async def test_profile_selector_called_once_per_turn():
 
 @pytest.mark.asyncio
 async def test_volume_from_profile_not_snapshot():
-    """@req ORCH-R41: player receives volume from profile, not state.snapshot().volume."""
+    """@req ORCH-R40: in profile mode the player receives the profile's
+    volume, not the raw runtime slider value set before selection."""
     cfg = _make_config()
     sm = StateMachine()
     sm.transition(RuntimeState.IDLE)

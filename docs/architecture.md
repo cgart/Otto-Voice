@@ -152,6 +152,7 @@ only module that imports from every package (including `webadmin`).
 | 2 | Ring buffer | `capture/ringbuffer.py` | Lock-protected rolling buffer (8 s default, 5–15 s configurable). Provides `extract_last(seconds)` for the capture session. Owned by `capture` because it's an audio-domain primitive — the only consumer is the prebuffer extraction at wake time. |
 | 3 | Wake-word detector | `capture/wakeword.py` | Wraps openWakeWord. Emits `WakeEvent(timestamp, confidence, phrase_id)`. `CooldownGate` debounces back-to-back wakes. |
 | 4 | Silence detector | `capture/silence.py` | Frame-level energy with EMA smoothing. Supports fixed threshold + dynamic relative threshold after speech peak. |
+| 4b | Loudness monitor | `capture/loudness.py` | EMA-smoothed ambient room-loudness estimate sampled at most once per interval (CPU saver). Drives `AutoProfileSelector` for automatic volume profiles. |
 | 5 | Capture session | `capture/capture.py` | Owns one in-flight utterance: prebuffer + live frames until silence/timeout. Builds the final clip as a single PCM byte array in memory. |
 | 6 | State machine | `core/state.py` | Explicit `RuntimeState` enum + transition table. Single source of truth for `UNCONFIGURED / IDLE / WAKE_HIT / CAPTURING / PROCESSING / RESPONDING / COOLDOWN / ERROR`. Emits transitions onto an in-process bus. |
 | 7 | Orchestrator | `orchestration/orchestrator.py` | Wires everything together. Drives the state machine on wake hits, silence events, backend results, playback events. Also handles conversation mode: when the LLM signals `[VOICE_CONTINUE]`, the orchestrator re-opens the microphone after cooldown without waiting for a new wake event (see `docs/state-machine.md §Conversation mode`). The ONLY component that knows the full flow. |
@@ -161,7 +162,7 @@ only module that imports from every package (including `webadmin`).
 | 11 | TTS adapter | `media_server/backends/tts/` | Abstract `TtsBackend` + concrete `ElevenLabsTtsBackend`, `GeminiTtsBackend`, `PiperTtsBackend`. All return MP3 bytes. |
 | 12 | Media server | `media_server/server.py` | Tiny aiohttp HTTP server bound to LAN. Stores TTS clips keyed by UUID, serves at `/media/{uuid}.mp3`, GC after TTL. |
 | 13 | Playback / Chromecast | `media_server/playback.py` | Wraps `pychromecast`. Discovers / pins a target device by friendly name. Plays the media URL, observes idle loop. |
-| 14 | Profiles | `core/profiles.py` | Volume profile registry (silent/quiet/normal/loud) + `ProfileSelector` Protocol. v1 ships `ManualProfileSelector`. |
+| 14 | Profiles | `core/profiles.py` | Volume profile registry (silent/quiet/normal/loud) + `ProfileSelector` Protocol. Ships `ManualProfileSelector` (operator's runtime choice) and `AutoProfileSelector` (room-loudness driven, via `profile_for_loudness` + `capture/loudness.py LoudnessMonitor`). |
 | 15 | Mute | (in `core/state.py`) | Boolean flag on `StateMachine` influencing wake-gate. |
 | 16 | Cooldown | (in `orchestration/orchestrator.py`) | Timer reset on playback end. The wake gate consults `CooldownGate` (declared in `capture/wakeword.py`). |
 | 17 | Local control API | `core/api.py` | aiohttp REST + WebSocket. Endpoints in §4.2. |
@@ -449,6 +450,7 @@ otto-voice/
 │   │   │   ├── ringbuffer.py                  # rolling 8s PCM16 buffer
 │   │   │   ├── capture.py                     # CaptureSession
 │   │   │   ├── silence.py                     # end-pointing detector
+│   │   │   ├── loudness.py                    # ambient room-loudness monitor
 │   │   │   └── wakeword.py                    # openWakeWord wrapper + cooldown
 │   │   ├── orchestration/                     # drives state machine + routing
 │   │   │   ├── README.md
@@ -508,6 +510,8 @@ otto-voice/
 
 - No multi-satellite orchestration in v1 (data model only).
 - No local STT in v1 (interface only).
-- No automatic profile selection in v1 (interface only, manual select).
+- Automatic, room-loudness-driven volume-profile selection ships behind
+  the `ProfileSelector` seam (`AutoProfileSelector` + `LoudnessMonitor`);
+  off by default (`playback.auto_volume.enabled`).
 - No TLS termination in-process; LAN-trust assumption per clarifications.
 - No persistent storage of idle audio (memory-only ring buffer).

@@ -2,9 +2,11 @@ import pytest
 
 from otto_voice.core.profiles import (
     PROFILES,
+    AutoProfileSelector,
     ManualProfileSelector,
     SelectionContext,
     get_profile,
+    profile_for_loudness,
 )
 
 
@@ -25,7 +27,52 @@ def test_unknown_profile_raises():
 
 
 @pytest.mark.asyncio
-async def test_manual_selector_returns_default():
+async def test_manual_selector_returns_default_when_no_runtime_choice():
+    """@req CORE-R33: falls back to the config default when the operator
+    has not picked a runtime profile."""
     sel = ManualProfileSelector()
     chosen = await sel.select(SelectionContext(default_profile="quiet"))
     assert chosen == "quiet"
+
+
+@pytest.mark.asyncio
+async def test_manual_selector_prefers_runtime_choice():
+    """@req CORE-R33: the operator's runtime profile choice wins."""
+    sel = ManualProfileSelector()
+    chosen = await sel.select(
+        SelectionContext(default_profile="normal", user_selected_profile="loud")
+    )
+    assert chosen == "loud"
+
+
+@pytest.mark.parametrize(
+    "rms,expected",
+    [(0.0, "quiet"), (499.0, "quiet"), (500.0, "normal"), (1999.0, "normal"),
+     (2000.0, "loud"), (9000.0, "loud")],
+)
+def test_profile_for_loudness_thresholds(rms, expected):
+    """@req CORE-R34: ascending thresholds map loudness to a profile."""
+    assert profile_for_loudness(rms, quiet_max=500.0, normal_max=2000.0) == expected
+
+
+@pytest.mark.asyncio
+async def test_auto_selector_maps_measured_loudness():
+    """@req CORE-R35: the auto selector picks a profile from the measured
+    loudness using the context thresholds."""
+    sel = AutoProfileSelector()
+    ctx = SelectionContext(
+        default_profile="normal", measured_loudness=3000.0,
+        quiet_max=500.0, normal_max=2000.0,
+    )
+    assert await sel.select(ctx) == "loud"
+
+
+@pytest.mark.asyncio
+async def test_auto_selector_falls_back_without_a_sample():
+    """@req CORE-R35: with no loudness sample yet, the auto selector falls
+    back to the operator's runtime choice (then the config default)."""
+    sel = AutoProfileSelector()
+    assert await sel.select(
+        SelectionContext(default_profile="normal", user_selected_profile="quiet")
+    ) == "quiet"
+    assert await sel.select(SelectionContext(default_profile="normal")) == "normal"

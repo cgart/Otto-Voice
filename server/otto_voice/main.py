@@ -225,6 +225,20 @@ class App:
                 confidence_threshold=cfg.wakeword.confidence_threshold,
             )
 
+        # Volume-profile selector: automatic (room-loudness driven) when
+        # auto_volume is enabled, else manual (operator's runtime choice).
+        from .capture.loudness import LoudnessMonitor
+        from .core.profiles import AutoProfileSelector, ManualProfileSelector
+
+        profile_selector = (
+            AutoProfileSelector()
+            if cfg.playback.auto_volume.enabled
+            else ManualProfileSelector()
+        )
+        loudness_monitor = LoudnessMonitor(
+            sample_interval_seconds=cfg.playback.auto_volume.sample_interval_seconds
+        )
+
         self._orch = Orchestrator(
             state=self.state,
             config=cfg,
@@ -234,6 +248,8 @@ class App:
             tts=tts,
             media=self.media,
             player=self.player,
+            profile_selector=profile_selector,
+            loudness_monitor=loudness_monitor,
             signal_sink=self._bridge,
             conversation_broadcaster=self.api.broadcast_conversation,
             event_broadcaster=self.api.broadcast_event,
