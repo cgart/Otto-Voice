@@ -75,13 +75,15 @@ Healthcheck:
 3. `mkdir -p config logs models/wakeword`
 4. `docker compose up -d` (the server starts `UNCONFIGURED`; the
    wake-word model can be added before or after first start).
-5. Drop `ok_nabu.onnx` into `models/wakeword/`. The openWakeWord pip
-   package inside the container ships pre-trained models
-   (`ok_nabu`, `alexa`, `hey_jarvis`, …) you can copy out — see
-   `models/wakeword/README.md` for the exact `docker compose cp`
-   command. If you use a phrase other than the default `ok_nabu`,
-   update `wakeword.model_path` / `wakeword.phrase_id` in the HA
-   integration.
+5. Wake-word model: the repo ships a custom **"ok otto"** openWakeWord
+   model at `models/wakeword/ok_otto.onnx`, which is the default
+   (`wakeword.model_path` / `wakeword.phrase_id`), so no copy step is
+   needed. To use a different phrase, drop another openWakeWord `.onnx`
+   (or `.tflite`) into `models/wakeword/` and update
+   `wakeword.model_path` / `wakeword.phrase_id`. See
+   `models/wakeword/README.md` for training/alternatives. Tune
+   `wakeword.confidence_threshold` at deploy time (~0.3 is a good start
+   for the shipped model).
 6. In Home Assistant: install the `custom_components/otto_voice/`
    integration (copy the directory into `<ha_config>/custom_components/`
    or add the repo to HACS).

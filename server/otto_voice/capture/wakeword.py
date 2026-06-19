@@ -76,7 +76,15 @@ class OpenWakeWordEngine:
         self.satellite_id = satellite_id
         self.phrase_id = phrase_id
         self._threshold = confidence_threshold
-        self._model = Model(wakeword_models=[model_path])
+        # openWakeWord defaults to the tflite framework and rejects an
+        # .onnx model whenever the tflite runtime (ai-edge-litert, a hard
+        # openwakeword dependency) is importable. Select the framework
+        # from the model file extension so our .onnx model loads.
+        inference_framework = "onnx" if model_path.endswith(".onnx") else "tflite"
+        self._model = Model(
+            wakeword_models=[model_path],
+            inference_framework=inference_framework,
+        )
         self._key = next(iter(self._model.models.keys()))
 
     def feed(self, pcm16: bytes) -> WakeEvent | None:

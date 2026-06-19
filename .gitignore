@@ -19,4 +19,6 @@ htmlcov/
 .mypy_cache/
 *.onnx
 *.tflite
+# ...except the custom-trained wake-word model, which is versioned with the repo.
+!models/wakeword/ok_otto.onnx
 .DS_Store

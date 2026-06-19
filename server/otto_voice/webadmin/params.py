@@ -145,7 +145,7 @@ PARAM_META: dict[str, dict[str, Any]] = {
     "wakeword.model_path": {"provider": None, "help": (
         "Filesystem path to the openWakeWord ONNX model.")},
     "wakeword.phrase_id": {"provider": None, "help": (
-        "Identifier of the wake phrase in the model (e.g. 'ok_nabu').")},
+        "Identifier of the wake phrase in the model (e.g. 'ok_otto').")},
     "wakeword.confidence_threshold": {"provider": None, "help": (
         "Minimum wake-word confidence (0-1) required to trigger a capture.")},
     "wakeword.cooldown_seconds": {"provider": None, "help": (
