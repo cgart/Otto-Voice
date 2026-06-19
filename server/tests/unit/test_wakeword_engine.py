@@ -157,3 +157,17 @@ def test_fake_wake_engine_default_init_values():
     assert eng.satellite_id == "test"
     assert eng.phrase_id == "ok_otto"
     assert eng.feed(b"") is None
+
+
+def test_engine_feed_near_miss_logs_debug(fake_oww_module, tone_pcm16, caplog):
+    """@req CAP-R28: a sub-threshold score above the near-miss floor is
+    logged at DEBUG so an operator can watch the score stream and tune the
+    threshold."""
+    import logging as _logging
+
+    engine = _make_engine(fake_oww_module, threshold=0.9)
+    engine._model._scripted_score = 0.42  # type: ignore[attr-defined]
+    with caplog.at_level(_logging.DEBUG, logger="otto_voice.capture.wakeword"):
+        assert engine.feed(tone_pcm16(40)) is None
+    msgs = [r.getMessage() for r in caplog.records]
+    assert any("near-miss" in m and "confidence=0.420" in m for m in msgs)
