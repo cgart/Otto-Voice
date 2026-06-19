@@ -30,6 +30,14 @@ RUN pip install --no-cache-dir \
         "elevenlabs>=1.5" \
     || true
 
+# openWakeWord needs its shared feature models (melspectrogram +
+# speech-embedding, plus the VAD) to run ANY wake-word model. They are
+# NOT shipped in the pip wheel — they're fetched at runtime via
+# download_models(). Bake them into the image so the wake engine can load
+# offline at startup instead of failing with NO_SUCHFILE on
+# resources/models/melspectrogram.onnx.
+RUN python -c "import openwakeword.utils as u; u.download_models()"
+
 VOLUME ["/config", "/logs", "/models"]
 
 # 8765 ingest WS · 8766 control API · 8767 media · 8768 control web console
