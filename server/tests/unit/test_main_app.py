@@ -818,3 +818,43 @@ async def test_hermes_sessions_unreachable(monkeypatch, tmp_path, cfg_dict, free
     res = await app._hermes_sessions()  # type: ignore[attr-defined]
     assert res["ok"] is False
     assert "session lookup failed" in res["detail"]
+
+
+# --- ESPHome bridge from config (CORE-R87) ----------------------------------
+
+
+@pytest.mark.asyncio
+async def test_apply_esphome_bridge_creates_idempotent_replaces(monkeypatch, tmp_path):
+    """@req CORE-R87: the bridge is built from config; empty host is a no-op,
+    a new host creates it, identical settings don't bounce it, and changed
+    settings stop the old bridge and start a new one."""
+    _set_env(monkeypatch, tmp_path)  # no OTTO_ESPHOME_* env -> no bridge
+    from otto_voice.core.config import EsphomeBridgeConfig
+    from otto_voice.main import App
+
+    app = App()
+    assert app._bridge is None  # type: ignore[attr-defined]
+
+    # Empty host -> leaves things untouched.
+    await app._apply_esphome_bridge(EsphomeBridgeConfig())  # type: ignore[attr-defined]
+    assert app._bridge is None  # type: ignore[attr-defined]
+
+    # Non-empty host -> creates + starts.
+    cfg1 = EsphomeBridgeConfig(host="192.168.1.60", noise_psk="psk", satellite_id="otto")
+    await app._apply_esphome_bridge(cfg1)  # type: ignore[attr-defined]
+    b1 = app._bridge  # type: ignore[attr-defined]
+    assert b1 is not None
+    assert app._bridge_settings == ("192.168.1.60", 6053, "", "psk", "otto")  # type: ignore[attr-defined]
+
+    # Identical settings -> no-op (same instance, connection not bounced).
+    await app._apply_esphome_bridge(
+        EsphomeBridgeConfig(host="192.168.1.60", noise_psk="psk", satellite_id="otto")
+    )  # type: ignore[attr-defined]
+    assert app._bridge is b1  # type: ignore[attr-defined]
+
+    # Changed settings -> stops old, starts a fresh bridge.
+    await app._apply_esphome_bridge(
+        EsphomeBridgeConfig(host="192.168.1.111", noise_psk="psk", satellite_id="otto")
+    )  # type: ignore[attr-defined]
+    assert app._bridge is not None and app._bridge is not b1  # type: ignore[attr-defined]
+    await app._bridge.stop()  # type: ignore[attr-defined]  # cleanup the UDP listener

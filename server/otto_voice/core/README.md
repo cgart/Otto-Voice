@@ -129,9 +129,18 @@ local-control-api, ha-integration}.md`.
 ### Runtime configuration & persistence (`config.py`)
 
 - **CORE-R10** `RuntimeConfig` shall carry exactly these top-level
-  sections: `gateway`, `audio_understanding`, `tts`, `playback`,
-  `audio`, `wakeword`, `room`, `conversation`. Adding sections is
-  a breaking change.
+  sections: `gateway`, `esphome`, `audio_understanding`, `tts`,
+  `playback`, `audio`, `wakeword`, `room`, `conversation`. Adding
+  sections is a breaking change.
+- **CORE-R87** `RuntimeConfig.esphome` (`EsphomeBridgeConfig`) shall
+  configure the optional ESPHome Voice PE bridge with `host` (default
+  `""` = disabled), `port` (default `6053`, `[1, 65535]`), `password`,
+  `noise_psk`, and `satellite_id` (default `"otto_ai_assistant"`).
+  `main.App` shall (re)build the bridge from this section on every
+  bootstrap/reload: an empty `host` leaves any env-configured
+  (`OTTO_ESPHOME_*`) bridge untouched; a non-empty `host` takes over,
+  restarting the bridge only when the effective settings change so
+  unrelated reloads do not bounce the connection.
 - **CORE-R11** `RuntimeConfig` shall validate via Pydantic. Unknown
   fields are accepted (forward compat) but unknown enum values for
   `audio_understanding.backend` (`"gemini"`) and `tts.backend`

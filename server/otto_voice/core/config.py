@@ -125,8 +125,29 @@ class ConversationConfig(BaseModel):
     max_consecutive_turns: int = Field(8, ge=1, le=50)
 
 
+class EsphomeBridgeConfig(BaseModel):
+    """ESPHome Voice PE bridge connection.
+
+    When `host` is set, Otto connects to a Home Assistant Voice PE device
+    over the ESPHome native API: the device streams microphone audio to
+    Otto (server-side wake detection) and Otto drives its LED ring. See
+    `docs/contracts/esphome-bridge.md`. Empty `host` = bridge disabled.
+
+    These mirror the legacy `OTTO_ESPHOME_*` env vars; a non-empty `host`
+    here takes over from the env-configured bridge on (re)load.
+    """
+
+    host: str = ""
+    port: int = Field(6053, ge=1, le=65535)
+    password: str = ""
+    noise_psk: str = ""
+    satellite_id: str = "otto_ai_assistant"
+
+
 class RuntimeConfig(BaseModel):
     gateway: GatewayConfig
+    # Console tab order follows field order; keep esphome next to gateway.
+    esphome: EsphomeBridgeConfig = Field(default_factory=EsphomeBridgeConfig)
     audio_understanding: AudioUnderstandingConfig
     tts: TtsConfig
     playback: PlaybackConfig = Field(default_factory=PlaybackConfig)

@@ -161,6 +161,22 @@ PARAM_META: dict[str, dict[str, Any]] = {
     "conversation.max_consecutive_turns": {"provider": None, "help": (
         "Maximum back-to-back conversation-mode turns (1-50) before a new wake word "
         "is required.")},
+    "esphome.host": {"provider": None, "help": (
+        "IP/hostname of the Home Assistant Voice PE device. Otto connects to it over "
+        "the ESPHome native API and drives its mic + LED ring. EMPTY = bridge "
+        "disabled. Setting this takes over from the legacy OTTO_ESPHOME_* env vars on "
+        "the next reload.")},
+    "esphome.port": {"provider": None, "help": (
+        "ESPHome native API port on the device (default 6053).")},
+    "esphome.password": {"provider": None, "help": (
+        "Legacy ESPHome API password (usually empty; modern devices use noise_psk).")},
+    "esphome.noise_psk": {"provider": None, "help": (
+        "Base64 Noise pre-shared key — must EQUAL the device's api.encryption.key, "
+        "or the bridge's handshake fails (HANDSHAKESTATE_READ_FAILED) and no audio "
+        "streams. Leave empty only if the device has API encryption disabled.")},
+    "esphome.satellite_id": {"provider": None, "help": (
+        "Logical satellite id Otto uses for this device's audio stream "
+        "(default 'otto_ai_assistant').")},
 }
 
 
