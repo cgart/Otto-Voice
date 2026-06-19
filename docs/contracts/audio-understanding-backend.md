@@ -47,7 +47,7 @@ class AudioUnderstandingBackend(Protocol):
 | `actions` | list of detected non-verbal actions; `[]` if none. |
 | `scene` | one-sentence acoustic situation. |
 | `is_intelligible_speech` | `false` only for clear non-speech / unusable speech. |
-| `is_directed_at_assistant` | `true` only if user appears to address the assistant. |
+| `is_directed_at_assistant` | `true` when the foreground speaker addresses the assistant. Since the clip follows a wake-phrase trigger, the prompt biases toward `true`: the assistant's name / wake phrase ("Otto", "OK Otto", …) anywhere in the transcript — even amid casual small talk — counts as directed; it is `false` only for clear background media / cross-talk with no wake phrase. |
 
 ## Decision rule (spec §9.4)
 
@@ -65,6 +65,12 @@ The orchestrator drops the turn when either of:
   the lever for future longer clips.
 - Model selection is a config knob (`audio_understanding.gemini.model`),
   default `gemini-2.5-pro`.
+- The prompt is operator-editable at runtime
+  (`audio_understanding.gemini.prompt`, a textarea in the Control Web
+  Console). Its default is `core.config.DEFAULT_GEMINI_AU_PROMPT` (the
+  single source shared with the editor); a blank value falls back to that
+  default. The prompt must keep emitting the exact JSON schema above, since
+  the orchestrator parses `is_intelligible_speech` / `is_directed_at_assistant`.
 - The per-call budget is a config knob
   (`audio_understanding.gemini.timeout_ms`, default `20000`, range
   `[1000, 120000]`). The generous default absorbs Gemini latency on

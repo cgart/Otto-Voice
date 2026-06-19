@@ -92,6 +92,11 @@ PARAM_META: dict[str, dict[str, Any]] = {
         "Google Gemini API key used for audio understanding. Secret.")},
     "audio_understanding.gemini.model": {"provider": None, "help": (
         "Gemini model used to analyse the audio clip (e.g. 'gemini-2.5-pro').")},
+    "audio_understanding.gemini.prompt": {"provider": None, "widget": "textarea", "help": (
+        "Prompt sent to Gemini for each captured clip. It MUST keep returning the same "
+        "JSON schema (the orchestrator parses is_intelligible_speech / "
+        "is_directed_at_assistant to decide whether to run the turn). Edit to tune "
+        "directedness/transcription behaviour; leave blank to use the built-in default.")},
     "audio_understanding.gemini.timeout_ms": {"provider": None, "help": (
         "Per-call budget (ms) for the Gemini audio-understanding request before "
         "the turn is aborted.")},

@@ -93,9 +93,10 @@ def fake_genai(monkeypatch):
     mod_types = ModuleType("google.genai.types")
 
     # Programmable response object
-    response_holder = {"text": VALID_JSON, "raise": None}
+    response_holder = {"text": VALID_JSON, "raise": None, "last_contents": None}
 
     def _generate_content(*, model, contents, config):
+        response_holder["last_contents"] = contents
         if response_holder["raise"] is not None:
             raise response_holder["raise"]
         out = MagicMock()
@@ -257,3 +258,34 @@ async def test_client_is_reused_across_calls(fake_genai, tmp_path):
     await backend.understand(clip)
     await backend.understand(clip)
     assert client_factory.call_count == 1
+
+
+# ----------------- configurable prompt -------------------------------------
+
+
+def test_gemini_au_config_prompt_defaults_to_shipped_prompt():
+    """audio_understanding.gemini.prompt defaults to the shipped prompt."""
+    from otto_voice.core.config import DEFAULT_GEMINI_AU_PROMPT, GeminiAuConfig
+
+    assert GeminiAuConfig(api_key="k").prompt == DEFAULT_GEMINI_AU_PROMPT
+    assert "Otto" in DEFAULT_GEMINI_AU_PROMPT  # the directedness rule
+
+
+@pytest.mark.asyncio
+async def test_gemini_uses_configured_prompt(fake_genai, wav_silence_file):
+    """A configured prompt is what gets sent to Gemini (contents[1])."""
+    response_holder, _ = fake_genai
+    backend = GeminiAudioUnderstandingBackend(api_key="K", prompt="CUSTOM PROMPT XYZ")
+    await backend.understand(_clip_from_wav(wav_silence_file))
+    assert response_holder["last_contents"][1] == "CUSTOM PROMPT XYZ"
+
+
+@pytest.mark.asyncio
+async def test_gemini_blank_prompt_falls_back_to_default(fake_genai, wav_silence_file):
+    """An empty/None prompt falls back to the shipped default."""
+    from otto_voice.core.config import DEFAULT_GEMINI_AU_PROMPT
+
+    response_holder, _ = fake_genai
+    backend = GeminiAudioUnderstandingBackend(api_key="K")  # no prompt
+    await backend.understand(_clip_from_wav(wav_silence_file))
+    assert response_holder["last_contents"][1] == DEFAULT_GEMINI_AU_PROMPT
