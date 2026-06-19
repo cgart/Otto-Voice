@@ -109,8 +109,8 @@ class AudioConfig(BaseModel):
 
 
 class WakeWordConfig(BaseModel):
-    model_path: str = "/models/wakeword/ok_nabu.onnx"
-    phrase_id: str = "ok_nabu"
+    model_path: str = "/models/wakeword/ok_otto.onnx"
+    phrase_id: str = "ok_otto"
     confidence_threshold: float = 0.5
     cooldown_seconds: float = 2.0
 

@@ -65,7 +65,10 @@ def test_engine_init_loads_model_and_picks_first_key(fake_oww_module):
     engine = _make_engine(fake_oww_module)
     assert engine.satellite_id == "sat1"
     assert engine.phrase_id == "ok_otto"
-    fake_oww_module.assert_called_once_with(wakeword_models=["/models/wakeword/ok_otto.onnx"])
+    fake_oww_module.assert_called_once_with(
+        wakeword_models=["/models/wakeword/ok_otto.onnx"],
+        inference_framework="onnx",
+    )
 
 
 def test_engine_feed_below_threshold_returns_none(fake_oww_module, tone_pcm16):
