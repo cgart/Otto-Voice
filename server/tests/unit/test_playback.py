@@ -89,11 +89,15 @@ def _install_fake_discovery(monkeypatch, *, devices, raise_on_stop=False):
     monkeypatch.setitem(sys.modules, "zeroconf", zc)
 
 
-def _make_cast(name: str, *, status_idle=True, raise_on_set_volume=False, raise_on_disconnect=False):
+def _make_cast(name: str, *, status_idle=True, playing=True, raise_on_set_volume=False, raise_on_disconnect=False):
     """Build a fake cast device that simulates pychromecast's API."""
     cast = MagicMock(name=f"cast-{name}")
     cast.name = name
     cast.wait = MagicMock()
+    # Mirror pychromecast's real signature `disconnect(timeout=None)` so a
+    # call passing the wrong kwarg (e.g. the old `blocking=`) raises here
+    # instead of being silently accepted by a bare MagicMock.
+    cast.disconnect = MagicMock(spec=lambda timeout=None: None)
     if raise_on_set_volume:
         cast.set_volume.side_effect = RuntimeError("vol")
     if raise_on_disconnect:
@@ -102,6 +106,7 @@ def _make_cast(name: str, *, status_idle=True, raise_on_set_volume=False, raise_
     mc.play_media = MagicMock()
     mc.block_until_active = MagicMock()
     mc.status = MagicMock()
+    mc.status.player_is_playing = playing  # already PLAYING -> phase 1 no-op
     mc.status.player_is_idle = status_idle
     cast.media_controller = mc
     return cast
@@ -223,6 +228,8 @@ async def test_play_idle_loop_iterates_then_exits(monkeypatch):
     state = {"reads": 0}
 
     class _Status:
+        player_is_playing = True  # already playing -> phase 1 is a no-op
+
         @property
         def player_is_idle(self):
             state["reads"] += 1
@@ -241,6 +248,56 @@ async def test_play_idle_loop_iterates_then_exits(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_play_waits_for_playback_to_start(monkeypatch):
+    """player_is_playing is False on the first read (stale IDLE from the
+    previous clip) then flips True, so phase 1 waits for the clip to start
+    before the end-of-stream wait — closing the self-echo window."""
+    state = {"reads": 0}
+
+    class _Status:
+        player_is_idle = True  # phase 2 returns once we're playing
+
+        @property
+        def player_is_playing(self):
+            state["reads"] += 1
+            return state["reads"] > 1  # False first, True after
+
+    cast = _make_cast("Living Room")
+    cast.media_controller.status = _Status()
+    _install_fake_pychromecast(monkeypatch, casts=[cast])
+
+    import otto_voice.media_server.playback as pb
+    monkeypatch.setattr(pb.time, "sleep", lambda _s: None)
+
+    p = ChromecastPlayer()
+    res = await p.play("Living Room", "http://x", content_type="audio/mpeg", volume=10)
+    assert res.ok is True
+    assert state["reads"] >= 2  # entered the phase-1 wait, then proceeded
+
+
+@pytest.mark.asyncio
+async def test_play_falls_through_when_playback_never_starts(monkeypatch):
+    """If the device is never observed PLAYING, phase 1 breaks after the
+    start timeout and phase 2 (already idle) completes the call."""
+    cast = _make_cast("Living Room", playing=False, status_idle=True)
+    _install_fake_pychromecast(monkeypatch, casts=[cast])
+
+    import otto_voice.media_server.playback as pb
+    state = {"calls": 0}
+
+    def _fast_mono():
+        state["calls"] += 1
+        return state["calls"] * 70.0  # blow past the 5s start budget at once
+
+    monkeypatch.setattr(pb.time, "monotonic", _fast_mono)
+    monkeypatch.setattr(pb.time, "sleep", lambda _s: None)
+
+    p = ChromecastPlayer()
+    res = await p.play("Living Room", "http://x", content_type="audio/mpeg", volume=10)
+    assert res.ok is True
+
+
+@pytest.mark.asyncio
 async def test_play_disconnects_cast_and_swallows_disconnect_error(monkeypatch):
     """Cleanup disconnects the cast (so no zombie socket worker is left)
     and swallows a disconnect error."""
@@ -249,7 +306,10 @@ async def test_play_disconnects_cast_and_swallows_disconnect_error(monkeypatch):
     p = ChromecastPlayer()
     res = await p.play("Living Room", "http://x", content_type="audio/mpeg", volume=10)
     assert res.ok is True
-    cast.disconnect.assert_called_once()  # cleanup ran despite the error
+    # Cleanup ran despite the error, and used the real API shape
+    # (`timeout=`, not the old `blocking=`) so the socket worker is stopped
+    # and joined rather than left reconnecting.
+    cast.disconnect.assert_called_once_with(timeout=5.0)
 
 
 @pytest.mark.asyncio
@@ -262,3 +322,28 @@ async def test_play_get_listed_raises_returns_failure(monkeypatch):
     res = await p.play("Living Room", "http://x", content_type="audio/mpeg", volume=10)
     assert res.ok is False
     assert "discover boom" in res.detail
+
+
+@pytest.mark.asyncio
+async def test_play_returns_after_expected_duration_when_idle_is_late(monkeypatch):
+    """A receiver can report IDLE many seconds late; with an expected_ms
+    bound, play() returns after the clip's duration (+grace) instead of
+    holding the turn open waiting for the stale IDLE."""
+    cast = _make_cast("Living Room", status_idle=False)  # never reports idle
+    _install_fake_pychromecast(monkeypatch, casts=[cast])
+
+    import otto_voice.media_server.playback as pb
+    state = {"calls": 0}
+
+    def _mono():
+        state["calls"] += 1
+        return state["calls"] * 2.0  # advance 2s per read -> deadline reached
+
+    monkeypatch.setattr(pb.time, "monotonic", _mono)
+    monkeypatch.setattr(pb.time, "sleep", lambda _s: None)
+
+    p = ChromecastPlayer()
+    res = await p.play(
+        "Living Room", "http://x", content_type="audio/mpeg", volume=10, expected_ms=500
+    )
+    assert res.ok is True  # bounded by expected_ms + grace, not the missing IDLE

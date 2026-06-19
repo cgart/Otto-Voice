@@ -172,13 +172,31 @@ normative; "may" is permissive. Companion docs:
    2. `cast.wait()`, `set_volume(clamp(volume/100, 0.0, 1.0))`,
       `media_controller.play_media(url, content_type)`,
       `block_until_active(timeout=5.0)`.
-   3. Poll `media_controller.status.player_is_idle` every 0.5 s
-      until it goes idle, with a hard 60 s ceiling. Exceeding the
-      ceiling shall return `PlaybackResult(False, "playback timeout")`.
+   3. Block until the clip has actually finished playing, in two
+      phases: (a) wait (≤5 s) until `media_controller.status.player_is_playing`
+      so a stale `IDLE` from the *previous* clip can't make `play()`
+      return before any audio starts; then (b) wait for end-of-stream —
+      `media_controller.status.player_is_idle` OR, when the caller passes
+      `expected_ms` (the clip's duration), `expected_ms + grace` elapsed,
+      whichever comes first — with a hard 60 s ceiling →
+      `PlaybackResult(False, "playback timeout")`. The `expected_ms` bound
+      matters because some receivers report `IDLE` many seconds late (a
+      missed status push), which would otherwise hold the turn open. The
+      caller (orchestrator) therefore only completes the turn — and
+      re-opens the mic in conversation mode — after the speaker is silent,
+      so a separate cast speaker can't echo the reply back into the mic.
+      The orchestrator passes `TtsResult.duration_estimate_ms`, which each
+      TTS backend now populates (exact from PCM for Piper/Gemini; from the
+      MP3 byte length at 128 kbps for ElevenLabs).
    4. On any exception, return `PlaybackResult(False, str(e))`.
    5. **Always** (a `finally`) disconnect the cast and stop the
       discovery browser, so no reconnecting socket-worker threads are
-      left behind. Cleanup errors are swallowed.
+      left behind. The disconnect shall use `pychromecast`'s real API,
+      `cast.disconnect(timeout=<finite>)` — which stops the socket client
+      **and** joins its worker thread — NOT a `blocking=` keyword (which
+      that version does not accept; the resulting `TypeError`, swallowed
+      by the cleanup, would leave the connection and a reconnect storm
+      alive). Cleanup errors are swallowed.
 - **MS-R23** `volume` shall be passed in as `0..100`. The adapter
   shall clamp before scaling to `[0.0, 1.0]`. `silent` (volume `0`)
   shall play at `0.0` not skip the call (the orchestrator may rely

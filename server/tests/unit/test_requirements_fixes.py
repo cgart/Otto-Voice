@@ -221,7 +221,7 @@ async def test_playback_failure_broadcasts_fail_and_error_events():
         async def list_devices(self):
             return []
 
-        async def play(self, friendly_name, url, *, content_type, volume):
+        async def play(self, friendly_name, url, *, content_type, volume, expected_ms=None):
             from otto_voice.media_server.playback import PlaybackResult
 
             return PlaybackResult(False, "cast unreachable")

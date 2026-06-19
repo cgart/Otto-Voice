@@ -519,7 +519,7 @@ class _FailPlayer:
     async def list_devices(self):
         return list(self.devices)
 
-    async def play(self, friendly_name, url, *, content_type, volume):
+    async def play(self, friendly_name, url, *, content_type, volume, expected_ms=None):
         return PlaybackResult(False, "no chrome")
 
 
