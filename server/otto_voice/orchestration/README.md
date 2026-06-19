@@ -179,6 +179,16 @@ ESPHome bridge. "Shall" is normative; "may" is permissive. Companion docs:
   seam for upstream surfaces that decide to record themselves; the
   ESPHome bridge does **not** use it (server-side wake is the only
   capture trigger in bridge mode, ORCH-R82).
+- **ORCH-R38** `start_wake_stream(satellite_id)` shall provide an
+  *ambient wake-streaming* entrypoint used by the console microphone
+  "wake word" test: it shall return `False` when
+  `state.can_accept_wake()` is `False`, otherwise ensure the satellite's
+  resources (ring buffer + wake engine) exist **without** beginning a
+  capture, so that frames subsequently delivered via `on_audio_frame`
+  run through real wake-word detection — a wake hit then drives the full
+  pipeline exactly like an external device. Unlike `start_capture`
+  (ORCH-R23) it neither opens a capture nor sets the force flag, so the
+  normal directed/intelligible decision applies to the resulting turn.
 
 ### Turn lifecycle (state-machine driver)
 

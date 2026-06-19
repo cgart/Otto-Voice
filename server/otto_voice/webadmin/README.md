@@ -215,15 +215,19 @@ Companion document: `docs/contracts/control-web-console.md`.
   which the microphone injection (WEB-R55) requires on a LAN IP.
 - **WEB-R55** `GET /api/mic` shall upgrade to a websocket for streaming
   the operator's browser microphone into the pipeline. On connect it
-  shall call the injected `on_mic_start` (open a capture as if a wake
-  word fired); when that returns falsy, or no mic handlers are wired, it
-  shall send `{"type":"error","detail":...}` and close. On success it
-  shall send `{"type":"started"}`, forward each binary frame via
-  `on_mic_frame`, and on a text `"stop"` message or socket close call
-  `on_mic_stop` (force-seal). The `?force=1` query param is passed to
-  `on_mic_start` so the turn runs even on non-directed/unintelligible
-  speech (console "reply even if not addressed to Otto"). This drives
-  the whole pipeline except wake-word detection (ORCH-R91).
+  shall call the injected `on_mic_start(force, wake)`; when that returns
+  falsy, or no mic handlers are wired, it shall send
+  `{"type":"error","detail":...}` and close. On success it shall send
+  `{"type":"started"}`, forward each binary frame via `on_mic_frame`,
+  and on a text `"stop"` message or socket close call `on_mic_stop`. Two
+  query flags shape the run, both defaulting to off:
+   - `?force=1` runs the turn even on non-directed/unintelligible speech
+     (console "reply even if not addressed to Otto").
+   - `?wake=1` routes the frames through real wake-word detection (the
+     operator must say the wake phrase) instead of capturing immediately
+     (ORCH-R38) — exercising the full external-device path including
+     wake detection. With `wake` off, the whole pipeline is driven
+     except wake-word detection (ORCH-R91).
 - **WEB-R52** `GET /api/secret?path=<dotted>` shall return
   `{"path":<path>,"value":<unredacted value>}` for a secret leaf
   (last path segment in `SECRET_FIELD_NAMES`), powering the console's

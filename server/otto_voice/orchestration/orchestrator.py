@@ -173,6 +173,24 @@ class Orchestrator:
         self._capture_force = force
         return True
 
+    async def start_wake_stream(self, satellite_id: str) -> bool:
+        """Prime a satellite for *ambient wake-word streaming* (ORCH-R38).
+
+        Used by the console microphone "wake word" test. Unlike
+        `start_capture` (which opens a capture immediately), this only
+        ensures the satellite's ring buffer + wake engine exist, so that
+        subsequently streamed frames run through real wake-word detection in
+        `on_audio_frame` — exactly the external-device path. A wake hit then
+        drives the full pipeline (capture → AU → gateway → TTS → playback),
+        with the normal directed/intelligible decision applying. Returns
+        False when the server cannot currently accept a wake (busy / not
+        idle), so the caller can surface it.
+        """
+        if not self._state.can_accept_wake():
+            return False
+        self._ensure_satellite(satellite_id)
+        return True
+
     async def end_capture(self, satellite_id: str) -> bool:
         """Force-finalize an in-flight capture for `satellite_id`.
 

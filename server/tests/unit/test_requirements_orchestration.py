@@ -255,6 +255,53 @@ async def test_per_satellite_resources_dropped_on_disconnect():
         await media.stop()
 
 
+@pytest.mark.asyncio
+async def test_start_wake_stream_primes_satellite_without_capture():
+    """@req ORCH-R38: start_wake_stream ensures the ring buffer + wake engine
+    for ambient wake-word streaming (console mic 'wake' test) without opening
+    a capture, so on_audio_frame runs real wake detection."""
+    cfg = _make_config()
+    sm = StateMachine()
+    sm.transition(RuntimeState.IDLE)
+    media = MediaServer(MediaConfig(port=0))
+    await media.start()
+    try:
+        orch = Orchestrator(
+            state=sm, config=cfg,
+            wake_engine_factory=lambda s: FakeWakeEngine(satellite_id=s),
+            au_backend=FakeAU(), gateway=FakeOpenClaw(),
+            tts=FakeTts(), media=media, player=FakePlayer(),
+        )
+        assert await orch.start_wake_stream("console-mic") is True
+        assert "console-mic" in orch._ring  # noqa: SLF001
+        assert "console-mic" in orch._wake  # noqa: SLF001
+        assert orch._capture is None  # noqa: SLF001  - no capture opened
+        assert sm.state == RuntimeState.IDLE  # still ready for a wake hit
+    finally:
+        await media.stop()
+
+
+@pytest.mark.asyncio
+async def test_start_wake_stream_returns_false_when_busy():
+    """@req ORCH-R38: start_wake_stream primes nothing and returns False when
+    the server cannot currently accept a wake (not idle)."""
+    cfg = _make_config()
+    sm = StateMachine()  # UNCONFIGURED -> can_accept_wake() is False
+    media = MediaServer(MediaConfig(port=0))
+    await media.start()
+    try:
+        orch = Orchestrator(
+            state=sm, config=cfg,
+            wake_engine_factory=lambda s: FakeWakeEngine(satellite_id=s),
+            au_backend=FakeAU(), gateway=FakeOpenClaw(),
+            tts=FakeTts(), media=media, player=FakePlayer(),
+        )
+        assert await orch.start_wake_stream("console-mic") is False
+        assert "console-mic" not in orch._ring  # noqa: SLF001
+    finally:
+        await media.stop()
+
+
 # ---------------------------------------------------------------------------
 # ORCH-R13 — at most one CaptureSession in flight
 # ---------------------------------------------------------------------------
