@@ -39,4 +39,10 @@ class ElevenLabsTtsBackend:
             audio = b"".join(chunks)
         except Exception as e:
             raise TtsError("ELEVENLABS_CALL", str(e)) from e
-        return TtsResult(audio=audio, mime="audio/mpeg")
+        # mp3_44100_128 is 128 kbps == 16 bytes/ms, so the byte length is a
+        # good duration estimate (used to bound the cast playback wait).
+        return TtsResult(
+            audio=audio,
+            mime="audio/mpeg",
+            duration_estimate_ms=round(len(audio) / 16),
+        )

@@ -73,6 +73,8 @@ async def test_elevenlabs_synthesize_concatenates_byte_chunks(fake_elevenlabs):
     assert isinstance(out, TtsResult)
     assert out.audio == b"\xff\xfb\x90\x44"  # non-bytes was skipped
     assert out.mime == "audio/mpeg"
+    # 128 kbps == 16 bytes/ms; this duration bounds the cast playback wait.
+    assert out.duration_estimate_ms == round(len(out.audio) / 16)
     assert fake_elevenlabs["last_voice_id"] == "V1"
     assert fake_elevenlabs["last_text"] == "hi otto"
     assert fake_elevenlabs["last_format"] == "mp3_44100_128"

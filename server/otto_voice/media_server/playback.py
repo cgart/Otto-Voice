@@ -21,6 +21,9 @@ log = logging.getLogger(__name__)
 # previous clip); _PLAY_FINISH caps the end-of-stream wait.
 _PLAY_START_TIMEOUT_S = 5.0
 _PLAY_FINISH_TIMEOUT_S = 60.0
+# Extra time over the clip's expected duration to allow for cast buffering
+# before we treat playback as finished (when the receiver reports IDLE late).
+_PLAY_GRACE_S = 3.0
 
 
 @dataclass(slots=True)
@@ -31,7 +34,7 @@ class PlaybackResult:
 
 class Player(Protocol):
     async def list_devices(self) -> list[str]: ...
-    async def play(self, friendly_name: str, url: str, *, content_type: str, volume: int) -> PlaybackResult: ...
+    async def play(self, friendly_name: str, url: str, *, content_type: str, volume: int, expected_ms: int | None = None) -> PlaybackResult: ...
 
 
 class FakePlayer:
@@ -44,10 +47,11 @@ class FakePlayer:
     async def list_devices(self) -> list[str]:
         return list(self.devices)
 
-    async def play(self, friendly_name: str, url: str, *, content_type: str, volume: int) -> PlaybackResult:
+    async def play(self, friendly_name: str, url: str, *, content_type: str, volume: int, expected_ms: int | None = None) -> PlaybackResult:
         if friendly_name not in self.devices:
             return PlaybackResult(False, f"unknown device {friendly_name}")
         self.calls.append((friendly_name, url, content_type, volume))
+        self.last_expected_ms = expected_ms
         return PlaybackResult(True)
 
 
@@ -106,11 +110,16 @@ class ChromecastPlayer:
         *,
         content_type: str,
         volume: int,
+        expected_ms: int | None = None,
     ) -> PlaybackResult:
-        return await asyncio.to_thread(self._play_blocking, friendly_name, url, content_type, volume)
+        return await asyncio.to_thread(
+            self._play_blocking, friendly_name, url, content_type, volume, expected_ms
+        )
 
     @staticmethod
-    def _play_blocking(name: str, url: str, content_type: str, volume: int) -> PlaybackResult:
+    def _play_blocking(
+        name: str, url: str, content_type: str, volume: int, expected_ms: int | None = None
+    ) -> PlaybackResult:
         try:
             import pychromecast  # type: ignore
         except Exception as e:  # pragma: no cover
@@ -125,6 +134,7 @@ class ChromecastPlayer:
             cast.wait()
             cast.set_volume(max(0.0, min(1.0, volume / 100.0)))
             mc = cast.media_controller
+            t_play = time.monotonic()
             mc.play_media(url, content_type)
             mc.block_until_active(timeout=5.0)
             # Phase 1: wait until the NEW clip is actually playing. Right
@@ -135,17 +145,26 @@ class ChromecastPlayer:
             # re-open the mic while the cast is still playing the reply, which
             # the (separate) Voice PE mic then captures as a self-echo. Wait
             # (bounded) for it to start before waiting for it to finish.
-            t0 = time.monotonic()
             while not mc.status.player_is_playing:
-                if time.monotonic() - t0 > _PLAY_START_TIMEOUT_S:
+                if time.monotonic() - t_play > _PLAY_START_TIMEOUT_S:
                     break  # never observed playing (ultra-short/cached clip)
                 time.sleep(0.1)
-            # Phase 2: wait for end-of-stream.
+            # Phase 2: wait for end-of-stream, but bound by the clip's known
+            # duration. Some receivers report IDLE many seconds late (a
+            # missed status push picked up on the next periodic update),
+            # which would otherwise hold the whole turn — and the device LED
+            # — open. `expected_ms` (from the TTS backend) makes the wait
+            # device-independent; `_PLAY_GRACE_S` covers cast buffering.
+            deadline = (
+                t_play + expected_ms / 1000.0 + _PLAY_GRACE_S if expected_ms else None
+            )
             t1 = time.monotonic()
             while not mc.status.player_is_idle:
-                time.sleep(0.25)
+                if deadline is not None and time.monotonic() >= deadline:
+                    break  # clip should have finished; don't wait for a late IDLE
                 if time.monotonic() - t1 > _PLAY_FINISH_TIMEOUT_S:
                     return PlaybackResult(False, "playback timeout")
+                time.sleep(0.25)
             return PlaybackResult(True)
         except Exception as e:
             return PlaybackResult(False, str(e))

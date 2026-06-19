@@ -79,5 +79,8 @@ class GeminiTtsBackend:
         # Gemini returns 24 kHz PCM16 raw; wrap in WAV then transcode.
         from ....core.wav import pcm16_to_wav
         wav = pcm16_to_wav(audio_bytes, sample_rate_hz=24000, channels=1)
+        # Exact duration from the PCM (2 bytes/sample @ 24000 Hz) — used to
+        # bound the cast playback wait.
+        duration_ms = round(len(audio_bytes) / 2 / 24000 * 1000)
         mp3 = await _wav_to_mp3(wav)
-        return TtsResult(audio=mp3, mime="audio/mpeg")
+        return TtsResult(audio=mp3, mime="audio/mpeg", duration_estimate_ms=duration_ms)

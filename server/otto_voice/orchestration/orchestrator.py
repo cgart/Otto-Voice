@@ -582,7 +582,13 @@ class Orchestrator:
         profile = get_profile(profile_name)
         self._broadcast_event("playback", {"phase": "start"})
         result = await self._player.play(
-            device, url, content_type=tts.mime, volume=profile.volume
+            device,
+            url,
+            content_type=tts.mime,
+            volume=profile.volume,
+            # Bound the playback wait by the clip's length so a receiver that
+            # reports IDLE late can't hold the turn (and LED) open (MS-R22).
+            expected_ms=tts.duration_estimate_ms,
         )
         if not result.ok:
             self._broadcast_event("playback", {"phase": "fail"})

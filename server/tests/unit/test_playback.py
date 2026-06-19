@@ -315,3 +315,28 @@ async def test_play_get_listed_raises_returns_failure(monkeypatch):
     res = await p.play("Living Room", "http://x", content_type="audio/mpeg", volume=10)
     assert res.ok is False
     assert "discover boom" in res.detail
+
+
+@pytest.mark.asyncio
+async def test_play_returns_after_expected_duration_when_idle_is_late(monkeypatch):
+    """A receiver can report IDLE many seconds late; with an expected_ms
+    bound, play() returns after the clip's duration (+grace) instead of
+    holding the turn open waiting for the stale IDLE."""
+    cast = _make_cast("Living Room", status_idle=False)  # never reports idle
+    _install_fake_pychromecast(monkeypatch, casts=[cast])
+
+    import otto_voice.media_server.playback as pb
+    state = {"calls": 0}
+
+    def _mono():
+        state["calls"] += 1
+        return state["calls"] * 2.0  # advance 2s per read -> deadline reached
+
+    monkeypatch.setattr(pb.time, "monotonic", _mono)
+    monkeypatch.setattr(pb.time, "sleep", lambda _s: None)
+
+    p = ChromecastPlayer()
+    res = await p.play(
+        "Living Room", "http://x", content_type="audio/mpeg", volume=10, expected_ms=500
+    )
+    assert res.ok is True  # bounded by expected_ms + grace, not the missing IDLE

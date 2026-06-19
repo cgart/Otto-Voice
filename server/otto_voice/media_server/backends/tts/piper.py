@@ -34,5 +34,8 @@ class PiperTtsBackend:
         # Piper --output_raw emits 22050 Hz PCM16 mono.
         from ....core.wav import pcm16_to_wav
         wav = pcm16_to_wav(wav_raw, sample_rate_hz=22050, channels=1)
+        # Exact duration from the PCM (2 bytes/sample @ 22050 Hz) — used to
+        # bound the cast playback wait.
+        duration_ms = round(len(wav_raw) / 2 / 22050 * 1000)
         mp3 = await _wav_to_mp3(wav)
-        return TtsResult(audio=mp3, mime="audio/mpeg")
+        return TtsResult(audio=mp3, mime="audio/mpeg", duration_estimate_ms=duration_ms)
