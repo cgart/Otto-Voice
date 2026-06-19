@@ -260,9 +260,14 @@ class App:
     # pipeline as if a wake word had fired ("console-mic" satellite).
     _MIC_SATELLITE = "console-mic"
 
-    async def _mic_start(self, force: bool = False) -> bool:
+    async def _mic_start(self, force: bool = False, wake: bool = False) -> bool:
         if self._orch is None:
             return False
+        if wake:
+            # Wake-word mode: stream through real wake detection (the full
+            # external-device path) instead of capturing immediately. The
+            # user must say the wake phrase; a hit drives the whole pipeline.
+            return await self._orch.start_wake_stream(self._MIC_SATELLITE)
         return await self._orch.start_capture(self._MIC_SATELLITE, force=force)
 
     async def _mic_frame(self, pcm16: bytes) -> None:

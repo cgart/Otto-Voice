@@ -38,9 +38,11 @@ ReloadHandler = Callable[[RuntimeConfig], Awaitable[None]]
 RestartHandler = Callable[[], Awaitable[None]]
 TestAnnouncementHandler = Callable[[str], Awaitable[None]]
 TestTurnHandler = Callable[[str, "str | None"], Awaitable[dict]]
-# Console microphone injection: start a capture (returns False when the
-# server is busy/not idle), feed PCM16 frames, and stop (force-seal).
-MicStartHandler = Callable[[bool], Awaitable[bool]]
+# Console microphone injection: start the pipeline (returns False when the
+# server is busy/not idle), feed PCM16 frames, and stop. The two start
+# flags are `force` (reply even on non-directed speech) and `wake` (run the
+# frames through wake-word detection instead of capturing immediately).
+MicStartHandler = Callable[[bool, bool], Awaitable[bool]]
 MicFrameHandler = Callable[[bytes], Awaitable[None]]
 MicStopHandler = Callable[[], Awaitable[None]]
 
@@ -366,11 +368,15 @@ class WebAdminServer:
     async def _ws_mic(self, request: web.Request) -> web.WebSocketResponse:
         """Stream browser-microphone PCM16 frames into the pipeline.
 
-        On connect, asks the orchestrator to open a capture (as if a wake
-        word had just fired). Each binary frame is forwarded as audio; a
-        text `"stop"` message (or the socket closing) force-seals the
-        capture so the turn runs (capture → understanding → agent → TTS →
-        cast). The whole pipeline is exercised except wake-word detection.
+        On connect, asks the orchestrator to begin. Two query flags shape
+        the run: `force=1` runs the turn even on non-directed/unintelligible
+        speech ("reply even if not addressed to Otto"); `wake=1` routes the
+        frames through real wake-word detection (the full external-device
+        path — the user must say the wake phrase) instead of capturing
+        immediately. Each binary frame is forwarded as audio; a text
+        `"stop"` message (or the socket closing) ends the session (sealing
+        any in-flight capture) so the turn runs (capture → understanding →
+        agent → TTS → cast).
         """
         ws = web.WebSocketResponse(heartbeat=20.0)
         await ws.prepare(request)
@@ -378,10 +384,9 @@ class WebAdminServer:
             await ws.send_json({"type": "error", "detail": "mic injection not available"})
             await ws.close()
             return ws
-        # `force=1` runs the turn even on non-directed/unintelligible
-        # speech (console mic "reply even if not addressed to Otto").
         force = request.query.get("force") == "1"
-        if not await self._on_mic_start(force):
+        wake = request.query.get("wake") == "1"
+        if not await self._on_mic_start(force, wake):
             await ws.send_json({"type": "error", "detail": "busy"})
             await ws.close()
             return ws

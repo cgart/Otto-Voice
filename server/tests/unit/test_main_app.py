@@ -272,12 +272,19 @@ async def test_mic_callbacks_delegate_to_orchestrator(monkeypatch, tmp_path, cfg
     app = App()
     await app._on_bootstrap(RuntimeConfig.model_validate(cfg_dict))  # type: ignore[attr-defined]
     app._orch.start_capture = AsyncMock(return_value=True)  # type: ignore[attr-defined]
+    app._orch.start_wake_stream = AsyncMock(return_value=True)  # type: ignore[attr-defined]
     app._orch.on_audio_frame = AsyncMock()  # type: ignore[attr-defined]
     app._orch.end_capture = AsyncMock(return_value=True)  # type: ignore[attr-defined]
     app._orch.drop_satellite = MagicMock()  # type: ignore[attr-defined]
 
+    # Default (wake bypassed): opens a capture immediately.
     assert await app._mic_start(True) is True  # type: ignore[attr-defined]
     app._orch.start_capture.assert_awaited_once_with("console-mic", force=True)  # type: ignore[attr-defined]
+    app._orch.start_wake_stream.assert_not_awaited()  # type: ignore[attr-defined]
+    # Wake mode: primes the satellite for wake-word streaming instead.
+    assert await app._mic_start(False, True) is True  # type: ignore[attr-defined]
+    app._orch.start_wake_stream.assert_awaited_once_with("console-mic")  # type: ignore[attr-defined]
+    app._orch.start_capture.assert_awaited_once()  # type: ignore[attr-defined]  # not called again
     await app._mic_frame(b"\x01\x02")  # type: ignore[attr-defined]
     app._orch.on_audio_frame.assert_awaited_once_with("console-mic", b"\x01\x02")  # type: ignore[attr-defined]
     await app._mic_stop()  # type: ignore[attr-defined]
