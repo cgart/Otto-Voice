@@ -14,18 +14,27 @@ architecture (see `spec-traceability.md §C.7`) but preserves the
 long-term direction: wake detection, prebuffer, and the state machine
 stay on the server.
 
-## Activation (environment variables)
+## Activation (config or environment variables)
 
-The bridge is activated when `OTTO_ESPHOME_HOST` is set (read in
-`main.py`):
+The bridge can be configured two ways, with config taking precedence
+(CORE-R87):
 
-| Variable | Default | Purpose |
-|----------|---------|---------|
-| `OTTO_ESPHOME_HOST` | (unset = bridge disabled) | ESPHome device host/IP. |
-| `OTTO_ESPHOME_PORT` | `6053` | ESPHome native API port. |
-| `OTTO_ESPHOME_PASSWORD` | `""` | ESPHome API password, if any. |
-| `OTTO_ESPHOME_NOISE_PSK` | `""` | ESPHome noise-encryption PSK. |
-| `OTTO_ESPHOME_SATELLITE_ID` | `otto_ai_assistant` | The `satellite_id` the bridged audio is attributed to. |
+- **Control Web Console / config** — the `esphome` section of
+  `RuntimeConfig` (a tab next to *gateway* in the console). Setting
+  `esphome.host` activates the bridge and **takes over** from the env
+  vars on the next reload; `main.App._apply_esphome_bridge` rebuilds the
+  bridge only when the effective settings change.
+- **Environment variables** (legacy / bootstrap default) — used when
+  `esphome.host` is empty. The bridge is activated when
+  `OTTO_ESPHOME_HOST` is set (read in `main.py`).
+
+| Config field | Env var | Default | Purpose |
+|--------------|---------|---------|---------|
+| `esphome.host` | `OTTO_ESPHOME_HOST` | `""` = bridge disabled | ESPHome device host/IP. |
+| `esphome.port` | `OTTO_ESPHOME_PORT` | `6053` | ESPHome native API port. |
+| `esphome.password` | `OTTO_ESPHOME_PASSWORD` | `""` | ESPHome API password, if any. |
+| `esphome.noise_psk` | `OTTO_ESPHOME_NOISE_PSK` | `""` | ESPHome noise-encryption PSK (must equal the device `api.encryption.key`). |
+| `esphome.satellite_id` | `OTTO_ESPHOME_SATELLITE_ID` | `otto_ai_assistant` | The `satellite_id` the bridged audio is attributed to. |
 
 ## Transport
 

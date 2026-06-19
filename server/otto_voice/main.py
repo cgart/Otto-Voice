@@ -10,7 +10,12 @@ from pathlib import Path
 
 from .capture.wakeword import OpenWakeWordEngine, WakeWordEngine
 from .core.api import ControlApi
-from .core.config import ConfigStore, PiperTtsConfig, RuntimeConfig
+from .core.config import (
+    ConfigStore,
+    EsphomeBridgeConfig,
+    PiperTtsConfig,
+    RuntimeConfig,
+)
 from .core.ingest import IngestConfig, IngestServer
 from .core.state import RuntimeState, StateMachine
 from .media_server import MediaConfig, MediaServer
@@ -117,22 +122,17 @@ class App:
             ssl_context=self._build_webadmin_ssl(cfg_dir),
         )
 
-        async def _frame(sat_id: str, pcm16: bytes) -> None:
-            if self._orch is not None:
-                await self._orch.on_audio_frame(sat_id, pcm16)
-
-        async def _conn(sat_id: str, connected: bool) -> None:
-            if self._orch is not None:
-                await self._orch.on_satellite_connection(sat_id, connected)
-
         self.ingest = IngestServer(
             IngestConfig(port=ingest_port),
-            on_frame=_frame,
-            on_connection=_conn,
+            on_frame=self._satellite_frame,
+            on_connection=self._satellite_conn,
         )
 
         esphome_host = os.environ.get("OTTO_ESPHOME_HOST", "").strip()
         self._bridge: ESPHomeVoiceBridge | None = None
+        # Set once the bridge is (re)built from config so reloads that don't
+        # touch the esphome section don't bounce the connection.
+        self._bridge_settings: tuple | None = None
         if esphome_host:
             self._bridge = ESPHomeVoiceBridge(
                 host=esphome_host,
@@ -140,8 +140,8 @@ class App:
                 password=os.environ.get("OTTO_ESPHOME_PASSWORD", ""),
                 noise_psk=os.environ.get("OTTO_ESPHOME_NOISE_PSK", ""),
                 satellite_id=os.environ.get("OTTO_ESPHOME_SATELLITE_ID", "otto_ai_assistant"),
-                on_connection=_conn,
-                on_frame=_frame,
+                on_connection=self._satellite_conn,
+                on_frame=self._satellite_frame,
             )
 
         self._orch: Orchestrator | None = None
@@ -150,10 +150,53 @@ class App:
         self.discover_interval_seconds: float = 30.0
         self._stop = asyncio.Event()
 
+    # --- satellite audio callbacks (ingest + ESPHome bridge) ----------
+
+    async def _satellite_frame(self, sat_id: str, pcm16: bytes) -> None:
+        if self._orch is not None:
+            await self._orch.on_audio_frame(sat_id, pcm16)
+
+    async def _satellite_conn(self, sat_id: str, connected: bool) -> None:
+        if self._orch is not None:
+            await self._orch.on_satellite_connection(sat_id, connected)
+
+    async def _apply_esphome_bridge(self, ec: EsphomeBridgeConfig) -> None:
+        """(Re)build the ESPHome Voice PE bridge from config (CORE-R87).
+
+        Called on every bootstrap/reload. An empty `host` leaves any
+        existing (e.g. env-configured) bridge untouched. A non-empty `host`
+        takes over: when the effective settings change it stops the current
+        bridge and starts a new one; identical settings are a no-op, so
+        reloads that don't touch the esphome section never bounce the
+        connection.
+        """
+        if not ec.host.strip():
+            return
+        desired = (ec.host.strip(), ec.port, ec.password, ec.noise_psk, ec.satellite_id)
+        if desired == self._bridge_settings:
+            return
+        if self._bridge is not None:
+            await self._bridge.stop()
+        self._bridge_settings = desired
+        self._bridge = ESPHomeVoiceBridge(
+            host=desired[0],
+            port=desired[1],
+            password=desired[2],
+            noise_psk=desired[3],
+            satellite_id=desired[4],
+            on_connection=self._satellite_conn,
+            on_frame=self._satellite_frame,
+        )
+        await self._bridge.start()
+
     # --- bootstrap / lifecycle ----------------------------------------
 
     async def _on_bootstrap(self, cfg: RuntimeConfig) -> None:
         missing = cfg.required_secrets()
+        # (Re)build the ESPHome Voice PE bridge from config before the
+        # orchestrator is constructed, so it picks up the current bridge as
+        # its signal sink (CORE-R87).
+        await self._apply_esphome_bridge(cfg.esphome)
         # Unusable backends degrade the server instead of leaving it
         # UNCONFIGURED; the orchestrator refuses the affected stage
         # until a reload supplies the missing piece (architecture §7).

@@ -110,8 +110,25 @@ def test_core_public_api_exports():
 def test_runtime_config_top_level_sections():
     """@req CORE-R10: RuntimeConfig carries exactly the required sections."""
     fields = set(RuntimeConfig.model_fields.keys())
-    for section in ("gateway", "audio_understanding", "tts", "playback", "audio", "wakeword", "room", "conversation"):
+    for section in ("gateway", "esphome", "audio_understanding", "tts", "playback", "audio", "wakeword", "room", "conversation"):
         assert section in fields, section
+
+
+def test_esphome_bridge_config_defaults_and_bounds():
+    """@req CORE-R87: the esphome bridge section defaults to disabled
+    (empty host) with a 6053 port bound to [1, 65535]."""
+    from pydantic import ValidationError
+
+    from otto_voice.core.config import EsphomeBridgeConfig
+
+    ec = RuntimeConfig.model_validate(_min_config_payload()).esphome
+    assert ec.host == "" and ec.port == 6053
+    assert ec.satellite_id == "otto_ai_assistant"
+    assert ec.password == "" and ec.noise_psk == ""
+    with pytest.raises(ValidationError):
+        EsphomeBridgeConfig(port=0)
+    with pytest.raises(ValidationError):
+        EsphomeBridgeConfig(port=70000)
 
 
 # ---------------------------------------------------------------------------
