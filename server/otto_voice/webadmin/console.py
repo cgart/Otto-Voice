@@ -116,8 +116,10 @@ CONSOLE_HTML = """<!doctype html>
         <hr style="border:none;border-top:1px solid #334155;margin:14px 0">
         <div class="row">
           <button id="mic-btn" onclick="toggleMic()">🎤 Speak (use mic)</button>
-          <label style="flex:0 0 auto;font-size:13px"><input type="checkbox" id="mic-wake"> use wake word detection</label>
-          <label style="flex:0 0 auto;font-size:13px"><input type="checkbox" id="mic-force" checked> reply even if not addressed to Otto</label>
+          <div style="display:flex;flex-direction:column;gap:4px">
+            <label style="flex:0 0 auto;font-size:13px"><input type="checkbox" id="mic-wake"> use wake word detection</label>
+            <label style="flex:0 0 auto;font-size:13px"><input type="checkbox" id="mic-force" checked> reply even if not addressed to Otto</label>
+          </div>
           <span id="mic-status" style="font-size:13px;color:#94a3b8"></span>
         </div>
         <small>Streams your microphone into the pipeline. Default: starts capturing immediately (wake word bypassed). Tick <b>use wake word detection</b> to instead run the frames through the wake engine — say the wake phrase to trigger the real end-to-end turn (capture → understanding → agent → TTS → cast). Click again to stop.</small>
