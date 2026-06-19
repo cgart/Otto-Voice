@@ -152,12 +152,18 @@ normative; "may" is permissive. Companion docs:
 - **CAP-R21** A real wake hit shall return a `WakeEvent` whose
   `confidence` is the underlying engine's score in `[0.0, 1.0]` and
   whose `phrase_id` matches the configured phrase identifier
-  (`wakeword.phrase_id`, default `"ok_nabu"`).
-- **CAP-R22** `OpenWakeWordEngine` shall load the ONNX model file
+  (`wakeword.phrase_id`, default `"ok_otto"`).
+- **CAP-R22** `OpenWakeWordEngine` shall load the wake-word model file
   located at `wakeword.model_path` lazily on construction (so unit
   tests that do not need it never import `onnxruntime`). Multiple
   models per file are not supported in v1; the engine shall key on
   the first model name returned by the library.
+- **CAP-R27** `OpenWakeWordEngine` shall select openWakeWord's
+  `inference_framework` from the model-file extension: `"onnx"` for a
+  `.onnx` path, otherwise `"tflite"`. openWakeWord defaults to `tflite`
+  and *rejects* an `.onnx` model whenever the tflite runtime
+  (a hard openwakeword dependency) is importable, so the framework must
+  be set explicitly for the default `.onnx` model to load.
 - **CAP-R23** `OpenWakeWordEngine.feed(pcm16)` shall emit a
   `WakeEvent` only when the model score is `>= confidence_threshold`
   configured at construction. After a positive emission it shall

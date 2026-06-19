@@ -21,11 +21,12 @@ def fake_oww_module(monkeypatch):
     """Install a fake openwakeword.model.Model that we can program."""
     fake_model_class = MagicMock(name="Model")
 
-    def _factory(wakeword_models):
+    def _factory(wakeword_models, inference_framework="tflite"):
         instance = MagicMock(name="ModelInstance")
         # Pretend it loaded one model with a key derived from the path
         key = wakeword_models[0].rsplit("/", 1)[-1].rsplit(".", 1)[0]
         instance.models = {key: object()}
+        instance.inference_framework = inference_framework
         instance._scripted_score = 0.0
         instance._reset_calls = 0
 
@@ -62,12 +63,29 @@ def _make_engine(fake_oww_module, *, threshold: float = 0.5):
 
 
 def test_engine_init_loads_model_and_picks_first_key(fake_oww_module):
+    """@req CAP-R22 @req CAP-R27: load the model, key on the first model
+    name, and select the onnx framework for a .onnx model path."""
     engine = _make_engine(fake_oww_module)
     assert engine.satellite_id == "sat1"
     assert engine.phrase_id == "ok_otto"
     fake_oww_module.assert_called_once_with(
         wakeword_models=["/models/wakeword/ok_otto.onnx"],
         inference_framework="onnx",
+    )
+
+
+def test_engine_init_selects_tflite_framework_for_tflite_model(fake_oww_module):
+    """@req CAP-R27: a non-.onnx model path selects the tflite framework
+    (openWakeWord's default), so .tflite models still load."""
+    OpenWakeWordEngine(
+        satellite_id="sat1",
+        model_path="/models/wakeword/ok_otto.tflite",
+        phrase_id="ok_otto",
+        confidence_threshold=0.5,
+    )
+    fake_oww_module.assert_called_once_with(
+        wakeword_models=["/models/wakeword/ok_otto.tflite"],
+        inference_framework="tflite",
     )
 
 
