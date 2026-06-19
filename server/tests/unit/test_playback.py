@@ -89,7 +89,7 @@ def _install_fake_discovery(monkeypatch, *, devices, raise_on_stop=False):
     monkeypatch.setitem(sys.modules, "zeroconf", zc)
 
 
-def _make_cast(name: str, *, status_idle=True, raise_on_set_volume=False, raise_on_disconnect=False):
+def _make_cast(name: str, *, status_idle=True, playing=True, raise_on_set_volume=False, raise_on_disconnect=False):
     """Build a fake cast device that simulates pychromecast's API."""
     cast = MagicMock(name=f"cast-{name}")
     cast.name = name
@@ -102,6 +102,7 @@ def _make_cast(name: str, *, status_idle=True, raise_on_set_volume=False, raise_
     mc.play_media = MagicMock()
     mc.block_until_active = MagicMock()
     mc.status = MagicMock()
+    mc.status.player_is_playing = playing  # already PLAYING -> phase 1 no-op
     mc.status.player_is_idle = status_idle
     cast.media_controller = mc
     return cast
@@ -223,6 +224,8 @@ async def test_play_idle_loop_iterates_then_exits(monkeypatch):
     state = {"reads": 0}
 
     class _Status:
+        player_is_playing = True  # already playing -> phase 1 is a no-op
+
         @property
         def player_is_idle(self):
             state["reads"] += 1
@@ -238,6 +241,56 @@ async def test_play_idle_loop_iterates_then_exits(monkeypatch):
     res = await p.play("Living Room", "http://x", content_type="audio/mpeg", volume=10)
     assert res.ok is True
     assert state["reads"] >= 2  # we entered the loop and exited cleanly
+
+
+@pytest.mark.asyncio
+async def test_play_waits_for_playback_to_start(monkeypatch):
+    """player_is_playing is False on the first read (stale IDLE from the
+    previous clip) then flips True, so phase 1 waits for the clip to start
+    before the end-of-stream wait — closing the self-echo window."""
+    state = {"reads": 0}
+
+    class _Status:
+        player_is_idle = True  # phase 2 returns once we're playing
+
+        @property
+        def player_is_playing(self):
+            state["reads"] += 1
+            return state["reads"] > 1  # False first, True after
+
+    cast = _make_cast("Living Room")
+    cast.media_controller.status = _Status()
+    _install_fake_pychromecast(monkeypatch, casts=[cast])
+
+    import otto_voice.media_server.playback as pb
+    monkeypatch.setattr(pb.time, "sleep", lambda _s: None)
+
+    p = ChromecastPlayer()
+    res = await p.play("Living Room", "http://x", content_type="audio/mpeg", volume=10)
+    assert res.ok is True
+    assert state["reads"] >= 2  # entered the phase-1 wait, then proceeded
+
+
+@pytest.mark.asyncio
+async def test_play_falls_through_when_playback_never_starts(monkeypatch):
+    """If the device is never observed PLAYING, phase 1 breaks after the
+    start timeout and phase 2 (already idle) completes the call."""
+    cast = _make_cast("Living Room", playing=False, status_idle=True)
+    _install_fake_pychromecast(monkeypatch, casts=[cast])
+
+    import otto_voice.media_server.playback as pb
+    state = {"calls": 0}
+
+    def _fast_mono():
+        state["calls"] += 1
+        return state["calls"] * 70.0  # blow past the 5s start budget at once
+
+    monkeypatch.setattr(pb.time, "monotonic", _fast_mono)
+    monkeypatch.setattr(pb.time, "sleep", lambda _s: None)
+
+    p = ChromecastPlayer()
+    res = await p.play("Living Room", "http://x", content_type="audio/mpeg", volume=10)
+    assert res.ok is True
 
 
 @pytest.mark.asyncio

@@ -16,6 +16,13 @@ from typing import Protocol
 log = logging.getLogger(__name__)
 
 
+# Bounds for the cast playback wait. _PLAY_START is how long to wait for a
+# freshly-started clip to be observed PLAYING (clears a stale IDLE from the
+# previous clip); _PLAY_FINISH caps the end-of-stream wait.
+_PLAY_START_TIMEOUT_S = 5.0
+_PLAY_FINISH_TIMEOUT_S = 60.0
+
+
 @dataclass(slots=True)
 class PlaybackResult:
     ok: bool
@@ -120,11 +127,24 @@ class ChromecastPlayer:
             mc = cast.media_controller
             mc.play_media(url, content_type)
             mc.block_until_active(timeout=5.0)
-            # Wait for end-of-stream.
+            # Phase 1: wait until the NEW clip is actually playing. Right
+            # after play_media the media status can still report the
+            # PREVIOUS clip's IDLE (reason FINISHED), so jumping straight to
+            # the end-of-stream wait can return *instantly* — before any
+            # audio plays. That lets the orchestrator finish the turn and
+            # re-open the mic while the cast is still playing the reply, which
+            # the (separate) Voice PE mic then captures as a self-echo. Wait
+            # (bounded) for it to start before waiting for it to finish.
             t0 = time.monotonic()
+            while not mc.status.player_is_playing:
+                if time.monotonic() - t0 > _PLAY_START_TIMEOUT_S:
+                    break  # never observed playing (ultra-short/cached clip)
+                time.sleep(0.1)
+            # Phase 2: wait for end-of-stream.
+            t1 = time.monotonic()
             while not mc.status.player_is_idle:
-                time.sleep(0.5)
-                if time.monotonic() - t0 > 60:
+                time.sleep(0.25)
+                if time.monotonic() - t1 > _PLAY_FINISH_TIMEOUT_S:
                     return PlaybackResult(False, "playback timeout")
             return PlaybackResult(True)
         except Exception as e:

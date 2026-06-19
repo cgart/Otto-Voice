@@ -172,9 +172,15 @@ normative; "may" is permissive. Companion docs:
    2. `cast.wait()`, `set_volume(clamp(volume/100, 0.0, 1.0))`,
       `media_controller.play_media(url, content_type)`,
       `block_until_active(timeout=5.0)`.
-   3. Poll `media_controller.status.player_is_idle` every 0.5 s
-      until it goes idle, with a hard 60 s ceiling. Exceeding the
-      ceiling shall return `PlaybackResult(False, "playback timeout")`.
+   3. Block until the clip has actually finished playing, in two
+      phases: (a) wait (≤5 s) until `media_controller.status.player_is_playing`
+      so a stale `IDLE` from the *previous* clip can't make `play()`
+      return before any audio starts; then (b) poll
+      `media_controller.status.player_is_idle` until end-of-stream, with a
+      hard 60 s ceiling → `PlaybackResult(False, "playback timeout")`. The
+      caller (orchestrator) therefore only completes the turn — and
+      re-opens the mic in conversation mode — after the speaker is silent,
+      so a separate cast speaker can't echo the reply back into the mic.
    4. On any exception, return `PlaybackResult(False, str(e))`.
    5. **Always** (a `finally`) disconnect the cast and stop the
       discovery browser, so no reconnecting socket-worker threads are
