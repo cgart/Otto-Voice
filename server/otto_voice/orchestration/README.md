@@ -307,10 +307,12 @@ config:
   `measured_loudness=loudness_monitor.current_rms`,
   `quiet_max`/`normal_max` from
   `playback.auto_volume.thresholds`, `last_scene_summary=au.scene`,
-  and `room_id=room.id`. The volume passed to `player.play(...)` shall
-  be `get_profile(selected_name).volume`, and the orchestrator shall
+  and `room_id=room.id`. The selected name is validated via
+  `get_profile`; the volume passed to `player.play(...)` shall be the
+  configurable `playback.profile_volumes.volume_for(selected_name)`
+  (defaults match the static registry), and the orchestrator shall
   reflect the chosen profile into runtime state
-  (`set_volume_profile(name)` + `set_volume(profile.volume)`) so the
+  (`set_volume_profile(name)` + `set_volume(volume)`) so the
   console / HA show the volume actually in effect.
 - **ORCH-R41** When `playback.profile_enabled` is False the orchestrator
   shall bypass profiles entirely and pass the runtime manual slider

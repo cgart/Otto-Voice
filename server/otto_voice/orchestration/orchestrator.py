@@ -601,12 +601,13 @@ class Orchestrator:
                 room_id=self._config.room.id,
             )
         )
-        profile = get_profile(profile_name)
-        log.info("playback volume: profile %r → %d%%", profile_name, profile.volume)
+        get_profile(profile_name)  # validate the name (raises for unknown)
+        volume = pb.profile_volumes.volume_for(profile_name)
+        log.info("playback volume: profile %r → %d%%", profile_name, volume)
         # Reflect the active profile into runtime state so the UI/HA match.
         self._state.set_volume_profile(profile_name)
-        self._state.set_volume(profile.volume)
-        return profile.volume
+        self._state.set_volume(volume)
+        return volume
 
     async def _respond(
         self,

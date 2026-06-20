@@ -842,6 +842,20 @@ async def test_manual_slider_mode_uses_state_volume():
 
 
 @pytest.mark.asyncio
+async def test_profile_volume_is_configurable():
+    """@req ORCH-R40: the volume for the selected profile comes from
+    playback.profile_volumes (configurable), not the static registry."""
+    cfg = _cfg_with_playback(profile_enabled=True, profile_volumes={"loud": 70})
+    sm = _idle_sm(cfg)
+    sm.set_volume_profile("loud")
+    from otto_voice.core.profiles import ManualProfileSelector
+
+    vol = await _run_inject_and_get_volume(cfg, sm, selector=ManualProfileSelector())
+    assert vol == 70  # configured override, not the built-in 85
+    assert sm.snapshot().volume == 70
+
+
+@pytest.mark.asyncio
 async def test_manual_profile_mode_uses_runtime_profile():
     """@req ORCH-R40: with profiles on and auto off, the operator's runtime
     profile choice drives the volume (the dropdown now has effect)."""

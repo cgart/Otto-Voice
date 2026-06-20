@@ -162,12 +162,31 @@ class AutoVolumeConfig(BaseModel):
     thresholds: VolumeThresholdsConfig = Field(default_factory=VolumeThresholdsConfig)
 
 
+class ProfileVolumesConfig(BaseModel):
+    """Playback volume (0–100) for each named volume profile.
+
+    Defaults match the built-in profile registry (`core.profiles`).
+    These override the static volumes so an operator can retune how loud
+    e.g. `loud` (party) actually plays.
+    """
+    silent: int = Field(0, ge=0, le=100)
+    quiet: int = Field(20, ge=0, le=100)
+    normal: int = Field(50, ge=0, le=100)
+    loud: int = Field(85, ge=0, le=100)
+
+    def volume_for(self, name: str) -> int:
+        """Configured volume for a known profile name (silent/quiet/
+        normal/loud). Raises AttributeError for any other name."""
+        return getattr(self, name)
+
+
 class PlaybackConfig(BaseModel):
     default_device: str | None = None
-    default_profile: str = "normal"
+    default_profile: Literal["silent", "quiet", "normal", "loud"] = "normal"
     # When False, volume profiles are bypassed entirely and the active
     # playback volume is the runtime manual slider (`state.volume`).
     profile_enabled: bool = True
+    profile_volumes: ProfileVolumesConfig = Field(default_factory=ProfileVolumesConfig)
     auto_volume: AutoVolumeConfig = Field(default_factory=AutoVolumeConfig)
     cooldown_seconds: float = 2.0
 

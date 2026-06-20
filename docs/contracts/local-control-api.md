@@ -41,6 +41,7 @@ Body: full effective configuration.
     "default_device": "Living Room speaker",
     "default_profile": "normal",
     "profile_enabled": true,
+    "profile_volumes": { "silent": 0, "quiet": 20, "normal": 50, "loud": 85 },
     "auto_volume": {
       "enabled": false,
       "measure_interval_seconds": 30.0,

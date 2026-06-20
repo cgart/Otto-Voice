@@ -124,6 +124,14 @@ PARAM_META: dict[str, dict[str, Any]] = {
         "When on, playback volume comes from a volume profile (manual pick or "
         "auto-selected). Turn OFF to bypass profiles entirely and let the runtime "
         "volume slider set the playback volume directly.")},
+    "playback.profile_volumes.silent": {"provider": None, "help": (
+        "Playback volume (0-100) for the 'silent' profile (default 0).")},
+    "playback.profile_volumes.quiet": {"provider": None, "help": (
+        "Playback volume (0-100) for the 'quiet' (night) profile (default 20).")},
+    "playback.profile_volumes.normal": {"provider": None, "help": (
+        "Playback volume (0-100) for the 'normal' (day) profile (default 50).")},
+    "playback.profile_volumes.loud": {"provider": None, "help": (
+        "Playback volume (0-100) for the 'loud' (party) profile (default 85).")},
     "playback.auto_volume.enabled": {"provider": None, "help": (
         "Automatically choose one of three levels from the measured room loudness: "
         "quiet (night), normal (day) or loud (party). When OFF, the operator's "

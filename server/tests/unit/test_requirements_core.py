@@ -251,6 +251,17 @@ def test_default_volume_mode_settings():
     assert pb.auto_volume.thresholds.normal_max == 2000.0
 
 
+def test_profile_volumes_default_to_registry_and_are_configurable():
+    """@req CORE-R13: per-profile playback volumes default to the built-in
+    registry levels and can be overridden + looked up by name."""
+    from otto_voice.core.config import PlaybackConfig, ProfileVolumesConfig
+    pv = PlaybackConfig().profile_volumes
+    assert (pv.silent, pv.quiet, pv.normal, pv.loud) == (0, 20, 50, 85)
+    assert pv.volume_for("loud") == 85
+    custom = ProfileVolumesConfig(loud=70)
+    assert custom.volume_for("loud") == 70
+
+
 def test_default_cooldown_seconds():
     """@req CORE-R13: playback.cooldown_seconds default is 2.0."""
     from otto_voice.core.config import PlaybackConfig

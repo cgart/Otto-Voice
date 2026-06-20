@@ -382,8 +382,11 @@ class App:
             return
         from .core.profiles import get_profile
 
-        profile = get_profile(snap.volume_profile)
-        await self.player.play(device, url, content_type=tts.mime, volume=profile.volume)
+        get_profile(snap.volume_profile)  # validate the name
+        volume = self._orch._config.playback.profile_volumes.volume_for(  # type: ignore[reportPrivateUsage]
+            snap.volume_profile
+        )
+        await self.player.play(device, url, content_type=tts.mime, volume=volume)
 
     async def _on_test_turn(self, text: str, template: str | None = None) -> dict:
         """Text test turn (CORE-R86): inject a simulated speech-detection

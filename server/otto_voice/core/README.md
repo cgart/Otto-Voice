@@ -250,6 +250,10 @@ local-control-api, ha-integration}.md`.
   `VolumeProfile(name, volume, speaking_policy, interruption_allowed)`.
   Numeric volumes shall be `0`, `20`, `50`, `85` respectively;
   `silent.interruption_allowed` shall be `False`; all others `True`.
+  These are the *default* playback volumes — the active volume per
+  profile is configurable via `playback.profile_volumes`
+  (`ProfileVolumesConfig`, same defaults), so an operator can retune how
+  loud each profile plays.
 - **CORE-R31** `get_profile(name)` shall return the profile dataclass
   for `name` or raise `KeyError` for unknown names.
 - **CORE-R32** `ProfileSelector` shall be an async Protocol with

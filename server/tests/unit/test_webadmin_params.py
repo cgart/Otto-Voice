@@ -33,6 +33,16 @@ def test_describe_enum_field_lists_options():
     assert tts["default"] == "elevenlabs"
 
 
+def test_default_profile_is_a_profile_dropdown():
+    # playback.default_profile renders as an enum (dropdown) with the four
+    # profile names — same options as the Live-controls profile picker.
+    params = _by_path(describe_parameters(RuntimeConfig))
+    dp = params["playback.default_profile"]
+    assert dp["type"] == "enum"
+    assert dp["options"] == ["silent", "quiet", "normal", "loud"]
+    assert dp["default"] == "normal"
+
+
 def test_describe_numeric_constraints_and_default():
     params = _by_path(describe_parameters(RuntimeConfig))
     mu = params["audio.max_utterance_seconds"]
