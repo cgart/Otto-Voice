@@ -39,7 +39,7 @@ Constraints v2 must preserve:
 - Output-routing contract unchanged.
 - State machine unchanged.
 
-## v3 — automatic volume profiles
+## v3 — automatic volume profiles (implemented)
 
 Profile selection logic is isolated behind a `ProfileSelector`
 interface:
@@ -49,18 +49,37 @@ class ProfileSelector(Protocol):
     async def select(self, ctx: SelectionContext) -> str: ...
 ```
 
-`SelectionContext` carries everything a future automatic policy might
-need: time of day, HA house state (delivered via a one-way HA→server
-push extension, future), scene metadata from the latest AU output, room
-context, household state, etc.
+`SelectionContext` carries everything a policy might need: the config
+default, the operator's runtime profile choice, the latest measured
+room loudness + thresholds, scene metadata from the latest AU output,
+and room context.
 
-v1 ships `ManualProfileSelector` which simply returns
-`config.playback.default_profile`. v3 swaps in `RuleBasedSelector`
-or `MlSelector`.
+Two selectors ship today (both behind the same Protocol):
 
-The playback layer never reads config directly; it asks
-`profile_selector.select(ctx)` per playback. This is the only seam
-required.
+- **`ManualProfileSelector`** — returns the operator's runtime profile
+  choice (`state.volume_profile`), falling back to
+  `config.playback.default_profile`.
+- **`AutoProfileSelector`** — maps the measured ambient room loudness to
+  a profile via `profile_for_loudness()` and the configurable
+  `playback.auto_volume.thresholds`. The three levels are `quiet`
+  (night), `normal` (day) and `loud` (party). Loudness is produced by
+  `capture.LoudnessMonitor`, which the orchestrator feeds idle
+  (between-turn) frames into; it *measures* at most once per
+  `auto_volume.measure_interval_seconds` (a CPU saver) and *reports* /
+  logs at most once per `auto_volume.report_interval_seconds`.
+
+`main.py` wires the auto selector when `playback.auto_volume.enabled`,
+else the manual one. The orchestrator resolves the active volume in
+three modes (see ORCH-R40/R41/R42):
+
+1. `playback.profile_enabled = False` → manual volume slider only
+   (`state.volume`), profiles bypassed.
+2. profiles on, `auto_volume.enabled = False` → operator's selected
+   profile.
+3. profiles on, `auto_volume.enabled = True` → loudness-driven profile.
+
+The playback layer never reads config directly; the orchestrator passes
+it a resolved integer volume per turn. This is the only seam required.
 
 ## Other forward-compat seams
 

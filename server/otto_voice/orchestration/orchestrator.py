@@ -9,6 +9,7 @@ import logging
 from datetime import datetime, timezone
 
 from ..capture.capture import CaptureParams, CaptureResult, CaptureSession
+from ..capture.loudness import LoudnessMonitor
 from ..capture.ringbuffer import RingBuffer
 from ..capture.silence import SilenceDetector, SilenceParams
 from ..capture.wakeword import CooldownGate, WakeWordEngine
@@ -19,6 +20,8 @@ from ..core.profiles import (
     ProfileSelector,
     SelectionContext,
     get_profile,
+    profile_for_loudness,
+    scene_for_profile,
 )
 from ..core.state import RuntimeState, StateMachine
 from ..media_server import MediaServer
@@ -69,6 +72,7 @@ class Orchestrator:
         media: MediaServer,
         player: Player,
         profile_selector: ProfileSelector | None = None,
+        loudness_monitor: LoudnessMonitor | None = None,
         signal_sink: TurnSignalSink | None = None,
         conversation_broadcaster=None,   # callable: (phase: str, depth: int) -> None
         event_broadcaster=None,          # callable: (event_type: str, payload: dict) -> None
@@ -85,6 +89,11 @@ class Orchestrator:
         self._media = media
         self._player = player
         self._profiles = profile_selector or ManualProfileSelector()
+        # Ambient room-loudness monitor for automatic volume profiles.
+        self._loudness = loudness_monitor or LoudnessMonitor(
+            measure_interval_seconds=config.playback.auto_volume.measure_interval_seconds,
+            report_interval_seconds=config.playback.auto_volume.report_interval_seconds,
+        )
         self._signals = signal_sink
         self._broadcast_conversation = conversation_broadcaster
         self._broadcast = event_broadcaster
@@ -140,6 +149,14 @@ class Orchestrator:
                     self._run_turn(session, was_followup, force)
                 )
             return
+        # Ambient (between-turn) frame: sample room loudness for the
+        # automatic volume profile. Bounded to once per configured
+        # interval inside the monitor (a CPU saver); only sampled while
+        # IDLE so a turn's own speech/TTS-echo never skews the estimate.
+        if self._state.state == RuntimeState.IDLE:
+            sampled = self._loudness.observe(pcm16)
+            if sampled is not None:
+                self._log_loudness_sample(sampled)
         # Otherwise, run wake-word detection.
         if not self._state.can_accept_wake():
             return
@@ -400,6 +417,23 @@ class Orchestrator:
         except Exception:  # pragma: no cover - broadcaster owns its errors
             pass
 
+    def _log_loudness_sample(self, rms: float) -> None:
+        """Log (and broadcast) a periodic ambient-loudness sample plus the
+        profile it maps to, so an operator can tune the thresholds."""
+        th = self._config.playback.auto_volume.thresholds
+        name = profile_for_loudness(rms, quiet_max=th.quiet_max, normal_max=th.normal_max)
+        scene = scene_for_profile(name)
+        log.info(
+            "room loudness rms=%.1f → profile %r (%s) (auto_volume=%s)",
+            rms,
+            name,
+            scene,
+            self._config.playback.auto_volume.enabled,
+        )
+        self._broadcast_event(
+            "loudness", {"rms": round(rms, 1), "profile": name, "scene": scene}
+        )
+
     async def _notify_processing_started(self) -> None:
         if self._signals is not None:
             await self._signals.notify_processing_started()
@@ -534,6 +568,47 @@ class Orchestrator:
             await self._recover_from_exception(e)
 
 
+    async def _select_playback_volume(self, au: AudioUnderstanding) -> int:
+        """Resolve the active playback volume for this turn (ORCH-R40/R41).
+
+        Three modes, driven by config:
+          * `playback.profile_enabled == False` → manual: the runtime
+            volume slider (`state.volume`) is the active volume; profiles
+            are bypassed entirely.
+          * profiles on, `auto_volume.enabled == False` → the operator's
+            runtime profile choice (`ManualProfileSelector`).
+          * profiles on, `auto_volume.enabled == True` → the profile
+            chosen from the measured ambient loudness
+            (`AutoProfileSelector`).
+
+        In profile mode the chosen profile is reflected back into runtime
+        state (`volume_profile` + `volume`) so the console / HA show the
+        volume that is actually in effect.
+        """
+        pb = self._config.playback
+        snap = self._state.snapshot()
+        if not pb.profile_enabled:
+            log.info("playback volume: manual slider %d%% (profiles disabled)", snap.volume)
+            return snap.volume
+        profile_name = await self._profiles.select(
+            SelectionContext(
+                default_profile=pb.default_profile,
+                user_selected_profile=snap.volume_profile,
+                measured_loudness=self._loudness.current_rms,
+                quiet_max=pb.auto_volume.thresholds.quiet_max,
+                normal_max=pb.auto_volume.thresholds.normal_max,
+                last_scene_summary=au.scene,
+                room_id=self._config.room.id,
+            )
+        )
+        get_profile(profile_name)  # validate the name (raises for unknown)
+        volume = pb.profile_volumes.volume_for(profile_name)
+        log.info("playback volume: profile %r → %d%%", profile_name, volume)
+        # Reflect the active profile into runtime state so the UI/HA match.
+        self._state.set_volume_profile(profile_name)
+        self._state.set_volume(volume)
+        return volume
+
     async def _respond(
         self,
         reply: GatewayReply,
@@ -572,20 +647,13 @@ class Orchestrator:
             await self._abort_turn("no_output_device")
             return
 
-        profile_name = await self._profiles.select(
-            SelectionContext(
-                default_profile=self._config.playback.default_profile,
-                last_scene_summary=au.scene,
-                room_id=self._config.room.id,
-            )
-        )
-        profile = get_profile(profile_name)
+        volume = await self._select_playback_volume(au)
         self._broadcast_event("playback", {"phase": "start"})
         result = await self._player.play(
             device,
             url,
             content_type=tts.mime,
-            volume=profile.volume,
+            volume=volume,
             # Bound the playback wait by the clip's length so a receiver that
             # reports IDLE late can't hold the turn (and LED) open (MS-R22).
             expected_ms=tts.duration_estimate_ms,

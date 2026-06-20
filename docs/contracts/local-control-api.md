@@ -40,6 +40,14 @@ Body: full effective configuration.
   "playback": {
     "default_device": "Living Room speaker",
     "default_profile": "normal",
+    "profile_enabled": true,
+    "profile_volumes": { "silent": 0, "quiet": 20, "normal": 50, "loud": 85 },
+    "auto_volume": {
+      "enabled": false,
+      "measure_interval_seconds": 30.0,
+      "report_interval_seconds": 30.0,
+      "thresholds": { "quiet_max": 500.0, "normal_max": 2000.0 }
+    },
     "cooldown_seconds": 2.0
   },
   "audio": {
@@ -125,6 +133,11 @@ Server pushes JSON events:
 - `{"type":"wake","payload":{"phrase":"ok_nabu","confidence":0.91,"timestamp":"..."}}`
 - `{"type":"transcript","payload":{"transcript":"...","speaker":"...","scene":"..."}}`
 - `{"type":"playback","payload":{"phase":"start"|"end"|"fail"}}`
+- `{"type":"loudness","payload":{"rms":<float>,"profile":"quiet"|"normal"|"loud","scene":"night"|"day"|"party"}}`
+  emitted on each ambient room-loudness report (at most once per
+  `playback.auto_volume.report_interval_seconds` while IDLE) with the
+  profile that loudness maps to and its scenario label. Lets an operator
+  tune the thresholds.
 - `{"type":"conversation","payload":{"phase":"continue"|"end","depth":<int>}}`
   emitted when the orchestrator opens a follow-up conversation turn
   (`phase="continue"`, `depth = new conversation_depth`) or when a

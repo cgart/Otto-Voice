@@ -398,6 +398,29 @@ def test_silence_params_defaults():
 
 
 # ---------------------------------------------------------------------------
+# CAP-R36 — LoudnessMonitor interval-bounded sampling
+# ---------------------------------------------------------------------------
+
+
+def test_loudness_monitor_samples_once_per_interval():
+    """@req CAP-R36: observe() samples at most once per interval and
+    EMA-smooths; between ticks it is a no-op returning None."""
+    from otto_voice.capture.loudness import LoudnessMonitor
+
+    ticks = {"t": 0.0}
+    mon = LoudnessMonitor(measure_interval_seconds=30.0, clock=lambda: ticks["t"])
+    loud = b"\x00\x40" * 800  # non-zero PCM16
+    first = mon.observe(loud)
+    assert first is not None and first > 0
+    ticks["t"] = 5.0
+    assert mon.observe(loud) is None  # inside the interval
+    assert mon.current_rms == first
+    ticks["t"] = 40.0
+    again = mon.observe(b"\x00\x00" * 800)  # silence past the interval
+    assert again is not None and again < first  # smoothed down
+
+
+# ---------------------------------------------------------------------------
 # CAP-R40 — CaptureSession prebuffer handling
 # ---------------------------------------------------------------------------
 

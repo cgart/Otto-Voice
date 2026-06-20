@@ -50,7 +50,7 @@ flagged at the bottom.
 | §12.2 | Output controls | `contracts/local-control-api.md` /control/* | `api.py` | unit |
 | §12.3 | Playback observability | `architecture.md §2 #13` events | `playback.py` | unit |
 | §12.4 | Cooldown (default 2 s) | `state-machine.md` | `orchestrator.py` | unit |
-| §13 | Volume profiles | `architecture.md §2 #14`, `extensibility.md v3` | `profiles.py` | unit |
+| §13 | Volume profiles (+ automatic loudness-driven selection) | `architecture.md §2 #14`, `extensibility.md v3` | `profiles.py`, `capture/loudness.py` | unit |
 | §14 | Mute | `state-machine.md` Mute rule | `state.py`, `orchestrator.py` | unit |
 | §15.1–15.4 | HA control plane + secrets | `contracts/ha-integration.md` | `custom_components/otto_voice/config_flow.py` | manual |
 | §15.5 | HA fields | `contracts/ha-integration.md` config-flow fields | `config_flow.py` | manual |
@@ -75,8 +75,10 @@ architecture. Findings:
   prebuffer extraction (§6.3) — same component.
 - "One active TTS backend at runtime" (§11.3) is consistent with the
   HA `select.speech_synthesis_backend` design.
-- "Profile selection is manual only" (§13.3) is consistent with the
-  v1 `ManualProfileSelector` and the v3 seam in `extensibility.md`.
+- "Profile selection is manual only" (§13.3) was the v1 baseline
+  (`ManualProfileSelector`); the v3 seam in `extensibility.md` is now
+  filled by `AutoProfileSelector` (room-loudness driven, opt-in via
+  `playback.auto_volume.enabled`).
 - "Voice server may start UNCONFIGURED" (§15.2) is consistent with
   the state-machine `UNCONFIGURED` state and the `409` semantics on
   control endpoints.

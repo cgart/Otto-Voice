@@ -37,8 +37,10 @@ from otto_voice.core import (
     ControlApi,
 
     # profiles
-    VolumeProfile, PROFILES, get_profile,
-    ProfileSelector, ManualProfileSelector, SelectionContext,
+    VolumeProfile, PROFILES, get_profile, profile_for_loudness,
+    PROFILE_SCENES, scene_for_profile,
+    ProfileSelector, ManualProfileSelector, AutoProfileSelector,
+    SelectionContext,
 
     # event types
     WakeEvent, CaptureClip, PlaybackEvent, SatelliteConnection,
@@ -248,14 +250,37 @@ local-control-api, ha-integration}.md`.
   `VolumeProfile(name, volume, speaking_policy, interruption_allowed)`.
   Numeric volumes shall be `0`, `20`, `50`, `85` respectively;
   `silent.interruption_allowed` shall be `False`; all others `True`.
+  These are the *default* playback volumes — the active volume per
+  profile is configurable via `playback.profile_volumes`
+  (`ProfileVolumesConfig`, same defaults), so an operator can retune how
+  loud each profile plays.
 - **CORE-R31** `get_profile(name)` shall return the profile dataclass
   for `name` or raise `KeyError` for unknown names.
 - **CORE-R32** `ProfileSelector` shall be an async Protocol with
   `select(ctx: SelectionContext) -> str`. `SelectionContext` shall
-  carry at minimum `default_profile`, `last_scene_summary`, `room_id`
-  to lock the v3 forward-compat seam in `docs/extensibility.md`.
-- **CORE-R33** `ManualProfileSelector` shall always return
-  `ctx.default_profile` regardless of other context fields.
+  carry at minimum `default_profile`, `user_selected_profile`,
+  `measured_loudness`, `quiet_max`, `normal_max`, `last_scene_summary`,
+  `room_id` (the v3 automatic selector consumes the loudness fields;
+  see `docs/extensibility.md`).
+- **CORE-R33** `ManualProfileSelector` shall return
+  `ctx.user_selected_profile` (the operator's runtime profile choice),
+  falling back to `ctx.default_profile` when no runtime profile has
+  been selected.
+- **CORE-R34** `profile_for_loudness(rms, *, quiet_max, normal_max)`
+  shall map an ambient loudness (int16 RMS) to a profile name using
+  ascending thresholds: `< quiet_max → "quiet"`,
+  `< normal_max → "normal"`, else `"loud"`. `"silent"` is never
+  auto-selected (it is an explicit manual choice only).
+- **CORE-R35** `AutoProfileSelector` (spec §13 v3) shall return
+  `profile_for_loudness(ctx.measured_loudness, …)` using the context
+  thresholds, falling back to `ctx.user_selected_profile` (then
+  `ctx.default_profile`) when `measured_loudness is None` (no sample
+  yet). The ambient loudness itself is produced by `LoudnessMonitor`
+  (`capture/loudness.py`, CAP-R36).
+- **CORE-R36** `PROFILE_SCENES` / `scene_for_profile(name)` shall map
+  the three auto-selectable levels to human scenario labels —
+  `quiet → "night"`, `normal → "day"`, `loud → "party"` — and return
+  `""` for any other profile (e.g. `silent`, never auto-selected).
 
 ### Internal events (`events.py`)
 

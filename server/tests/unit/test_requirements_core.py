@@ -31,11 +31,13 @@ from otto_voice.core.events import (
 )
 from otto_voice.core.profiles import (
     PROFILES,
+    AutoProfileSelector,
     ManualProfileSelector,
     ProfileSelector,
     SelectionContext,
     VolumeProfile,
     get_profile,
+    profile_for_loudness,
 )
 from otto_voice.core.state import (
     IllegalTransition,
@@ -234,6 +236,30 @@ def test_default_volume_profile():
     """@req CORE-R13: playback.default_profile default is 'normal'."""
     from otto_voice.core.config import PlaybackConfig
     assert PlaybackConfig().default_profile == "normal"
+
+
+def test_default_volume_mode_settings():
+    """@req CORE-R13: playback profiles default on, auto volume default off
+    with 30 s sampling and ascending RMS thresholds."""
+    from otto_voice.core.config import PlaybackConfig
+    pb = PlaybackConfig()
+    assert pb.profile_enabled is True
+    assert pb.auto_volume.enabled is False
+    assert pb.auto_volume.measure_interval_seconds == 30.0
+    assert pb.auto_volume.report_interval_seconds == 30.0
+    assert pb.auto_volume.thresholds.quiet_max == 500.0
+    assert pb.auto_volume.thresholds.normal_max == 2000.0
+
+
+def test_profile_volumes_default_to_registry_and_are_configurable():
+    """@req CORE-R13: per-profile playback volumes default to the built-in
+    registry levels and can be overridden + looked up by name."""
+    from otto_voice.core.config import PlaybackConfig, ProfileVolumesConfig
+    pv = PlaybackConfig().profile_volumes
+    assert (pv.silent, pv.quiet, pv.normal, pv.loud) == (0, 20, 50, 85)
+    assert pv.volume_for("loud") == 85
+    custom = ProfileVolumesConfig(loud=70)
+    assert custom.volume_for("loud") == 70
 
 
 def test_default_cooldown_seconds():
@@ -574,9 +600,21 @@ def test_get_profile_raises_for_unknown():
 
 
 def test_selection_context_has_required_fields():
-    """@req CORE-R32: SelectionContext carries default_profile, last_scene_summary, room_id."""
-    ctx = SelectionContext(default_profile="normal", last_scene_summary="quiet evening", room_id="lr")
+    """@req CORE-R32: SelectionContext carries the profile-selection fields,
+    including the v3 loudness inputs."""
+    ctx = SelectionContext(
+        default_profile="normal",
+        user_selected_profile="loud",
+        measured_loudness=1234.0,
+        quiet_max=500.0,
+        normal_max=2000.0,
+        last_scene_summary="quiet evening",
+        room_id="lr",
+    )
     assert ctx.default_profile == "normal"
+    assert ctx.user_selected_profile == "loud"
+    assert ctx.measured_loudness == 1234.0
+    assert ctx.quiet_max == 500.0 and ctx.normal_max == 2000.0
     assert ctx.last_scene_summary == "quiet evening"
     assert ctx.room_id == "lr"
 
@@ -587,12 +625,45 @@ def test_selection_context_has_required_fields():
 
 
 @pytest.mark.asyncio
-async def test_manual_selector_returns_default_profile():
-    """@req CORE-R33: ManualProfileSelector always returns ctx.default_profile."""
+async def test_manual_selector_returns_runtime_choice_then_default():
+    """@req CORE-R33: ManualProfileSelector returns the operator's runtime
+    choice, falling back to ctx.default_profile when none is selected."""
     sel = ManualProfileSelector()
-    ctx = SelectionContext(default_profile="quiet", last_scene_summary="party", room_id="kitchen")
-    result = await sel.select(ctx)
-    assert result == "quiet"
+    picked = await sel.select(
+        SelectionContext(default_profile="quiet", user_selected_profile="loud")
+    )
+    assert picked == "loud"
+    fallback = await sel.select(SelectionContext(default_profile="quiet"))
+    assert fallback == "quiet"
+
+
+# ---------------------------------------------------------------------------
+# CORE-R34 / CORE-R35 — loudness mapping + AutoProfileSelector
+# ---------------------------------------------------------------------------
+
+
+def test_profile_for_loudness_ascending_thresholds():
+    """@req CORE-R34: ascending thresholds map RMS to quiet/normal/loud and
+    never to silent."""
+    assert profile_for_loudness(100.0, quiet_max=500.0, normal_max=2000.0) == "quiet"
+    assert profile_for_loudness(1000.0, quiet_max=500.0, normal_max=2000.0) == "normal"
+    assert profile_for_loudness(5000.0, quiet_max=500.0, normal_max=2000.0) == "loud"
+
+
+@pytest.mark.asyncio
+async def test_auto_selector_uses_loudness_else_falls_back():
+    """@req CORE-R35: AutoProfileSelector maps measured loudness, falling back
+    to the runtime/default profile when no sample exists yet."""
+    sel = AutoProfileSelector()
+    chosen = await sel.select(
+        SelectionContext(default_profile="normal", measured_loudness=100.0,
+                         quiet_max=500.0, normal_max=2000.0)
+    )
+    assert chosen == "quiet"
+    fallback = await sel.select(
+        SelectionContext(default_profile="normal", user_selected_profile="loud")
+    )
+    assert fallback == "loud"
 
 
 # ---------------------------------------------------------------------------

@@ -26,12 +26,16 @@ from .config import (
 from .events import CaptureClip, PlaybackEvent, SatelliteConnection, WakeEvent
 from .ingest import IngestConfig, IngestServer
 from .profiles import (
+    PROFILE_SCENES,
     PROFILES,
+    AutoProfileSelector,
     ManualProfileSelector,
     ProfileSelector,
     SelectionContext,
     VolumeProfile,
     get_profile,
+    profile_for_loudness,
+    scene_for_profile,
 )
 from .state import IllegalTransition, RuntimeState, StateMachine, StateSnapshot
 from .wav import pcm16_to_wav
@@ -50,8 +54,12 @@ __all__ = [
     "IngestConfig",
     "IngestServer",
     "GatewayConfig",
+    "AutoProfileSelector",
     "ManualProfileSelector",
     "PROFILES",
+    "PROFILE_SCENES",
+    "profile_for_loudness",
+    "scene_for_profile",
     "PiperTtsConfig",
     "PlaybackConfig",
     "PlaybackEvent",

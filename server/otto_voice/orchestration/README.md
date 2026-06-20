@@ -248,10 +248,9 @@ side effects.
    3. Publish the MP3 via `media.publish(audio, mime)` (returns a
       LAN URL), determine the output device (state snapshot
       `output_device` or `playback.default_device`; missing →
-      `ERROR(reason="no_output_device")`), select the active
-      profile via `profile_selector.select(SelectionContext(...))`,
-      and call `player.play(device, url, content_type=mime,
-      volume=profile.volume)`.
+      `ERROR(reason="no_output_device")`), resolve the active volume
+      via `_select_playback_volume(au)` (ORCH-R40/R41/R42), and call
+      `player.play(device, url, content_type=mime, volume=volume)`.
    4. On `PlaybackResult.ok == False`, route
       `→ ERROR(reason="playback_failed:<detail>") → IDLE`.
    5. On success: `notify_turn_finished()`,
@@ -295,19 +294,42 @@ side effects.
   (dropped non-commands, NO_REPLY, silent follow-up) emit no
   `error` event. Broadcaster failures never break the turn.
 
-### Volume profile selection
+### Volume resolution
 
-- **ORCH-R40** The orchestrator shall consult
-  `profile_selector.select(ctx)` exactly once per turn, immediately
-  before calling `player.play(...)`. `ctx` shall carry
-  `default_profile=playback.default_profile`,
-  `last_scene_summary=au.scene`, and `room_id=room.id`.
-- **ORCH-R41** The volume passed to `player.play(...)` shall come
-  from `get_profile(selected_name).volume`, NOT from
-  `state.snapshot().volume`. The `volume` snapshot field is for HA
-  display purposes; the *active* volume is derived from the active
-  profile. (This was a real bug fixed in PR #4 and is captured here
-  to avoid regression.)
+`_select_playback_volume(au)` resolves the active volume once per turn,
+immediately before `player.play(...)`, in one of three modes driven by
+config:
+
+- **ORCH-R40** When `playback.profile_enabled` is True the orchestrator
+  shall consult `profile_selector.select(ctx)` exactly once per turn.
+  `ctx` shall carry `default_profile=playback.default_profile`,
+  `user_selected_profile=state.snapshot().volume_profile`,
+  `measured_loudness=loudness_monitor.current_rms`,
+  `quiet_max`/`normal_max` from
+  `playback.auto_volume.thresholds`, `last_scene_summary=au.scene`,
+  and `room_id=room.id`. The selected name is validated via
+  `get_profile`; the volume passed to `player.play(...)` shall be the
+  configurable `playback.profile_volumes.volume_for(selected_name)`
+  (defaults match the static registry), and the orchestrator shall
+  reflect the chosen profile into runtime state
+  (`set_volume_profile(name)` + `set_volume(volume)`) so the
+  console / HA show the volume actually in effect.
+- **ORCH-R41** When `playback.profile_enabled` is False the orchestrator
+  shall bypass profiles entirely and pass the runtime manual slider
+  value `state.snapshot().volume` to `player.play(...)`. (This is the
+  "manual volume only" mode; profiles are not consulted.)
+- **ORCH-R42** Automatic profile selection: `main.py` shall wire an
+  `AutoProfileSelector` (instead of `ManualProfileSelector`) when
+  `playback.auto_volume.enabled` is True, and a `LoudnessMonitor`
+  built from `playback.auto_volume.measure_interval_seconds` and
+  `report_interval_seconds`. The three auto-selectable levels are
+  `quiet` (night), `normal` (day) and `loud` (party). In
+  `on_audio_frame`, while the server is IDLE (ambient, between-turn
+  audio), the orchestrator shall feed the frame to
+  `loudness_monitor.observe(...)`; on a report tick it shall log the
+  RMS + mapped profile (+ scene) at INFO and broadcast a `loudness`
+  event (`{rms, profile, scene}`). Both selector and monitor are
+  rebuilt on every `_on_bootstrap` so a config reload takes effect.
 
 ### Audio-understanding backend contract (`backends/audio_understanding/`)
 

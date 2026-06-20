@@ -225,6 +225,21 @@ class App:
                 confidence_threshold=cfg.wakeword.confidence_threshold,
             )
 
+        # Volume-profile selector: automatic (room-loudness driven) when
+        # auto_volume is enabled, else manual (operator's runtime choice).
+        from .capture.loudness import LoudnessMonitor
+        from .core.profiles import AutoProfileSelector, ManualProfileSelector
+
+        profile_selector = (
+            AutoProfileSelector()
+            if cfg.playback.auto_volume.enabled
+            else ManualProfileSelector()
+        )
+        loudness_monitor = LoudnessMonitor(
+            measure_interval_seconds=cfg.playback.auto_volume.measure_interval_seconds,
+            report_interval_seconds=cfg.playback.auto_volume.report_interval_seconds,
+        )
+
         self._orch = Orchestrator(
             state=self.state,
             config=cfg,
@@ -234,6 +249,8 @@ class App:
             tts=tts,
             media=self.media,
             player=self.player,
+            profile_selector=profile_selector,
+            loudness_monitor=loudness_monitor,
             signal_sink=self._bridge,
             conversation_broadcaster=self.api.broadcast_conversation,
             event_broadcaster=self.api.broadcast_event,
@@ -365,8 +382,11 @@ class App:
             return
         from .core.profiles import get_profile
 
-        profile = get_profile(snap.volume_profile)
-        await self.player.play(device, url, content_type=tts.mime, volume=profile.volume)
+        get_profile(snap.volume_profile)  # validate the name
+        volume = self._orch._config.playback.profile_volumes.volume_for(  # type: ignore[reportPrivateUsage]
+            snap.volume_profile
+        )
+        await self.player.play(device, url, content_type=tts.mime, volume=volume)
 
     async def _on_test_turn(self, text: str, template: str | None = None) -> dict:
         """Text test turn (CORE-R86): inject a simulated speech-detection

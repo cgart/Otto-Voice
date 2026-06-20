@@ -134,9 +134,60 @@ class TtsConfig(BaseModel):
     piper: PiperTtsConfig | None = None
 
 
+class VolumeThresholdsConfig(BaseModel):
+    """Ambient room-loudness cut points (RMS on the int16 linear scale,
+    ~0–32767) for automatic volume-profile selection.
+
+    Ascending: a measured loudness below `quiet_max` picks the `quiet`
+    profile (a calm, night-time room), below `normal_max` picks `normal`
+    (a normal daytime room), and anything louder picks `loud` (a noisy,
+    party room). A noisier room therefore plays back louder so the reply
+    stays audible over the ambient noise.
+    """
+    quiet_max: float = Field(500.0, ge=0.0)
+    normal_max: float = Field(2000.0, ge=0.0)
+
+
+class AutoVolumeConfig(BaseModel):
+    """Automatic, loudness-driven volume-profile selection (spec §13 v3).
+
+    Three levels are auto-selected from the measured room loudness:
+    `quiet` (night), `normal` (day) and `loud` (party).
+    """
+    enabled: bool = False
+    # How often the running microphone is sampled to estimate loudness.
+    measure_interval_seconds: float = Field(30.0, ge=1.0, le=600.0)
+    # How often the current loudness estimate is logged / reported.
+    report_interval_seconds: float = Field(30.0, ge=1.0, le=3600.0)
+    thresholds: VolumeThresholdsConfig = Field(default_factory=VolumeThresholdsConfig)
+
+
+class ProfileVolumesConfig(BaseModel):
+    """Playback volume (0–100) for each named volume profile.
+
+    Defaults match the built-in profile registry (`core.profiles`).
+    These override the static volumes so an operator can retune how loud
+    e.g. `loud` (party) actually plays.
+    """
+    silent: int = Field(0, ge=0, le=100)
+    quiet: int = Field(20, ge=0, le=100)
+    normal: int = Field(50, ge=0, le=100)
+    loud: int = Field(85, ge=0, le=100)
+
+    def volume_for(self, name: str) -> int:
+        """Configured volume for a known profile name (silent/quiet/
+        normal/loud). Raises AttributeError for any other name."""
+        return getattr(self, name)
+
+
 class PlaybackConfig(BaseModel):
     default_device: str | None = None
-    default_profile: str = "normal"
+    default_profile: Literal["silent", "quiet", "normal", "loud"] = "normal"
+    # When False, volume profiles are bypassed entirely and the active
+    # playback volume is the runtime manual slider (`state.volume`).
+    profile_enabled: bool = True
+    profile_volumes: ProfileVolumesConfig = Field(default_factory=ProfileVolumesConfig)
+    auto_volume: AutoVolumeConfig = Field(default_factory=AutoVolumeConfig)
     cooldown_seconds: float = 2.0
 
 
