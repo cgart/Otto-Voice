@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 import time
 from dataclasses import dataclass
 from typing import Protocol
@@ -56,52 +57,94 @@ class FakePlayer:
 
 
 class ChromecastPlayer:
+    """Plays media on Chromecast/Nest devices.
+
+    A single long-lived `CastBrowser` runs in the background and keeps a
+    live map of the devices on the LAN (mDNS only — it never opens a
+    connection, so no reconnecting socket workers are left behind). Both
+    `list_devices` and `play` read from that cache, so playback connects
+    *directly* to the already-discovered device instead of doing a fresh,
+    one-shot discovery on every call. That removes the per-play discovery
+    latency and the intermittent "device not discovered" misses a 5 s
+    one-shot scan produced when a device was slow to answer mDNS.
+    """
+
     def __init__(self, discover_timeout: float = 5.0) -> None:
-        self._cached: list[str] = []
         self._discover_timeout = discover_timeout
+        self._lock = threading.Lock()
+        self._zconf = None        # zeroconf.Zeroconf (lazily created)
+        self._browser = None      # pychromecast.discovery.CastBrowser
+        self._started = False     # browser start attempted
+        self._warmed = False      # initial discovery wait done
+
+    # --- persistent discovery -------------------------------------------
+
+    def _ensure_browser(self) -> bool:
+        """Start the long-lived `CastBrowser` once (idempotent, thread-safe).
+
+        Returns True when a browser is available. Uses `CastBrowser`
+        (not `get_chromecasts`, which connects to every device): it only
+        browses mDNS, so it can run forever without hammering devices.
+        """
+        with self._lock:
+            if self._started:
+                return self._browser is not None
+            self._started = True
+            try:
+                import zeroconf  # type: ignore
+                from pychromecast.discovery import (  # type: ignore
+                    CastBrowser,
+                    SimpleCastListener,
+                )
+            except Exception as e:  # pragma: no cover - import guard
+                log.warning("pychromecast import failed: %s", e)
+                return False
+            self._zconf = zeroconf.Zeroconf()
+            self._browser = CastBrowser(SimpleCastListener(), self._zconf)
+            self._browser.start_discovery()
+            return True
+
+    def _device_infos(self) -> dict:
+        return dict(self._browser.devices) if self._browser is not None else {}
+
+    def _discovered_names(self) -> list[str]:
+        return [i.friendly_name for i in self._device_infos().values() if i.friendly_name]
+
+    def _find_info(self, name: str):
+        for info in self._device_infos().values():
+            if info.friendly_name == name:
+                return info
+        return None
+
+    def _list_blocking(self) -> list[str]:
+        if not self._ensure_browser():
+            return []
+        # On first start, give mDNS responses a moment to arrive before the
+        # first read; subsequent calls read the warm cache immediately.
+        if not self._warmed:
+            self._warmed = True
+            time.sleep(self._discover_timeout)
+        return self._discovered_names()
 
     async def list_devices(self) -> list[str]:
-        names = await asyncio.to_thread(self._discover_names, self._discover_timeout)
-        self._cached = names
-        return names
+        return await asyncio.to_thread(self._list_blocking)
 
-    @staticmethod
-    def _discover_names(timeout: float) -> list[str]:
-        """List cast device friendly names via *discovery only*.
-
-        Uses the modern `CastBrowser` (not `get_chromecasts`, which
-        *connects* to every device and is deprecated): repeatedly
-        connecting and dropping devices on each 30 s scan left
-        reconnecting socket-worker threads behind that hammered the cast
-        device. CastBrowser only browses mDNS — it never opens a
-        connection.
-        """
-        try:
-            import zeroconf  # type: ignore
-            from pychromecast.discovery import (  # type: ignore
-                CastBrowser,
-                SimpleCastListener,
-            )
-        except Exception as e:  # pragma: no cover - import guard
-            log.warning("pychromecast import failed: %s", e)
-            return []
-        zconf = zeroconf.Zeroconf()
-        browser = CastBrowser(SimpleCastListener(), zconf)
-        browser.start_discovery()
-        try:
-            time.sleep(timeout)
-            names = [
-                info.friendly_name
-                for info in browser.devices.values()
-                if info.friendly_name
-            ]
-        finally:
+    def close(self) -> None:
+        """Stop the background browser and close zeroconf (on shutdown)."""
+        if self._browser is not None:
             try:
-                browser.stop_discovery()
+                self._browser.stop_discovery()
             except Exception:
                 pass
-            zconf.close()
-        return names
+        if self._zconf is not None:
+            try:
+                self._zconf.close()
+            except Exception:
+                pass
+        self._browser = None
+        self._zconf = None
+
+    # --- playback -------------------------------------------------------
 
     async def play(
         self,
@@ -116,21 +159,33 @@ class ChromecastPlayer:
             self._play_blocking, friendly_name, url, content_type, volume, expected_ms
         )
 
-    @staticmethod
+    def _resolve_info(self, name: str):
+        """Find the device's CastInfo in the cache, with one short grace
+        retry in case discovery hasn't caught up yet."""
+        info = self._find_info(name)
+        if info is None:
+            time.sleep(self._discover_timeout)
+            info = self._find_info(name)
+        return info
+
     def _play_blocking(
-        name: str, url: str, content_type: str, volume: int, expected_ms: int | None = None
+        self, name: str, url: str, content_type: str, volume: int, expected_ms: int | None = None
     ) -> PlaybackResult:
         try:
             import pychromecast  # type: ignore
         except Exception as e:  # pragma: no cover
             return PlaybackResult(False, f"pychromecast missing: {e}")
+        if not self._ensure_browser():
+            return PlaybackResult(False, "cast discovery unavailable")
+        info = self._resolve_info(name)
+        if info is None:
+            known = ", ".join(sorted(self._discovered_names())) or "none"
+            return PlaybackResult(False, f"device {name!r} not discovered (known: {known})")
         cast = None
-        browser = None
         try:
-            casts, browser = pychromecast.get_listed_chromecasts(friendly_names=[name], timeout=5.0)
-            if not casts:
-                return PlaybackResult(False, f"device {name!r} not discovered")
-            cast = casts[0]
+            # Connect directly to the already-discovered device — no fresh
+            # one-shot discovery on the play path.
+            cast = pychromecast.get_chromecast_from_cast_info(info, self._zconf)
             cast.wait()
             cast.set_volume(max(0.0, min(1.0, volume / 100.0)))
             mc = cast.media_controller
@@ -169,12 +224,12 @@ class ChromecastPlayer:
         except Exception as e:
             return PlaybackResult(False, str(e))
         finally:
-            # Always tear down the connection + browser so no
-            # reconnecting socket-worker threads are left behind.
-            ChromecastPlayer._cleanup(cast, browser)
+            # Disconnect the cast (stops + joins its socket worker so no
+            # reconnecting zombie is left). The shared browser keeps running.
+            ChromecastPlayer._cleanup_cast(cast)
 
     @staticmethod
-    def _cleanup(cast: object | None, browser: object | None) -> None:
+    def _cleanup_cast(cast: object | None) -> None:
         if cast is not None:
             try:
                 # `disconnect(timeout=...)` stops the socket client AND joins
@@ -186,11 +241,6 @@ class ChromecastPlayer:
                 # storm — alive). `timeout` is finite so teardown can't block
                 # forever.
                 cast.disconnect(timeout=5.0)  # type: ignore[attr-defined]
-            except Exception:
-                pass
-        if browser is not None:
-            try:
-                browser.stop_discovery()  # type: ignore[attr-defined]
             except Exception:
                 pass
 
