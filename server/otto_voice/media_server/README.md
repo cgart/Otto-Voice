@@ -156,19 +156,30 @@ normative; "may" is permissive. Companion docs:
   `play(friendly_name, url, *, content_type, volume) ->
   PlaybackResult`. `PlaybackResult` shall carry `ok: bool` and a
   best-effort `detail: str`.
-- **MS-R21** `ChromecastPlayer.list_devices()` shall enumerate cast
-  devices by **discovery only** via the modern `CastBrowser` (browse
-  mDNS for the discovery timeout, read `browser.devices`, then stop the
-  browser and close the `zeroconf` instance) and return their friendly
-  names (skipping unresolved entries). It shall NOT use
-  `get_chromecasts`, which *connects* to every device — repeatedly
-  connecting and dropping devices on each periodic scan leaves
-  reconnecting socket-worker threads that hammer the cast device.
+- **MS-R21** `ChromecastPlayer` shall run a **single long-lived**
+  `CastBrowser` (started lazily on first use, idempotent under a lock)
+  that browses mDNS only — it never opens a connection, so it can run
+  forever without leaving reconnecting socket-worker threads that hammer
+  the cast device. `list_devices()` shall return the friendly names from
+  that browser's live `browser.devices` cache (skipping unresolved
+  entries), waiting `discover_timeout` once on first start for initial
+  responses, then reading the warm cache on subsequent calls. It shall
+  NOT use `get_chromecasts` (which connects to every device).
+  `close()` shall stop the browser and close the `zeroconf` instance on
+  shutdown (errors swallowed).
 - **MS-R22** `ChromecastPlayer.play(name, url, content_type, volume)`
   shall execute the blocking `pychromecast` flow on a thread (so
   the asyncio loop is never blocked):
-   1. `get_listed_chromecasts(friendly_names=[name], timeout=5.0)`;
-      no match → `PlaybackResult(False, "device <name> not discovered")`.
+   1. Look the device up by friendly name in the persistent browser
+      cache (with one short `discover_timeout` grace retry in case
+      discovery has not caught up). No match →
+      `PlaybackResult(False, "device <name> not discovered (known: …)")`,
+      listing the names that *were* discovered to aid diagnosis. (When
+      the browser cannot start at all → `"cast discovery unavailable"`.)
+      Then connect **directly** to that cached device via
+      `get_chromecast_from_cast_info(info, zconf)` — no fresh per-play
+      discovery, so a device slow to answer a one-shot mDNS scan no longer
+      causes intermittent "not discovered" misses.
    2. `cast.wait()`, `set_volume(clamp(volume/100, 0.0, 1.0))`,
       `media_controller.play_media(url, content_type)`,
       `block_until_active(timeout=5.0)`.
@@ -189,14 +200,15 @@ normative; "may" is permissive. Companion docs:
       TTS backend now populates (exact from PCM for Piper/Gemini; from the
       MP3 byte length at 128 kbps for ElevenLabs).
    4. On any exception, return `PlaybackResult(False, str(e))`.
-   5. **Always** (a `finally`) disconnect the cast and stop the
-      discovery browser, so no reconnecting socket-worker threads are
-      left behind. The disconnect shall use `pychromecast`'s real API,
-      `cast.disconnect(timeout=<finite>)` — which stops the socket client
-      **and** joins its worker thread — NOT a `blocking=` keyword (which
-      that version does not accept; the resulting `TypeError`, swallowed
-      by the cleanup, would leave the connection and a reconnect storm
-      alive). Cleanup errors are swallowed.
+   5. **Always** (a `finally`) disconnect the cast, so no reconnecting
+      socket-worker thread is left behind. The disconnect shall use
+      `pychromecast`'s real API, `cast.disconnect(timeout=<finite>)` —
+      which stops the socket client **and** joins its worker thread — NOT
+      a `blocking=` keyword (which that version does not accept; the
+      resulting `TypeError`, swallowed by the cleanup, would leave the
+      connection and a reconnect storm alive). The shared discovery
+      browser is **not** stopped here — it persists across plays. Cleanup
+      errors are swallowed.
 - **MS-R23** `volume` shall be passed in as `0..100`. The adapter
   shall clamp before scaling to `[0.0, 1.0]`. `silent` (volume `0`)
   shall play at `0.0` not skip the call (the orchestrator may rely

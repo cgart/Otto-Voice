@@ -475,6 +475,7 @@ class App:
         self.ingest.stop()
         await ingest_task
         discover_task.cancel()
+        self.player.close()
         if self._bridge is not None:
             await self._bridge.stop()
         await self.media.stop()

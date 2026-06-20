@@ -161,7 +161,7 @@ only module that imports from every package (including `webadmin`).
 | 10 | Gateway connector | `orchestration/backends/gateway/connector.py` (+ `openclaw.py` / `hermes.py` for provider-specific request shapes) | HTTP client to the agent backend. Dispatches on `gateway.gateway_provider` to either the OpenClaw or Hermes Gateway and returns a `GatewayReply`. |
 | 11 | TTS adapter | `media_server/backends/tts/` | Abstract `TtsBackend` + concrete `ElevenLabsTtsBackend`, `GeminiTtsBackend`, `PiperTtsBackend`. All return MP3 bytes. |
 | 12 | Media server | `media_server/server.py` | Tiny aiohttp HTTP server bound to LAN. Stores TTS clips keyed by UUID, serves at `/media/{uuid}.mp3`, GC after TTL. |
-| 13 | Playback / Chromecast | `media_server/playback.py` | Wraps `pychromecast`. Discovers / pins a target device by friendly name. Plays the media URL, observes idle loop. |
+| 13 | Playback / Chromecast | `media_server/playback.py` | Wraps `pychromecast`. Runs one long-lived `CastBrowser` (mDNS only) and connects directly to the cached device by friendly name. Plays the media URL, observes idle loop. |
 | 14 | Profiles | `core/profiles.py` | Volume profile registry (silent/quiet/normal/loud) + `ProfileSelector` Protocol. Ships `ManualProfileSelector` (operator's runtime choice) and `AutoProfileSelector` (room-loudness driven, via `profile_for_loudness` + `capture/loudness.py LoudnessMonitor`). |
 | 15 | Mute | (in `core/state.py`) | Boolean flag on `StateMachine` influencing wake-gate. |
 | 16 | Cooldown | (in `orchestration/orchestrator.py`) | Timer reset on playback end. The wake gate consults `CooldownGate` (declared in `capture/wakeword.py`). |
