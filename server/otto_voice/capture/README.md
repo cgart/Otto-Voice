@@ -218,16 +218,18 @@ normative; "may" is permissive. Companion docs:
 
 ### Ambient loudness monitor (`loudness.py`)
 
-- **CAP-R36** `LoudnessMonitor(sample_interval_seconds, smoothing_alpha
-  =0.4, clock=time.monotonic)` shall keep an EMA-smoothed estimate of
-  ambient room loudness in `current_rms` (`None` until the first
-  sample). `observe(pcm16)` shall, *at most once per
-  `sample_interval_seconds`* (a CPU saver — between ticks it is a no-op
-  returning `None` and leaving `current_rms` unchanged), compute the
-  frame's `rms_energy`, fold it into the EMA, and return the updated
-  smoothed RMS. The first observed frame is always sampled. The
-  orchestrator feeds idle (between-turn) frames in for the automatic
-  volume profile (ORCH-R42).
+- **CAP-R36** `LoudnessMonitor(measure_interval_seconds,
+  report_interval_seconds=None, smoothing_alpha=0.4,
+  clock=time.monotonic)` shall keep an EMA-smoothed estimate of ambient
+  room loudness in `current_rms` (`None` until the first sample) on two
+  independent cadences. `observe(pcm16)` shall (a) *measure* — at most
+  once per `measure_interval_seconds` (a CPU saver — between ticks it
+  does not read the audio) compute the frame's `rms_energy` and fold it
+  into the EMA; and (b) *report* — return the current smoothed RMS at
+  most once per `report_interval_seconds` (defaulting to the measure
+  interval when `None`), else return `None`. The first observed frame is
+  always measured. The orchestrator feeds idle (between-turn) frames in
+  for the automatic volume profile (ORCH-R42).
 
 ### Capture session (`capture.py`)
 

@@ -38,6 +38,7 @@ from otto_voice.core import (
 
     # profiles
     VolumeProfile, PROFILES, get_profile, profile_for_loudness,
+    PROFILE_SCENES, scene_for_profile,
     ProfileSelector, ManualProfileSelector, AutoProfileSelector,
     SelectionContext,
 
@@ -272,6 +273,10 @@ local-control-api, ha-integration}.md`.
   `ctx.default_profile`) when `measured_loudness is None` (no sample
   yet). The ambient loudness itself is produced by `LoudnessMonitor`
   (`capture/loudness.py`, CAP-R36).
+- **CORE-R36** `PROFILE_SCENES` / `scene_for_profile(name)` shall map
+  the three auto-selectable levels to human scenario labels —
+  `quiet → "night"`, `normal → "day"`, `loud → "party"` — and return
+  `""` for any other profile (e.g. `silent`, never auto-selected).
 
 ### Internal events (`events.py`)
 

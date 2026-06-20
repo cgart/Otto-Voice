@@ -21,6 +21,7 @@ from ..core.profiles import (
     SelectionContext,
     get_profile,
     profile_for_loudness,
+    scene_for_profile,
 )
 from ..core.state import RuntimeState, StateMachine
 from ..media_server import MediaServer
@@ -90,7 +91,8 @@ class Orchestrator:
         self._profiles = profile_selector or ManualProfileSelector()
         # Ambient room-loudness monitor for automatic volume profiles.
         self._loudness = loudness_monitor or LoudnessMonitor(
-            sample_interval_seconds=config.playback.auto_volume.sample_interval_seconds
+            measure_interval_seconds=config.playback.auto_volume.measure_interval_seconds,
+            report_interval_seconds=config.playback.auto_volume.report_interval_seconds,
         )
         self._signals = signal_sink
         self._broadcast_conversation = conversation_broadcaster
@@ -420,13 +422,17 @@ class Orchestrator:
         profile it maps to, so an operator can tune the thresholds."""
         th = self._config.playback.auto_volume.thresholds
         name = profile_for_loudness(rms, quiet_max=th.quiet_max, normal_max=th.normal_max)
+        scene = scene_for_profile(name)
         log.info(
-            "room loudness rms=%.1f → profile %r (auto_volume=%s)",
+            "room loudness rms=%.1f → profile %r (%s) (auto_volume=%s)",
             rms,
             name,
+            scene,
             self._config.playback.auto_volume.enabled,
         )
-        self._broadcast_event("loudness", {"rms": round(rms, 1), "profile": name})
+        self._broadcast_event(
+            "loudness", {"rms": round(rms, 1), "profile": name, "scene": scene}
+        )
 
     async def _notify_processing_started(self) -> None:
         if self._signals is not None:

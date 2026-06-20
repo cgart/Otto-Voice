@@ -236,7 +236,8 @@ class App:
             else ManualProfileSelector()
         )
         loudness_monitor = LoudnessMonitor(
-            sample_interval_seconds=cfg.playback.auto_volume.sample_interval_seconds
+            measure_interval_seconds=cfg.playback.auto_volume.measure_interval_seconds,
+            report_interval_seconds=cfg.playback.auto_volume.report_interval_seconds,
         )
 
         self._orch = Orchestrator(

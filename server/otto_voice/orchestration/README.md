@@ -319,13 +319,15 @@ config:
 - **ORCH-R42** Automatic profile selection: `main.py` shall wire an
   `AutoProfileSelector` (instead of `ManualProfileSelector`) when
   `playback.auto_volume.enabled` is True, and a `LoudnessMonitor`
-  built from `playback.auto_volume.sample_interval_seconds`. In
+  built from `playback.auto_volume.measure_interval_seconds` and
+  `report_interval_seconds`. The three auto-selectable levels are
+  `quiet` (night), `normal` (day) and `loud` (party). In
   `on_audio_frame`, while the server is IDLE (ambient, between-turn
   audio), the orchestrator shall feed the frame to
-  `loudness_monitor.observe(...)`; on a sampling tick it shall log the
-  RMS + mapped profile at INFO and broadcast a `loudness` event
-  (`{rms, profile}`). Both selector and monitor are rebuilt on every
-  `_on_bootstrap` so a config reload takes effect.
+  `loudness_monitor.observe(...)`; on a report tick it shall log the
+  RMS + mapped profile (+ scene) at INFO and broadcast a `loudness`
+  event (`{rms, profile, scene}`). Both selector and monitor are
+  rebuilt on every `_on_bootstrap` so a config reload takes effect.
 
 ### Audio-understanding backend contract (`backends/audio_understanding/`)
 

@@ -870,7 +870,7 @@ async def test_auto_mode_selects_profile_from_loudness():
     from otto_voice.capture.loudness import LoudnessMonitor
     from otto_voice.core.profiles import AutoProfileSelector
 
-    monitor = LoudnessMonitor(sample_interval_seconds=30.0)
+    monitor = LoudnessMonitor(measure_interval_seconds=30.0)
     monitor.current_rms = 3000.0  # a loud room
     vol = await _run_inject_and_get_volume(
         cfg, sm, selector=AutoProfileSelector(), monitor=monitor
@@ -888,7 +888,7 @@ async def test_idle_frames_sample_loudness_and_broadcast():
     events: list[tuple[str, dict]] = []
     from otto_voice.capture.loudness import LoudnessMonitor
 
-    monitor = LoudnessMonitor(sample_interval_seconds=30.0)
+    monitor = LoudnessMonitor(measure_interval_seconds=30.0)
     orch = Orchestrator(
         state=sm,
         config=cfg,
@@ -904,7 +904,10 @@ async def test_idle_frames_sample_loudness_and_broadcast():
     await orch.on_satellite_connection("sat1", True)
     await orch.on_audio_frame("sat1", _tone(400))
     assert monitor.current_rms is not None and monitor.current_rms > 0
-    assert any(t == "loudness" and "rms" in p and "profile" in p for t, p in events)
+    assert any(
+        t == "loudness" and "rms" in p and "profile" in p and "scene" in p
+        for t, p in events
+    )
 
 
 # --------------------------------------------------------------------------

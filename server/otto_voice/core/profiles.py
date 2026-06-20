@@ -32,6 +32,21 @@ def get_profile(name: str) -> VolumeProfile:
     return PROFILES[name]
 
 
+# Human-facing scenario for each of the three auto-selectable levels, so
+# logs / the console read as "quiet (night)" etc. `silent` is excluded —
+# it is never auto-selected.
+PROFILE_SCENES: dict[str, str] = {
+    "quiet": "night",
+    "normal": "day",
+    "loud": "party",
+}
+
+
+def scene_for_profile(name: str) -> str:
+    """Return the human scenario label for a profile (``""`` if none)."""
+    return PROFILE_SCENES.get(name, "")
+
+
 def profile_for_loudness(rms: float, *, quiet_max: float, normal_max: float) -> str:
     """Map a measured ambient loudness (int16 RMS) to a profile name.
 

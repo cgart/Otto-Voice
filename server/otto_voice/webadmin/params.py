@@ -125,18 +125,21 @@ PARAM_META: dict[str, dict[str, Any]] = {
         "auto-selected). Turn OFF to bypass profiles entirely and let the runtime "
         "volume slider set the playback volume directly.")},
     "playback.auto_volume.enabled": {"provider": None, "help": (
-        "Automatically choose the volume profile from the measured room loudness. "
-        "When OFF, the operator's selected profile stays active. Ignored when "
-        "playback.profile_enabled is off.")},
-    "playback.auto_volume.sample_interval_seconds": {"provider": None, "help": (
+        "Automatically choose one of three levels from the measured room loudness: "
+        "quiet (night), normal (day) or loud (party). When OFF, the operator's "
+        "selected profile stays active. Ignored when playback.profile_enabled is off.")},
+    "playback.auto_volume.measure_interval_seconds": {"provider": None, "help": (
         "How often (s, 1-600) the running microphone is sampled to estimate room "
-        "loudness. Larger saves CPU; the level is logged on each sample.")},
+        "loudness. Larger saves CPU.")},
+    "playback.auto_volume.report_interval_seconds": {"provider": None, "help": (
+        "How often (s, 1-3600) the current loudness estimate is logged / reported "
+        "to the console. Independent of the measure interval.")},
     "playback.auto_volume.thresholds.quiet_max": {"provider": None, "help": (
-        "Ambient loudness (RMS) below which the 'quiet' profile is auto-selected. "
-        "Between this and normal_max selects 'normal'.")},
+        "Ambient loudness (RMS) below which the 'quiet' (night) profile is "
+        "auto-selected. Between this and normal_max selects 'normal' (day).")},
     "playback.auto_volume.thresholds.normal_max": {"provider": None, "help": (
-        "Ambient loudness (RMS) below which the 'normal' profile is auto-selected; "
-        "louder rooms select 'loud'. Must be >= quiet_max.")},
+        "Ambient loudness (RMS) below which the 'normal' (day) profile is "
+        "auto-selected; louder rooms select 'loud' (party). Must be >= quiet_max.")},
     "playback.cooldown_seconds": {"provider": None, "help": (
         "Quiet period (s) after a reply finishes during which new wake words are "
         "ignored.")},

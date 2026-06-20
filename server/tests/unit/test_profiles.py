@@ -7,7 +7,16 @@ from otto_voice.core.profiles import (
     SelectionContext,
     get_profile,
     profile_for_loudness,
+    scene_for_profile,
 )
+
+
+def test_auto_levels_map_to_night_day_party():
+    """The three auto-selectable levels carry their scenario labels."""
+    assert scene_for_profile("quiet") == "night"
+    assert scene_for_profile("normal") == "day"
+    assert scene_for_profile("loud") == "party"
+    assert scene_for_profile("silent") == ""  # never auto-selected
 
 
 def test_required_profiles_present():

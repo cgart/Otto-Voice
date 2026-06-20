@@ -17,33 +17,54 @@ from .silence import rms_energy
 class LoudnessMonitor:
     """Tracks ambient room loudness from periodically sampled frames.
 
-    `observe(pcm16)` is called on every ambient frame but only computes
-    an RMS — and updates the estimate — when `sample_interval_seconds`
-    have elapsed since the last sample. It returns the (smoothed) RMS on
-    a sampling tick so the caller can log it, else ``None``.
+    Two independent cadences:
+      * *measure* — `observe(pcm16)` computes an RMS and updates the
+        EMA-smoothed `current_rms` at most once per
+        `measure_interval_seconds` (a CPU saver; between ticks it does
+        not touch the audio).
+      * *report* — `observe` returns the current smoothed RMS at most
+        once per `report_interval_seconds` (so the caller logs /
+        broadcasts it on that cadence), else ``None``.
+
+    The two cadences are decoupled: you can measure often (responsive
+    auto-volume) while reporting rarely (quiet logs), or vice versa.
     """
 
     def __init__(
         self,
         *,
-        sample_interval_seconds: float,
+        measure_interval_seconds: float,
+        report_interval_seconds: float | None = None,
         smoothing_alpha: float = 0.4,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        self._interval = sample_interval_seconds
+        self._measure_interval = measure_interval_seconds
+        # Default the report cadence to the measure cadence.
+        self._report_interval = (
+            report_interval_seconds
+            if report_interval_seconds is not None
+            else measure_interval_seconds
+        )
         self._alpha = smoothing_alpha
         self._clock = clock
-        self._last_sample_at: float | None = None
+        self._last_measure_at: float | None = None
+        self._last_report_at: float | None = None
         self.current_rms: float | None = None
 
     def observe(self, pcm16: bytes) -> float | None:
         now = self._clock()
-        if self._last_sample_at is not None and now - self._last_sample_at < self._interval:
-            return None
-        self._last_sample_at = now
-        rms = rms_energy(pcm16)
-        if self.current_rms is None:
-            self.current_rms = rms
-        else:
-            self.current_rms = self._alpha * rms + (1.0 - self._alpha) * self.current_rms
-        return self.current_rms
+        # Measure: refresh the smoothed estimate on the measure cadence.
+        if self._last_measure_at is None or now - self._last_measure_at >= self._measure_interval:
+            self._last_measure_at = now
+            rms = rms_energy(pcm16)
+            if self.current_rms is None:
+                self.current_rms = rms
+            else:
+                self.current_rms = self._alpha * rms + (1.0 - self._alpha) * self.current_rms
+        # Report: surface the current estimate on the report cadence.
+        if self.current_rms is not None and (
+            self._last_report_at is None or now - self._last_report_at >= self._report_interval
+        ):
+            self._last_report_at = now
+            return self.current_rms
+        return None

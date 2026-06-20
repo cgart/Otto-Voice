@@ -245,7 +245,8 @@ def test_default_volume_mode_settings():
     pb = PlaybackConfig()
     assert pb.profile_enabled is True
     assert pb.auto_volume.enabled is False
-    assert pb.auto_volume.sample_interval_seconds == 30.0
+    assert pb.auto_volume.measure_interval_seconds == 30.0
+    assert pb.auto_volume.report_interval_seconds == 30.0
     assert pb.auto_volume.thresholds.quiet_max == 500.0
     assert pb.auto_volume.thresholds.normal_max == 2000.0
 

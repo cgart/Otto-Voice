@@ -61,10 +61,12 @@ Two selectors ship today (both behind the same Protocol):
   `config.playback.default_profile`.
 - **`AutoProfileSelector`** — maps the measured ambient room loudness to
   a profile via `profile_for_loudness()` and the configurable
-  `playback.auto_volume.thresholds`. Loudness is produced by
+  `playback.auto_volume.thresholds`. The three levels are `quiet`
+  (night), `normal` (day) and `loud` (party). Loudness is produced by
   `capture.LoudnessMonitor`, which the orchestrator feeds idle
-  (between-turn) frames into at most once per
-  `auto_volume.sample_interval_seconds` (a CPU saver) and logs.
+  (between-turn) frames into; it *measures* at most once per
+  `auto_volume.measure_interval_seconds` (a CPU saver) and *reports* /
+  logs at most once per `auto_volume.report_interval_seconds`.
 
 `main.py` wires the auto selector when `playback.auto_volume.enabled`,
 else the manual one. The orchestrator resolves the active volume in

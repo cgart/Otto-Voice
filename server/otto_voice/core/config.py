@@ -139,18 +139,26 @@ class VolumeThresholdsConfig(BaseModel):
     ~0–32767) for automatic volume-profile selection.
 
     Ascending: a measured loudness below `quiet_max` picks the `quiet`
-    profile, below `normal_max` picks `normal`, and anything louder picks
-    `loud`. A noisier room therefore plays back louder so the reply stays
-    audible over the ambient noise.
+    profile (a calm, night-time room), below `normal_max` picks `normal`
+    (a normal daytime room), and anything louder picks `loud` (a noisy,
+    party room). A noisier room therefore plays back louder so the reply
+    stays audible over the ambient noise.
     """
     quiet_max: float = Field(500.0, ge=0.0)
     normal_max: float = Field(2000.0, ge=0.0)
 
 
 class AutoVolumeConfig(BaseModel):
-    """Automatic, loudness-driven volume-profile selection (spec §13 v3)."""
+    """Automatic, loudness-driven volume-profile selection (spec §13 v3).
+
+    Three levels are auto-selected from the measured room loudness:
+    `quiet` (night), `normal` (day) and `loud` (party).
+    """
     enabled: bool = False
-    sample_interval_seconds: float = Field(30.0, ge=1.0, le=600.0)
+    # How often the running microphone is sampled to estimate loudness.
+    measure_interval_seconds: float = Field(30.0, ge=1.0, le=600.0)
+    # How often the current loudness estimate is logged / reported.
+    report_interval_seconds: float = Field(30.0, ge=1.0, le=3600.0)
     thresholds: VolumeThresholdsConfig = Field(default_factory=VolumeThresholdsConfig)
 
 

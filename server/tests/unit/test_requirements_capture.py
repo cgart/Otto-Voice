@@ -408,7 +408,7 @@ def test_loudness_monitor_samples_once_per_interval():
     from otto_voice.capture.loudness import LoudnessMonitor
 
     ticks = {"t": 0.0}
-    mon = LoudnessMonitor(sample_interval_seconds=30.0, clock=lambda: ticks["t"])
+    mon = LoudnessMonitor(measure_interval_seconds=30.0, clock=lambda: ticks["t"])
     loud = b"\x00\x40" * 800  # non-zero PCM16
     first = mon.observe(loud)
     assert first is not None and first > 0
