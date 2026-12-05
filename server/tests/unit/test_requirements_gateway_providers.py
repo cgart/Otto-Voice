@@ -42,11 +42,28 @@ async def gateway_capture(free_tcp_port):
         "sessions_status": 200,
         "sessions_query": None,
         "sessions_auth": None,
+        # Hermes context read (GET /api/sessions/{id}/messages) controls.
+        "messages": [],
+        "messages_status": 200,
+        "messages_error": {"error": {"code": "session_not_found", "message": "gone"}},
+        "messages_session": None,
+        "messages_query": None,
+        "messages_auth": None,
+        # Chat-completions failure controls.
+        "status": 200,
+        "error_body": None,
+        "calls": [],
     }
 
     async def handler(request: web.Request) -> web.Response:
         state["headers"] = dict(request.headers)
         state["body"] = await request.json()
+        state["calls"].append(state["body"])
+        if state["status"] != 200:
+            return web.Response(
+                status=state["status"], text=state["error_body"] or "",
+                content_type="application/json",
+            )
         return web.json_response(
             {"choices": [{"message": {"content": state["reply_text"]}}]}
         )
@@ -57,9 +74,18 @@ async def gateway_capture(free_tcp_port):
         envelope = state.get("sessions_envelope", "sessions")
         return web.json_response({envelope: state["sessions"]}, status=state["sessions_status"])
 
+    async def messages_handler(request: web.Request) -> web.Response:
+        state["messages_session"] = request.match_info["session_id"]
+        state["messages_query"] = dict(request.query)
+        state["messages_auth"] = request.headers.get("Authorization")
+        if state["messages_status"] != 200:
+            return web.json_response(state["messages_error"], status=state["messages_status"])
+        return web.json_response({"object": "list", "data": state["messages"]})
+
     app = web.Application()
     app.router.add_post("/v1/chat/completions", handler)
     app.router.add_get("/api/sessions", sessions_handler)
+    app.router.add_get("/api/sessions/{session_id}/messages", messages_handler)
     runner = web.AppRunner(app)
     await runner.setup()
     port = free_tcp_port()
@@ -479,7 +505,7 @@ def test_connector_default_provider_is_openclaw():
 
 
 # ---------------------------------------------------------------------------
-# ORCH-R6B — Hermes live-session injection (pick a session; resolve its id)
+# ORCH-R6B — Hermes context-session resolution (pick a session; resolve its id)
 # ---------------------------------------------------------------------------
 
 
@@ -635,8 +661,9 @@ async def test_hermes_fetch_sessions_http_error_raises(gateway_capture):
 
 @pytest.mark.asyncio
 async def test_hermes_injects_picked_session_by_id(gateway_capture):
-    """@req ORCH-R6B: the picked id (still live) is sent as x-hermes-session-id;
-    the memory key is unaffected."""
+    """@req ORCH-R6B: the picked id (still live) is the session whose
+    transcript is read as context; x-hermes-session-id is never sent and the
+    memory key is unaffected."""
     port, state = gateway_capture
     state["sessions"] = [
         {"id": "sess-1", "title": "Familie + AI", "ended_at": None, "last_active": "t"},
@@ -646,7 +673,8 @@ async def test_hermes_injects_picked_session_by_id(gateway_capture):
         hermes_session_id="sess-1", hermes_session_title="Familie + AI",
     )
     await conn.submit_voice_event("MEMORY-KEY", VoiceEvent(text="hi"))
-    assert state["headers"].get("x-hermes-session-id") == "sess-1"
+    assert state["messages_session"] == "sess-1"
+    assert "x-hermes-session-id" not in {k.lower() for k in state["headers"]}
     assert state["headers"].get("x-hermes-session-key") == "MEMORY-KEY"
     assert state["sessions_query"] == {"source": "telegram", "limit": "50"}
 
@@ -665,7 +693,8 @@ async def test_hermes_injects_by_session_key_suffix(gateway_capture):
         # No id/title configured: resolution comes from the session_key alone.
     )
     await conn.submit_voice_event("telegram:-1001234567890:1", VoiceEvent(text="hi"))
-    assert state["headers"].get("x-hermes-session-id") == "grp"
+    assert state["messages_session"] == "grp"
+    assert "x-hermes-session-id" not in {k.lower() for k in state["headers"]}
     assert state["headers"].get("x-hermes-session-key") == "telegram:-1001234567890:1"
 
 
@@ -682,7 +711,8 @@ async def test_hermes_refetches_by_title_when_id_rotated(gateway_capture):
         hermes_session_id="sess-OLD", hermes_session_title="Familie + AI",
     )
     await conn.submit_voice_event("K", VoiceEvent(text="hi"))
-    assert state["headers"].get("x-hermes-session-id") == "sess-NEW"
+    assert state["messages_session"] == "sess-NEW"
+    assert "x-hermes-session-id" not in {k.lower() for k in state["headers"]}
 
 
 @pytest.mark.asyncio
@@ -695,7 +725,8 @@ async def test_hermes_injects_by_title_only(gateway_capture):
         hermes_session_title="Alex",  # no id persisted
     )
     await conn.submit_voice_event("K", VoiceEvent(text="hi"))
-    assert state["headers"].get("x-hermes-session-id") == "sess-T"
+    assert state["messages_session"] == "sess-T"
+    assert "x-hermes-session-id" not in {k.lower() for k in state["headers"]}
 
 
 @pytest.mark.asyncio
@@ -764,3 +795,254 @@ async def test_hermes_resolves_by_id_when_no_session_key(gateway_capture):
         assert (
             await conn._resolve_hermes_session_id(session, None) == "sess-1"  # noqa: SLF001
         )
+
+
+# ---------------------------------------------------------------------------
+# ORCH-R6C — the selected chat session is read-only context
+# ---------------------------------------------------------------------------
+
+_GROUP = [{"id": "grp", "session_key": "agent:main:telegram:group:-100:1",
+           "ended_at": None, "last_active": "t"}]
+
+
+def _hermes_conn(port, **kw):
+    return GatewayHttpConnector(
+        f"http://127.0.0.1:{port}", "tok", gateway_provider="hermes", **kw
+    )
+
+
+def test_hermes_session_messages_url():
+    """@req ORCH-R6C: newest-N transcript URL; the id is path-escaped."""
+    assert (
+        hermes.session_messages_url("http://h", "a/b c", limit=7)
+        == "http://h/api/sessions/a%2Fb%20c/messages?limit=7&order=latest&inline_images=false"
+    )
+
+
+def test_hermes_build_history_keeps_visible_chat_turns_only():
+    """@req ORCH-R6C: only user/assistant rows with visible text survive;
+    tool rows, hidden rows, empty rows and non-dict junk are dropped, rows
+    are ordered by timestamp and same-role neighbours are merged."""
+    rows = [
+        {"role": "assistant", "content": "Sure, 7pm.", "timestamp": 30},
+        {"role": "user", "content": "Mum: dinner at 7?", "timestamp": 10},
+        {"role": "user", "content": [{"type": "text", "text": "Dad: ok"},
+                                     {"type": "image_url", "image_url": {}},
+                                     "junk"], "timestamp": 20},
+        {"role": "tool", "content": "{...}", "timestamp": 21},
+        {"role": "assistant", "content": "", "tool_calls": [{}], "timestamp": 22},
+        {"role": "user", "content": "internal", "display_kind": "hidden", "timestamp": 23},
+        {"role": "user", "content": None, "timestamp": 24},
+    ]
+    assert hermes.build_history(rows) == [
+        {"role": "user", "content": "Mum: dinner at 7?\nDad: ok"},
+        {"role": "assistant", "content": "Sure, 7pm."},
+    ]
+
+
+def test_hermes_build_history_keeps_wire_order_without_timestamps():
+    """@req ORCH-R6C: rows lacking numeric timestamps keep their wire order;
+    non-dict rows are ignored; empty input -> []."""
+    rows = [
+        "junk",
+        {"role": "user", "content": "first"},
+        {"role": "assistant", "content": "second", "timestamp": 1},
+    ]
+    assert hermes.build_history(rows) == [
+        {"role": "user", "content": "first"},
+        {"role": "assistant", "content": "second"},
+    ]
+    assert hermes.build_history([]) == []
+
+
+def test_hermes_build_body_alternates_and_ends_with_the_voice_turn():
+    """@req ORCH-R68 / ORCH-R6C: history precedes the voice turn; a leading
+    assistant turn is dropped and a trailing user turn is folded into the
+    voice turn, so roles strictly alternate and the voice text stays last."""
+    body = hermes.build_body(
+        voice_event=VoiceEvent(text="VOICE"), instruction="INSTR",
+        history=[
+            {"role": "assistant", "content": "orphan"},
+            {"role": "user", "content": "u1"},
+            {"role": "assistant", "content": "a1"},
+            {"role": "user", "content": "u2"},
+        ],
+    )
+    assert body["messages"] == [
+        {"role": "user", "content": "u1"},
+        {"role": "assistant", "content": "a1"},
+        {"role": "user", "content": "u2\n\nVOICE\n\nINSTR"},
+    ]
+    # No history: exactly the single voice turn (ORCH-R68).
+    assert hermes.build_body(voice_event=VoiceEvent(text="V"), instruction="I") == {
+        "model": "hermes-agent",
+        "messages": [{"role": "user", "content": "V\n\nI"}],
+    }
+
+
+@pytest.mark.asyncio
+async def test_hermes_chat_context_is_sent_as_history_not_injected(gateway_capture):
+    """@req ORCH-R6C: the resolved session's recent transcript is read with
+    the bearer token and sent as body history; the turn is NOT bound to that
+    session (no x-hermes-session-id), so nothing is posted into the chat."""
+    port, state = gateway_capture
+    state["sessions"] = _GROUP
+    state["messages"] = [
+        {"role": "user", "content": "Mum: dinner at 7?", "timestamp": 1},
+        {"role": "assistant", "content": "Noted.", "timestamp": 2},
+    ]
+    conn = _hermes_conn(port, hermes_context_messages=12)
+    reply = await conn.submit_voice_event("telegram:-100:1", VoiceEvent(text="when is dinner?"))
+    assert reply.text == "hi back"
+    assert state["messages_session"] == "grp"
+    assert state["messages_auth"] == "Bearer tok"
+    assert state["messages_query"] == {
+        "limit": "12", "order": "latest", "inline_images": "false"}
+    msgs = state["body"]["messages"]
+    assert msgs[:2] == [
+        {"role": "user", "content": "Mum: dinner at 7?"},
+        {"role": "assistant", "content": "Noted."},
+    ]
+    assert msgs[-1]["role"] == "user"
+    assert msgs[-1]["content"].startswith("when is dinner?\n\n[VOICE_INTERCOM_INSTRUCTION:")
+    assert "x-hermes-session-id" not in {k.lower() for k in state["headers"]}
+
+
+@pytest.mark.asyncio
+async def test_hermes_context_disabled_skips_the_transcript_read(gateway_capture):
+    """@req ORCH-R6C: hermes_context_messages=0 disables chat context."""
+    port, state = gateway_capture
+    state["sessions"] = _GROUP
+    conn = _hermes_conn(port, hermes_context_messages=0)
+    await conn.submit_voice_event("telegram:-100:1", VoiceEvent(text="hi"))
+    assert state["messages_session"] is None
+    assert len(state["body"]["messages"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_hermes_context_read_failure_degrades_and_logs_error_body(
+    gateway_capture, caplog
+):
+    """@req ORCH-R6C: a refused transcript read degrades to a context-free
+    turn, and the upstream status + error code + message are logged."""
+    port, state = gateway_capture
+    state["sessions"] = _GROUP
+    state["messages_status"] = 404
+    conn = _hermes_conn(port)
+    with caplog.at_level("WARNING"):
+        reply = await conn.submit_voice_event("telegram:-100:1", VoiceEvent(text="hi"))
+    assert reply.text == "hi back"
+    assert len(state["body"]["messages"]) == 1
+    assert any(
+        "context read failed" in r.getMessage()
+        and "http 404 code=session_not_found message=gone" in r.getMessage()
+        for r in caplog.records
+    )
+
+
+@pytest.mark.asyncio
+async def test_hermes_context_read_transport_error_returns_empty(free_tcp_port):
+    """@req ORCH-R6C: a transport error on the transcript read yields no
+    history rather than failing the turn."""
+    conn = _hermes_conn(free_tcp_port())  # nothing listening
+    async with aiohttp.ClientSession() as session:
+        assert await conn._hermes_context_history(session, "sess") == []  # noqa: SLF001
+
+
+@pytest.mark.asyncio
+async def test_hermes_voice_turns_are_replayed_for_follow_ups(gateway_capture, monkeypatch):
+    """@req ORCH-R6C: the voice turn runs outside the chat session, so recent
+    voice exchanges are kept in memory per session_key and replayed as
+    history (conversation-mode follow-ups); stale ones and empty replies are
+    not, and another session_key sees none."""
+    from otto_voice.orchestration.backends.gateway import connector as connector_mod
+
+    port, state = gateway_capture
+    conn = _hermes_conn(port)
+    now = [1000.0]
+    monkeypatch.setattr(connector_mod.time, "monotonic", lambda: now[0])
+
+    state["reply_text"] = "At seven."
+    await conn.submit_voice_event("K", VoiceEvent(text="when is dinner?"))
+    state["reply_text"] = ""          # empty reply: not remembered
+    await conn.submit_voice_event("K", VoiceEvent(text="mumble"))
+    state["reply_text"] = "Pasta."
+    await conn.submit_voice_event("K", VoiceEvent(text="and what?"))
+    assert state["body"]["messages"][:2] == [
+        {"role": "user", "content": "when is dinner?"},
+        {"role": "assistant", "content": "At seven."},
+    ]
+    assert state["body"]["messages"][-1]["content"].startswith("and what?")
+
+    await conn.submit_voice_event("OTHER", VoiceEvent(text="hello"))
+    assert len(state["body"]["messages"]) == 1
+
+    now[0] += connector_mod.VOICE_MEMORY_TTL_S + 1   # everything went stale
+    await conn.submit_voice_event("K", VoiceEvent(text="later"))
+    assert len(state["body"]["messages"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_openclaw_does_not_keep_voice_memory(gateway_capture):
+    """@req ORCH-R6C: the voice-turn memory is Hermes-only."""
+    port, state = gateway_capture
+    conn = GatewayHttpConnector(
+        f"http://127.0.0.1:{port}", "tok", backend_model_override="m")
+    await conn.submit_voice_event("K", VoiceEvent(text="hi"))
+    assert conn._voice_memory == {}  # noqa: SLF001
+
+
+# ---------------------------------------------------------------------------
+# ORCH-R64 — error bodies are logged, never discarded
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_409_permission_denied_body_is_logged_and_raised(gateway_capture, caplog):
+    """@req ORCH-R64: Hermes' 409 permission_denied raises GatewaySessionError
+    carrying status, error code and message, and logs them — without the
+    bearer token."""
+    from otto_voice.orchestration.backends.gateway import GatewaySessionError
+
+    port, state = gateway_capture
+    state["status"] = 409
+    state["error_body"] = (
+        '{"error":{"message":"permission_denied","type":"invalid_request_error",'
+        '"code":"permission_denied"}}'
+    )
+    conn = _hermes_conn(port)
+    conn._token = "SECRET-TOKEN"  # noqa: SLF001
+    with caplog.at_level("WARNING"), pytest.raises(GatewaySessionError) as exc:
+        await conn.submit_voice_event("K", VoiceEvent(text="hi"))
+    assert exc.value.detail == "http 409 code=permission_denied message=permission_denied"
+    logged = [r.getMessage() for r in caplog.records]
+    assert any("http 409 code=permission_denied message=permission_denied" in m for m in logged)
+    assert not any("SECRET-TOKEN" in m for m in logged)
+
+
+def test_http_error_detail_shapes():
+    """@req ORCH-R64: error detail from a JSON error object, a JSON body
+    without one, a plain-text body, and an empty body."""
+    from otto_voice.orchestration.backends.gateway.connector import http_error_detail
+
+    assert http_error_detail(500, '{"error":{"message":"boom"}}') == "http 500 message=boom"
+    assert http_error_detail(500, '{"error":{"code":"x"}}') == "http 500 code=x"
+    assert http_error_detail(502, '{"error":"flat"}') == 'http 502 body={"error":"flat"}'
+    assert http_error_detail(502, "[1]") == "http 502 body=[1]"
+    assert http_error_detail(503, "Bad Gateway") == "http 503 body=Bad Gateway"
+    assert http_error_detail(504, "  ") == "http 504"
+
+
+@pytest.mark.asyncio
+async def test_5xx_error_carries_detail(gateway_capture):
+    """@req ORCH-R64: other HTTP errors raise GatewayError(HTTP_<status>)
+    with the body detail."""
+    from otto_voice.orchestration.backends.gateway import GatewayError
+
+    port, state = gateway_capture
+    state["status"] = 500
+    state["error_body"] = "kaput"
+    with pytest.raises(GatewayError) as exc:
+        await _hermes_conn(port).submit_voice_event("K", VoiceEvent(text="hi"))
+    assert exc.value.code == "HTTP_500"
+    assert exc.value.detail == "http 500 body=kaput"

@@ -23,12 +23,12 @@ The flow this project implements end to end:
    crucially whether the speech was *directed at the assistant* at all.
    Overheard family conversation that wasn't meant for Otto is silently
    dropped here; nothing is stored.
-4. Turns that pass the filter are fed into a **known, pre-existing
-   agent session** — in the primary deployment, a Telegram session
-   where a Hermes agent bot already runs. Voice and Telegram are two
-   interfaces to the *same* session: the agent answers a spoken
-   question with the full context of everything previously discussed
-   in that chat, and vice versa.
+4. Turns that pass the filter are answered by the agent **with the
+   context of a known, pre-existing agent session** — in the primary
+   deployment, a Telegram group chat where a Hermes agent bot already
+   runs. It is as if Otto were sitting in that chat: the agent answers
+   a spoken question knowing everything recently discussed there, but
+   the reply is **spoken only** — nothing is posted into the chat.
 5. The agent's reply is synthesized to speech (ElevenLabs / Gemini
    TTS / local Piper) and played on the room's Chromecast / Google
    Nest device. If the agent asks to keep listening

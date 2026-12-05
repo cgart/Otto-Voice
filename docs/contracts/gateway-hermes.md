@@ -11,11 +11,22 @@ It follows the upstream Hermes Agent API-server documentation
 
 ## Request
 
+Three calls per voice turn, all on the Hermes **API server**
+(`base_url`, default port 8642) with the same bearer token:
+
+```
+GET  {base_url}/api/sessions?source={hermes_session_source}&limit=50      # resolve the chat session
+GET  {base_url}/api/sessions/{id}/messages?limit={n}&order=latest&inline_images=false   # read context
+POST {base_url}/v1/chat/completions                                       # run the voice turn
+Authorization: Bearer {gateway_token}
+```
+
+The chat completion:
+
 ```
 POST {base_url}/v1/chat/completions
 Authorization: Bearer {gateway_token}
 x-hermes-session-key: {session_key}
-x-hermes-session-id: {resolved session id}   # only when a target chat is configured
 Content-Type: application/json
 ```
 
@@ -23,6 +34,8 @@ Content-Type: application/json
 {
   "model": "hermes-agent",
   "messages": [
+    {"role": "user", "content": "Mum: dinner at 7?\nDad: ok"},
+    {"role": "assistant", "content": "Noted, dinner at 7."},
     {
       "role": "user",
       "content": "[Alex via voice, tone: casual, background: quiet, scene: kitchen]: what time is dinner?\n\n[VOICE_INTERCOM_INSTRUCTION: ... [VOICE_CONTINUE] ...]"
@@ -36,32 +49,58 @@ Content-Type: application/json
 | Header | Source | Purpose |
 |--------|--------|---------|
 | `Authorization` | `gateway.gateway_token` | Bearer auth on the gateway (the deployment's `API_SERVER_KEY`). |
-| `x-hermes-session-key` | `gateway.session_key` (per request) | Scopes the agent's **memory** — a stable per-channel identifier (e.g. `telegram:<chat_id>:<thread_id>`) the deployment binds to a memory scope. Otto *also* uses its `chat_id:thread_id` suffix to resolve the live session id below; the header itself does not select the session. |
-| `x-hermes-session-id` | resolved per turn (see below) | Injects the turn into a specific **live agent session**. Sent when the connector resolves a live session — automatically from `gateway.session_key` (chat suffix match), or from the operator's console pick (`gateway.hermes_session_id` / `_title`). |
+| `x-hermes-session-key` | `gateway.session_key` (per request) | Scopes the agent's **memory** — a stable per-channel identifier (e.g. `telegram:<chat_id>:<thread_id>`) the deployment binds to a memory scope. Otto *also* uses its `chat_id:thread_id` suffix to resolve the chat session below; the header itself does not select the session. |
 
-No `x-openclaw-*` headers are sent. `gateway.message_channel` is
-ignored by the Hermes Gateway (the field is shared with the OpenClaw
-provider in the configuration model but is not consumed on this wire).
+`x-hermes-session-id` is **not sent**. No `x-openclaw-*` headers are
+sent. `gateway.message_channel` is ignored by the Hermes Gateway (the
+field is shared with the OpenClaw provider in the configuration model
+but is not consumed on this wire).
 
 ### Session binding (deployment intent)
 
-The intended deployment routes voice turns into a **pre-existing
-Telegram session where a Hermes agent bot already runs**, so Telegram
-and the voice intercom become two interfaces to the *same* live agent
-session — a spoken question is answered with the full context of the
-prior chat history, and voice replies become part of that history for
-subsequent Telegram messages. See `README.md §Project goal`.
+The intended deployment answers voice turns **with the context of a
+pre-existing Telegram chat where a Hermes agent bot already runs** — as
+if Otto were a participant of that chat who knows what is happening
+there — while the reply is **spoken only**. Nothing is posted into the
+chat. See `README.md §Project goal`.
 
-Two pieces are needed and they are **different**:
+The chat session is therefore **read-only context**:
 
 - `x-hermes-session-key` (from `gateway.session_key`) selects the
-  agent's *memory* scope (useful for multi-tenant isolation).
-- The live **session id** selects the actual conversation. It is the
+  agent's *memory* scope.
+- The live **session id** selects whose transcript is read. It is the
   session's own `id` from `GET /api/sessions`; Hermes may start a fresh
-  session (new `id`) for a later conversation of the same chat, so it
-  cannot be configured statically — it is resolved at request time.
+  session (new `id`) for a later conversation of the same chat, so it is
+  resolved at request time.
+- The voice turn itself runs in the API server's own (implicit) session.
 
-### Session resolution (`x-hermes-session-id`)
+#### Why not write into the chat session (Hermes ≥ v0.23.6)
+
+Both ways of *writing* a turn into the Telegram session are unusable:
+
+- **`x-hermes-session-id` on the OpenAI-compatible routes** — refused.
+  Since v0.23.6 the API server cannot bind a session another surface
+  (CLI, TUI, Desktop, ACP, messaging) owns; the request fails with
+  `HTTP 409 {"error":{"code":"permission_denied",...}}`. The same
+  refusal applies to `/v1/responses`, `/v1/runs` and
+  `POST /api/sessions/{id}/chat`. (Upstream
+  `website/docs/user-guide/features/api-server.md`, "API sessions are
+  their own sessions".)
+- **`prompt.submit` over the gateway WebSocket (`/api/ws`)** — it runs
+  the turn on the chat's own lane, so the agent's reply is delivered
+  **into the Telegram chat**. That violates the spoken-only requirement
+  (and additionally needs the gateway's Webapp listener exposed with a
+  dashboard sign-in token).
+
+Never use `POST /api/sessions/{id}/fork` for this either: it ends the
+source session as `branched`.
+
+Consequence: voice exchanges are **not written back** to the Telegram
+session — the Telegram side does not see what was said by voice. Otto
+keeps the last few voice exchanges in memory (see below) so spoken
+follow-ups stay coherent.
+
+### Session resolution
 
 Before each chat completion the connector lists sessions and resolves
 the live id:
@@ -94,8 +133,49 @@ Each session object carries `id`, `source`, `user_id`, **`title`**,
    use its `id` — covers id rotation for the picked conversation.
 
 If nothing matches, or the lookup fails (transport error, non-2xx), the
-turn **degrades to memory-only** (no `x-hermes-session-id`) rather than
+turn **degrades to memory-only** (no chat context) rather than
 failing, and the returned sessions are logged for diagnosis.
+
+### Chat context (`messages` history)
+
+With a resolved id the connector reads the chat's newest messages:
+
+```
+GET {base_url}/api/sessions/{id}/messages?limit={hermes_context_messages}&order=latest&inline_images=false
+Authorization: Bearer ***
+```
+
+`gateway.hermes_context_messages` defaults to `40` (`0` disables chat
+context; max `500`). From the returned `data` rows the connector builds
+the history:
+
+- only `user` / `assistant` rows with visible text are kept — tool
+  calls and results, rows with a `display_kind`, and empty rows are
+  dropped; multimodal content keeps its text parts only;
+- rows are ordered oldest-first by `timestamp`, and consecutive rows of
+  the same role are merged (newline-joined);
+- the last few **voice exchanges** (≤ 6, ≤ 30 minutes old, kept in
+  memory per `session_key`, lost on restart) are appended, so a
+  `[VOICE_CONTINUE]` follow-up knows what was just said;
+- the history starts with a `user` turn, and a trailing `user` turn
+  (chat lines nobody answered yet) is folded into the voice turn, so
+  roles strictly alternate and the voice turn is always last.
+
+If the read fails or is refused, the turn proceeds **without chat
+context**; the status, error code and message are logged.
+
+Each chat completion without `x-hermes-session-id` runs in an implicit
+API-server session that Hermes derives from the request, so voice turns
+show up in Hermes as `api_server` sessions, separate from the chat.
+
+### Errors
+
+Error bodies are never discarded. Any `>= 400` response is logged at
+WARNING as `http <status> code=<error.code> message=<error.message>`
+(or a body excerpt when the body is not an OpenAI-style error) and the
+same detail is carried by the raised `GatewayAuthError` (401/403),
+`GatewaySessionError` (404/409) or `GatewayError("HTTP_<status>")`.
+The bearer token is never logged.
 
 ### Picking a session (console fallback)
 
@@ -116,7 +196,9 @@ Telegram channels.
   actual LLM is configured server-side in the deployment's
   `config.yaml`. The `backend_model_override` and `agent_target`
   configuration fields are **not consumed** by this provider.
-- `content` is built from two pieces, in this order:
+- `messages` is the chat-context history (above, possibly empty)
+  followed by the voice turn.
+- The voice turn's `content` is built from two pieces, in this order:
   1. `voice_event.text` (no `[VOICE_INTERCOM_API]` prefix — that
      envelope is OpenClaw-only).
   2. The shared `[VOICE_INTERCOM_INSTRUCTION:]` block (see

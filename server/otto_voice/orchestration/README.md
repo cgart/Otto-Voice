@@ -57,7 +57,7 @@ from otto_voice.orchestration.backends.gateway import (
 | `backends/audio_understanding/gemini.py`    | `GeminiAudioUnderstandingBackend` — wraps captured PCM into WAV (using `core.wav.pcm16_to_wav`), submits to Gemini, parses JSON response into `AudioUnderstanding`. |
 | `backends/gateway/connector.py`            | `GatewayHttpConnector` — POSTs to `/v1/chat/completions`, dispatching on `gateway.gateway_provider` to the OpenClaw or Hermes request builders. Owns the shared `voice_intercom_instruction()` block, response parsing (`choices[0].message.content`), `[VOICE_CONTINUE]` handling, and the error hierarchy. |
 | `backends/gateway/openclaw.py`             | OpenClaw provider request shape: `x-openclaw-*` headers, `[VOICE_INTERCOM_API]` envelope, OpenClaw-specific notes addendum. See `docs/contracts/gateway-openclaw.md`. |
-| `backends/gateway/hermes.py`               | Hermes provider request shape: `x-hermes-session-key` (memory) + optional `x-hermes-session-id` (live session) headers, plain OpenAI-compatible body with the cosmetic `"hermes-agent"` as `model`; `fetch_sessions` + `find_session_id_by_session_key`/`_by_id`/`_by_title` resolve the live session id from `GET /api/sessions`, and `session_options` builds the console dropdown (ORCH-R6B). See `docs/contracts/gateway-hermes.md`. |
+| `backends/gateway/hermes.py`               | Hermes provider request shape: `x-hermes-session-key` (memory) header, plain OpenAI-compatible body whose `messages` carry the selected chat's history followed by the voice turn, with the cosmetic `"hermes-agent"` as `model`; `fetch_sessions` + `find_session_id_by_session_key`/`_by_id`/`_by_title` resolve the live session id from `GET /api/sessions`, `session_options` builds the console dropdown (ORCH-R6B), and `fetch_session_messages` + `build_history` read that session's recent transcript as read-only context history (ORCH-R6C). See `docs/contracts/gateway-hermes.md`. |
 | `backends/gateway/event_builder.py`        | `build_voice_event(au, room, when) -> VoiceEvent` — formats the captured turn as `[Speaker via voice, tone: …, scene: …]: transcript` for the agent backend. |
 
 ## How it interplays with the rest
@@ -410,7 +410,11 @@ shapes live in `gateway/openclaw.py` and `gateway/hermes.py`.
 - **ORCH-R64** Response handling shall be identical for both
   providers: HTTP `401/403` shall raise `GatewayAuthError`;
   `404/409` shall raise `GatewaySessionError`; other `>= 400`
-  shall raise `GatewayError("HTTP_<status>", body[:300])`. A
+  shall raise `GatewayError("HTTP_<status>", detail)`. The error
+  body shall never be discarded: every error's `detail` is
+  `http <status>` plus the upstream `error.code` / `error.message`
+  (or a body excerpt), and it shall be logged at WARNING. Secrets
+  (the bearer token) shall never be logged. A
   timeout (asyncio or aiohttp) shall raise `GatewayTimeout`.
   Transport errors shall raise `GatewayError("TRANSPORT", ...)`.
 - **ORCH-R65** On HTTP 200, regardless of provider, the connector
@@ -442,15 +446,19 @@ shapes live in `gateway/openclaw.py` and `gateway/hermes.py`.
    - `x-hermes-session-key: <session_key>` — scopes the agent's
      **memory** (a stable per-channel identifier the deployment binds
      to a memory scope); it does NOT select the live session,
-   - `x-hermes-session-id: <resolved id>` — only when ORCH-R6B
-     resolves a live session id,
+   - `x-hermes-session-id` shall NOT be sent: since Hermes v0.23.6
+     the API server refuses to bind a session another surface owns
+     (HTTP 409 `permission_denied`); the selected chat is context
+     only (ORCH-R6C),
    - `Content-Type: application/json`.
   No `x-openclaw-*` header shall be sent. `message_channel` is ignored
   (the Hermes Gateway does not consume it).
 - **ORCH-R68** When `gateway_provider == "hermes"` the request body
   shall be `{"model": "hermes-agent", "messages":
-  [{"role":"user", "content": "<voice_event.text>\n\n<instruction>"}]}`
-  where `<instruction>` is the same `[VOICE_INTERCOM_INSTRUCTION:]`
+  [<history…>, {"role":"user", "content":
+  "<voice_event.text>\n\n<instruction>"}]}`
+  where `<history…>` is the optional context of ORCH-R6C (absent
+  when there is none) and `<instruction>` is the same `[VOICE_INTERCOM_INSTRUCTION:]`
   block produced by ORCH-R6A. The `model` field is the literal
   cosmetic identifier `"hermes-agent"` — the Hermes API server
   selects the actual LLM server-side, so `backend_model_override`
@@ -477,11 +485,12 @@ shapes live in `gateway/openclaw.py` and `gateway/hermes.py`.
      turn (conversation mode, CONV-R42).
   Because both providers share this helper, the `[VOICE_CONTINUE]`
   protocol works identically regardless of `gateway_provider`.
-- **ORCH-R6B** Hermes live-session injection. Before each chat
+- **ORCH-R6B** Hermes context-session resolution. Before each chat
   completion the Hermes connector shall list sessions by
   `GET {base_url}/api/sessions?source=<hermes_session_source>&limit=50`
   (Bearer auth, accepting either a `data` or `sessions` array) and
-  resolve the live session `id` to inject, trying in order:
+  resolve the live session `id` whose chat is the context of the voice
+  turn, trying in order:
   1. **By `session_key`** (primary, automatic): the most-recently-active
      live session whose Hermes `session_key` ends with the
      `chat_id:thread_id` suffix of Otto's `gateway.session_key` (e.g.
@@ -496,17 +505,40 @@ shapes live in `gateway/openclaw.py` and `gateway/hermes.py`.
   3. **By picked `title`** (`gateway.hermes_session_title`): the
      most-recently-active live session with that title (covers Hermes
      rotating the id for a new conversation).
-  The resolved `id` is sent as `x-hermes-session-id`;
+  The resolved `id` selects the transcript read by ORCH-R6C (it is
+  never sent as `x-hermes-session-id`);
   `hermes_session_source` defaults to `telegram`. When there is nothing
   to match on (no `session_key`, no picked id, no title) no lookup
   happens. A failed lookup (transport error, non-2xx) or no matching live
   session shall **degrade to memory-only** (log a warning with the
-  returned sessions, send no session id) rather than fail the turn. The
+  returned sessions, read no chat context) rather than fail the turn. The
   fetch, matchers (`find_session_id_by_session_key` / `_by_id` /
   `_by_title`), and `session_options` (console dropdown) live in
   `gateway/hermes.py`; the console picker endpoint
   (`GET /api/hermes/sessions`) is wired by `main` so `webadmin` stays
   core-only (WEB-R1).
+- **ORCH-R6C** Hermes read-only chat context. The voice turn shall be
+  answered *with the context of* the session resolved by ORCH-R6B, as
+  if Otto were a participant of that chat, but the reply shall be
+  returned to Otto only (spoken) and never posted into the chat. The
+  connector shall therefore not write to that session at all:
+  1. It reads the newest `gateway.hermes_context_messages` rows
+     (default 40; `0` disables) with
+     `GET {base_url}/api/sessions/<id>/messages?limit=<n>&order=latest&inline_images=false`
+     (Bearer auth).
+  2. `build_history` keeps only `user` / `assistant` rows with visible
+     text (tool rows, `display_kind` rows and empty rows are dropped),
+     orders them by `timestamp` and merges same-role neighbours.
+  3. Recent voice exchanges (at most 6, at most 30 minutes old, kept in
+     memory per `session_key`) are appended, so a conversation-mode
+     follow-up knows what was just said by voice.
+  4. The history is sent as the leading `messages` of the chat
+     completion; it starts with a `user` turn, and a trailing `user`
+     turn is folded into the voice turn so roles strictly alternate.
+  A failed or refused transcript read shall degrade to a turn without
+  chat context (warning logged with the upstream error detail), never
+  fail the turn. Voice exchanges are not written back to the chat
+  session; the Telegram side does not see them.
 
 ### Turn signal sink (`TurnSignalSink`)
 

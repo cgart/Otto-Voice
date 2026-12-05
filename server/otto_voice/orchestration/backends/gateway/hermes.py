@@ -2,16 +2,27 @@
 
 Implements ORCH-R67 / ORCH-R68. The Hermes Gateway is also
 OpenAI-compatible but has a simpler header surface and no
-`[VOICE_INTERCOM_API]` envelope: just bearer auth, the session
-routing headers, and a body whose ``model`` is the cosmetic
+`[VOICE_INTERCOM_API]` envelope: just bearer auth, the memory-scope
+header, and a body whose ``model`` is the cosmetic
 ``"hermes-agent"`` identifier (the actual LLM is configured
 server-side on the Hermes deployment).
+
+The selected chat session (e.g. the family Telegram group) is used as
+**read-only context** (ORCH-R6B / ORCH-R6C): its recent transcript is
+read with ``GET /api/sessions/{id}/messages`` and sent as the
+``messages`` history of the voice turn. The turn itself runs in the API
+server's own session, so the reply comes back to Otto only and is never
+posted into the chat. (Since Hermes v0.23.6 the API server refuses
+``x-hermes-session-id`` for a session another surface owns with
+HTTP 409 ``permission_denied``, and a ``prompt.submit`` over the gateway
+WebSocket delivers the reply into the chat itself.)
 """
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
+from urllib.parse import quote
 
-from .connector import VoiceEvent
+from .connector import VoiceEvent, http_error_detail
 
 if TYPE_CHECKING:  # pragma: no cover
     import aiohttp
@@ -23,7 +34,9 @@ HERMES_MODEL_NAME = "hermes-agent"
 
 
 class SessionLookupError(Exception):
-    """Raised when `GET /api/sessions` returns a non-2xx status."""
+    """Raised when `GET /api/sessions` or `GET /api/sessions/{id}/messages`
+    returns a non-2xx status. The message carries the status plus the
+    upstream error code/message (never a token)."""
 
 
 def sessions_url(base_url: str, source: str, *, limit: int = 50) -> str:
@@ -65,9 +78,94 @@ async def fetch_sessions(
     url = sessions_url(base_url.rstrip("/"), source, limit=limit)
     async with http.get(url, headers={"Authorization": f"Bearer {token}"}) as resp:
         if resp.status >= 400:
-            raise SessionLookupError(f"HTTP {resp.status}")
+            raise SessionLookupError(http_error_detail(resp.status, await resp.text()))
         payload = await resp.json()
     return parse_sessions(payload)
+
+
+def session_messages_url(base_url: str, session_id: str, *, limit: int) -> str:
+    """URL for the newest `limit` messages of a session (ORCH-R6C).
+
+    `inline_images=false` keeps image attachments as `[image]`
+    placeholders so the transcript stays small.
+    """
+    return (
+        f"{base_url}/api/sessions/{quote(session_id, safe='')}/messages"
+        f"?limit={limit}&order=latest&inline_images=false"
+    )
+
+
+async def fetch_session_messages(
+    http: "aiohttp.ClientSession",
+    base_url: str,
+    token: str,
+    session_id: str,
+    *,
+    limit: int,
+) -> list[dict]:
+    """Read the newest `limit` transcript rows of a session via
+    `GET /api/sessions/{id}/messages` (ORCH-R6C). Read-only: nothing is
+    written to, or delivered into, that session.
+
+    Raises `SessionLookupError` on a non-2xx status; transport errors
+    propagate as `aiohttp.ClientError`.
+    """
+    url = session_messages_url(base_url.rstrip("/"), session_id, limit=limit)
+    async with http.get(url, headers={"Authorization": f"Bearer {token}"}) as resp:
+        if resp.status >= 400:
+            raise SessionLookupError(http_error_detail(resp.status, await resp.text()))
+        payload = await resp.json()
+    return payload.get("data") or []
+
+
+def _message_text(content: Any) -> str:
+    """Plain text of a transcript row's `content` (a string, or a list of
+    multimodal parts of which only the text parts are kept)."""
+    if isinstance(content, str):
+        return content.strip()
+    if isinstance(content, list):
+        parts = [
+            str(p.get("text") or "") for p in content
+            if isinstance(p, dict) and p.get("type") in ("text", "input_text", "output_text")
+        ]
+        return "\n".join(t.strip() for t in parts if t.strip())
+    return ""
+
+
+def build_history(messages: list[dict]) -> list[dict[str, str]]:
+    """Turn transcript rows into OpenAI `messages` history (ORCH-R6C).
+
+    Keeps only `user` / `assistant` rows that carry visible text: tool
+    calls, tool results, hidden/display-only rows (`display_kind`) and
+    empty rows are dropped. Rows are ordered oldest-first by `timestamp`
+    when every row has one, and consecutive rows of the same role are
+    merged so the history alternates cleanly.
+    """
+    rows = [m for m in messages if isinstance(m, dict)]
+    stamps = [m.get("timestamp") for m in rows]
+    if rows and all(isinstance(t, (int, float)) for t in stamps):
+        rows = sorted(rows, key=lambda m: m["timestamp"])
+    turns: list[dict[str, str]] = []
+    for m in rows:
+        role = m.get("role")
+        if role not in ("user", "assistant") or m.get("display_kind"):
+            continue
+        text = _message_text(m.get("content"))
+        if text:
+            turns.append({"role": role, "content": text})
+    return merge_roles(turns)
+
+
+def merge_roles(turns: list[dict[str, str]]) -> list[dict[str, str]]:
+    """Merge consecutive turns of the same role (newline-joined) so the
+    history strictly alternates user/assistant."""
+    merged: list[dict[str, str]] = []
+    for t in turns:
+        if merged and merged[-1]["role"] == t["role"]:
+            merged[-1]["content"] += "\n" + t["content"]
+        else:
+            merged.append(dict(t))
+    return merged
 
 
 def _active_session_id(session: dict) -> str | None:
@@ -201,49 +299,52 @@ def build_headers(
     *,
     token: str,
     session_key: str,
-    session_id: str | None = None,
 ) -> dict[str, str]:
     """Return the Hermes-provider HTTP headers (ORCH-R67).
 
     `x-hermes-session-key` scopes the agent's *memory* (a stable
     per-channel identifier the deployment binds to a memory scope).
-    `x-hermes-session-id`, when a live session was resolved
-    (`find_session_id_by_id`, falling back to `find_session_id_by_title`),
-    injects the turn into that specific agent session so voice and Telegram
-    share the same live conversation. No `x-openclaw-*` headers are sent;
-    `message_channel` is ignored by the Hermes Gateway.
+    `x-hermes-session-id` is deliberately NOT sent: the selected chat
+    session is owned by its messaging surface, and Hermes refuses to bind
+    it from the API server (HTTP 409 `permission_denied`). Its context is
+    supplied as body history instead (ORCH-R6C). No `x-openclaw-*`
+    headers are sent; `message_channel` is ignored by the Hermes Gateway.
     """
-    headers = {
+    return {
         "Authorization": f"Bearer {token}",
         "Content-Type": "application/json",
         "x-hermes-session-key": session_key,
     }
-    if session_id:
-        headers["x-hermes-session-id"] = session_id
-    return headers
 
 
 def build_body(
     *,
     voice_event: VoiceEvent,
     instruction: str,
+    history: list[dict[str, str]] | None = None,
 ) -> dict:
     """Return the Hermes-provider request body (ORCH-R68).
 
     `model` is always the literal ``"hermes-agent"`` — the Hermes API
     server selects the actual LLM server-side, so
     `backend_model_override` is not consumed by this provider.
-    Content is `voice_event.text` followed by the shared
+    `messages` is the optional context `history` (ORCH-R6C) followed by
+    the voice turn: `voice_event.text` plus the shared
     `[VOICE_INTERCOM_INSTRUCTION:]` block (ORCH-R6A); no
     `[VOICE_INTERCOM_API]` prefix and no OpenClaw-specific
-    tool-restriction addendum.
+    tool-restriction addendum. The voice turn is always the last
+    message and always ends with `voice_event.text` + instruction.
     """
+    turns = merge_roles(history or [])
+    # Strict alternation for every upstream LLM: the history starts with a
+    # user turn, and a trailing user turn (chat lines nobody answered yet)
+    # is folded into the voice turn rather than sent as a second user row.
+    while turns and turns[0]["role"] != "user":
+        turns.pop(0)
+    content = f"{voice_event.text}\n\n{instruction}"
+    if turns and turns[-1]["role"] == "user":
+        content = f"{turns.pop()['content']}\n\n{content}"
     return {
         "model": HERMES_MODEL_NAME,
-        "messages": [
-            {
-                "role": "user",
-                "content": f"{voice_event.text}\n\n{instruction}",
-            }
-        ],
+        "messages": [*turns, {"role": "user", "content": content}],
     }
