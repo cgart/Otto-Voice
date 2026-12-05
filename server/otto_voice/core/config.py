@@ -36,10 +36,11 @@ class GatewayConfig(BaseModel):
     # generous and tunable. A turn is aborted (GatewayTimeout) if the
     # gateway does not reply within it.
     timeout_ms: int = Field(12000, ge=1000, le=120000)
-    # Hermes-only session injection. `session_key` (above) only scopes
-    # the agent's *memory*; to actually inject a voice turn into a live
-    # agent session the connector resolves the session `id` from
-    # `GET /api/sessions`. The operator picks a session in the console
+    # Hermes-only chat context. `session_key` (above) only scopes the
+    # agent's *memory*; to answer with the context of a live chat (e.g.
+    # the family Telegram group) the connector resolves that session's
+    # `id` from `GET /api/sessions` and reads its recent transcript as
+    # read-only history — the reply is spoken, never posted to the chat. The operator picks a session in the console
     # dropdown, which persists its id and human-readable title here; both
     # are filled together (not typed by hand). The connector uses the id
     # when it is still live, else re-resolves by title (Hermes may rotate
@@ -49,6 +50,10 @@ class GatewayConfig(BaseModel):
     hermes_session_id: str | None = None
     hermes_session_title: str | None = None
     hermes_session_source: str = "telegram"
+    # How many of the selected session's newest messages are read as
+    # context for each voice turn (GET /api/sessions/{id}/messages).
+    # 0 disables chat context (memory-only).
+    hermes_context_messages: int = Field(40, ge=0, le=500)
 
 
 # Default audio-understanding prompt for the Gemini backend. Editable at

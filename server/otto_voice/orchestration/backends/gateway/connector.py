@@ -19,7 +19,10 @@ and live here.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import time
+from collections import deque
 from typing import Any, Protocol
 
 import aiohttp
@@ -72,6 +75,38 @@ class GatewayAuthError(GatewayError):
 class GatewaySessionError(GatewayError):
     def __init__(self, detail: str = "") -> None:
         super().__init__("SESSION", detail)
+
+
+def http_error_detail(status: int, body_text: str) -> str:
+    """Compact, loggable description of an upstream HTTP error.
+
+    Extracts the OpenAI-style ``{"error": {"code", "message"}}`` fields
+    when the body is JSON, else falls back to a body excerpt — so a
+    refusal such as Hermes' 409 ``permission_denied`` is visible in the
+    log instead of a bare status. Only the response body is used; request
+    headers (bearer token) never appear here.
+    """
+    detail = f"http {status}"
+    try:
+        err = json.loads(body_text).get("error")
+    except (ValueError, AttributeError):
+        err = None
+    if isinstance(err, dict):
+        if err.get("code"):
+            detail += f" code={err['code']}"
+        if err.get("message"):
+            detail += f" message={str(err['message'])[:200]}"
+    elif body_text.strip():
+        detail += f" body={body_text.strip()[:200]}"
+    return detail
+
+
+# Recent voice exchanges kept in memory per session_key and replayed as
+# history (Hermes provider, ORCH-R6C): the voice turn runs outside the
+# chat session, so without this a conversation-mode follow-up would not
+# know what was just said.
+VOICE_MEMORY_TURNS = 6
+VOICE_MEMORY_TTL_S = 30 * 60
 
 
 class GatewayConnector(Protocol):
@@ -127,6 +162,7 @@ class GatewayHttpConnector:
         hermes_session_id: str | None = None,
         hermes_session_title: str | None = None,
         hermes_session_source: str = "telegram",
+        hermes_context_messages: int = 40,
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._token = gateway_token
@@ -139,6 +175,8 @@ class GatewayHttpConnector:
         self._hermes_session_id = hermes_session_id
         self._hermes_session_title = hermes_session_title
         self._hermes_session_source = hermes_session_source
+        self._hermes_context_messages = hermes_context_messages
+        self._voice_memory: dict[str, deque[tuple[float, str, str]]] = {}
 
     @property
     def gateway_provider(self) -> str:
@@ -191,29 +229,40 @@ class GatewayHttpConnector:
                     session_id = await self._resolve_hermes_session_id(
                         session, session_key
                     )
+                    history = await self._hermes_context_history(session, session_id)
+                    history += self._recent_voice_turns(session_key)
                     headers = hermes_provider.build_headers(
                         token=self._token,
                         session_key=session_key,
-                        session_id=session_id,
                     )
                     body = hermes_provider.build_body(
                         voice_event=voice_event,
                         instruction=voice_intercom_instruction(),
+                        history=history,
                     )
                 async with session.post(
                     url,
                     headers=headers,
                     json=body,
                 ) as resp:
-                    if resp.status in (401, 403):
-                        raise GatewayAuthError(f"http {resp.status}")
-                    if resp.status in (404, 409):
-                        raise GatewaySessionError(f"http {resp.status}")
                     if resp.status >= 400:
-                        text = await resp.text()
-                        raise GatewayError(f"HTTP_{resp.status}", text[:300])
+                        # Never discard the error body: status, error code
+                        # and message are what make a refusal diagnosable.
+                        detail = http_error_detail(resp.status, await resp.text())
+                        log.warning(
+                            "gateway: %s provider refused the turn: %s",
+                            self._gateway_provider,
+                            detail,
+                        )
+                        if resp.status in (401, 403):
+                            raise GatewayAuthError(detail)
+                        if resp.status in (404, 409):
+                            raise GatewaySessionError(detail)
+                        raise GatewayError(f"HTTP_{resp.status}", detail)
                     payload = await resp.json()
                     reply = self._parse_response(payload)
+                    if self._gateway_provider == "hermes":
+                        self._remember_voice_turn(session_key, voice_event.text, reply.text)
                     log.info(
                         "gateway: reply <- %s provider: %s",
                         self._gateway_provider,
@@ -225,16 +274,75 @@ class GatewayHttpConnector:
         except aiohttp.ClientError as e:
             raise GatewayError("TRANSPORT", str(e)) from e
 
+    async def _hermes_context_history(
+        self,
+        session: aiohttp.ClientSession,
+        session_id: str | None,
+    ) -> list[dict[str, str]]:
+        """Recent transcript of the selected chat session as read-only
+        context history (ORCH-R6C).
+
+        Returns [] — the turn proceeds without chat context — when no
+        session was resolved, context is disabled
+        (`hermes_context_messages == 0`), or the read fails.
+        """
+        from . import hermes as hermes_provider
+
+        if not session_id or self._hermes_context_messages <= 0:
+            return []
+        try:
+            messages = await hermes_provider.fetch_session_messages(
+                session,
+                self._base_url,
+                self._token,
+                session_id,
+                limit=self._hermes_context_messages,
+            )
+        except (aiohttp.ClientError, hermes_provider.SessionLookupError) as e:
+            log.warning(
+                "hermes: context read failed for session id=%s: %s", session_id, e
+            )
+            return []
+        history = hermes_provider.build_history(messages)
+        log.info(
+            "hermes: context from session id=%s: %d rows -> %d history turns",
+            session_id,
+            len(messages),
+            len(history),
+        )
+        return history
+
+    def _recent_voice_turns(self, session_key: str) -> list[dict[str, str]]:
+        """Still-fresh voice exchanges for `session_key`, oldest first, as
+        user/assistant history turns (ORCH-R6C)."""
+        cutoff = time.monotonic() - VOICE_MEMORY_TTL_S
+        turns: list[dict[str, str]] = []
+        for at, said, replied in self._voice_memory.get(session_key, ()):
+            if at >= cutoff:
+                turns.append({"role": "user", "content": said})
+                turns.append({"role": "assistant", "content": replied})
+        return turns
+
+    def _remember_voice_turn(self, session_key: str, said: str, replied: str) -> None:
+        """Record a completed voice exchange for later turns (ORCH-R6C).
+        Empty replies are not recorded."""
+        if not replied:
+            return
+        memory = self._voice_memory.setdefault(
+            session_key, deque(maxlen=VOICE_MEMORY_TURNS)
+        )
+        memory.append((time.monotonic(), said, replied))
+
     async def _resolve_hermes_session_id(
         self,
         session: aiohttp.ClientSession,
         session_key: str | None = None,
     ) -> str | None:
-        """Resolve the live Hermes session id to inject a voice turn into
-        (ORCH-R6B).
+        """Resolve the live Hermes session id whose chat is the context of
+        a voice turn (ORCH-R6B).
 
-        Hermes' `x-hermes-session-key` only scopes *memory*; injecting a
-        turn into the live agent session needs the session `id`. This lists
+        Hermes' `x-hermes-session-key` only scopes *memory*; reading the
+        chat's transcript needs the session `id`. This lists
         current sessions and matches, in order:
 
         1. by the Otto-Voice `session_key` (the gateway memory scope key):
@@ -247,7 +355,7 @@ class GatewayHttpConnector:
            live session with that title (Hermes may rotate the id for a new
            conversation of the same chat).
 
-        Returns None — the turn proceeds without session injection
+        Returns None — the turn proceeds without chat context
         (memory-only) — when nothing matches, the lookup fails, or there is
         nothing to match on.
         """
@@ -287,7 +395,7 @@ class GatewayHttpConnector:
                 hermes_provider.summarize_sessions(sessions),
             )
         else:
-            log.info("hermes: injecting into session id=%s", session_id)
+            log.info("hermes: using session id=%s as context", session_id)
         return session_id
 
     def _parse_response(self, payload: dict) -> GatewayReply:

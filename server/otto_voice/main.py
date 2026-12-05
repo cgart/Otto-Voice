@@ -215,6 +215,7 @@ class App:
             hermes_session_id=cfg.gateway.hermes_session_id,
             hermes_session_title=cfg.gateway.hermes_session_title,
             hermes_session_source=cfg.gateway.hermes_session_source,
+            hermes_context_messages=cfg.gateway.hermes_context_messages,
         )
 
         def wake_factory(satellite_id: str) -> WakeWordEngine:

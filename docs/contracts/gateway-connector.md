@@ -162,7 +162,12 @@ Error mapping is identical for both providers:
 - `GatewayAuthError` — HTTP 401/403.
 - `GatewaySessionError` — HTTP 404/409 (missing or unusable target
   session).
-- `GatewayError("HTTP_<status>", body[:300])` — any other `>= 400`.
+- `GatewayError("HTTP_<status>", detail)` — any other `>= 400`.
+
+For every HTTP error the `detail` is `http <status>` plus the upstream
+`error.code` / `error.message` (or a body excerpt), and it is logged at
+WARNING — the error body is never discarded, the bearer token never
+logged.
 - `GatewayError("TRANSPORT", ...)` — `aiohttp.ClientError`.
 - `GatewayError("BAD_RESPONSE", ...)` — malformed 200 payload.
 
