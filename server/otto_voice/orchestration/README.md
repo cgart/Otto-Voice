@@ -446,10 +446,10 @@ shapes live in `gateway/openclaw.py` and `gateway/hermes.py`.
    - `x-hermes-session-key: <session_key>` — scopes the agent's
      **memory** (a stable per-channel identifier the deployment binds
      to a memory scope); it does NOT select the live session,
-   - `x-hermes-session-id` shall NOT be sent: since Hermes v0.23.6
-     the API server refuses to bind a session another surface owns
-     (HTTP 409 `permission_denied`); the selected chat is context
-     only (ORCH-R6C),
+   - `x-hermes-session-id` shall NOT be sent: Hermes refuses to bind
+     a messaging-owned session from the API server (HTTP 409
+     `permission_denied`); the selected chat is context only
+     (ORCH-R6C),
    - `Content-Type: application/json`.
   No `x-openclaw-*` header shall be sent. `message_channel` is ignored
   (the Hermes Gateway does not consume it).

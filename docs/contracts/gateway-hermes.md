@@ -74,31 +74,12 @@ The chat session is therefore **read-only context**:
   resolved at request time.
 - The voice turn itself runs in the API server's own (implicit) session.
 
-#### Why not write into the chat session (Hermes ≥ v0.23.6)
-
-Both ways of *writing* a turn into the Telegram session are unusable:
-
-- **`x-hermes-session-id` on the OpenAI-compatible routes** — refused.
-  Since v0.23.6 the API server cannot bind a session another surface
-  (CLI, TUI, Desktop, ACP, messaging) owns; the request fails with
-  `HTTP 409 {"error":{"code":"permission_denied",...}}`. The same
-  refusal applies to `/v1/responses`, `/v1/runs` and
-  `POST /api/sessions/{id}/chat`. (Upstream
-  `website/docs/user-guide/features/api-server.md`, "API sessions are
-  their own sessions".)
-- **`prompt.submit` over the gateway WebSocket (`/api/ws`)** — it runs
-  the turn on the chat's own lane, so the agent's reply is delivered
-  **into the Telegram chat**. That violates the spoken-only requirement
-  (and additionally needs the gateway's Webapp listener exposed with a
-  dashboard sign-in token).
-
-Never use `POST /api/sessions/{id}/fork` for this either: it ends the
-source session as `branched`.
-
-Consequence: voice exchanges are **not written back** to the Telegram
-session — the Telegram side does not see what was said by voice. Otto
-keeps the last few voice exchanges in memory (see below) so spoken
-follow-ups stay coherent.
+Otto never writes into the chat session: Hermes does not let the API
+server bind a session owned by a messaging surface (`x-hermes-session-id`
+is refused with HTTP 409 `permission_denied`). Voice exchanges are
+therefore **not written back** to the Telegram session — the Telegram
+side does not see what was said by voice. Otto keeps the last few voice
+exchanges in memory (see below) so spoken follow-ups stay coherent.
 
 ### Session resolution
 

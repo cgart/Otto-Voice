@@ -12,10 +12,9 @@ The selected chat session (e.g. the family Telegram group) is used as
 read with ``GET /api/sessions/{id}/messages`` and sent as the
 ``messages`` history of the voice turn. The turn itself runs in the API
 server's own session, so the reply comes back to Otto only and is never
-posted into the chat. (Since Hermes v0.23.6 the API server refuses
-``x-hermes-session-id`` for a session another surface owns with
-HTTP 409 ``permission_denied``, and a ``prompt.submit`` over the gateway
-WebSocket delivers the reply into the chat itself.)
+posted into the chat. ``x-hermes-session-id`` is not used: Hermes
+refuses to bind a messaging-owned session from the API server
+(HTTP 409 ``permission_denied``).
 """
 from __future__ import annotations
 
