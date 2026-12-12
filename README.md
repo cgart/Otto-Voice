@@ -28,7 +28,10 @@ The flow this project implements end to end:
    deployment, a Telegram group chat where a Hermes agent bot already
    runs. It is as if Otto were sitting in that chat: the agent answers
    a spoken question knowing everything recently discussed there, but
-   the reply is **spoken only** — nothing is posted into the chat.
+   the reply is spoken. Optionally (`gateway.hermes_post_voice`) each
+   voice exchange — the transcribed request and Otto's answer — is also
+   posted into the chat as one message, so the family sees it and later
+   text or voice turns there have it in context.
 5. The agent's reply is synthesized to speech (ElevenLabs / Gemini
    TTS / local Piper) and played on the room's Chromecast / Google
    Nest device. If the agent asks to keep listening

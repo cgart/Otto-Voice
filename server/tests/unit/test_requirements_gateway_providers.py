@@ -53,6 +53,9 @@ async def gateway_capture(free_tcp_port):
         "status": 200,
         "error_body": None,
         "calls": [],
+        # Hermes webhook route (ORCH-R6E) controls.
+        "posts": [],
+        "post_status": 200,
     }
 
     async def handler(request: web.Request) -> web.Response:
@@ -82,8 +85,16 @@ async def gateway_capture(free_tcp_port):
             return web.json_response(state["messages_error"], status=state["messages_status"])
         return web.json_response({"object": "list", "data": state["messages"]})
 
+    async def webhook_handler(request: web.Request) -> web.Response:
+        state["posts"].append({"headers": dict(request.headers), "raw": await request.read()})
+        if state["post_status"] != 200:
+            return web.json_response({"status": "error", "error": "Delivery failed"},
+                                     status=state["post_status"])
+        return web.json_response({"status": "delivered"})
+
     app = web.Application()
     app.router.add_post("/v1/chat/completions", handler)
+    app.router.add_post("/webhooks/otto-voice", webhook_handler)
     app.router.add_get("/api/sessions", sessions_handler)
     app.router.add_get("/api/sessions/{session_id}/messages", messages_handler)
     runner = web.AppRunner(app)
@@ -946,7 +957,7 @@ async def test_hermes_context_read_transport_error_returns_empty(free_tcp_port):
     history rather than failing the turn."""
     conn = _hermes_conn(free_tcp_port())  # nothing listening
     async with aiohttp.ClientSession() as session:
-        assert await conn._hermes_context_history(session, "sess") == []  # noqa: SLF001
+        assert await conn._hermes_context_history(session, "sess") == ([], set())  # noqa: SLF001
 
 
 @pytest.mark.asyncio
@@ -1072,3 +1083,202 @@ async def test_5xx_error_carries_detail(gateway_capture):
         await _hermes_conn(port).submit_voice_event("K", VoiceEvent(text="hi"))
     assert exc.value.code == "HTTP_500"
     assert exc.value.detail == "http 500 body=kaput"
+
+
+# ---------------------------------------------------------------------------
+# ORCH-R6E — each voice exchange is posted into the chat
+# ---------------------------------------------------------------------------
+
+_SECRET = "s3cret"
+
+
+def _posting_conn(port, **kw):
+    return _hermes_conn(
+        port,
+        hermes_post_voice=True,
+        hermes_webhook_url=f"http://127.0.0.1:{port}/webhooks/otto-voice",
+        hermes_webhook_secret=_SECRET,
+        **kw,
+    )
+
+
+def _art_event(heard="what time is dinner?"):
+    return VoiceEvent(
+        text=f"[Alex via voice, tone: casual, scene: kitchen]: {heard}",
+        metadata={"speaker": "Alex", "transcript": heard},
+    )
+
+
+def test_voice_post_format_round_trips():
+    """@req ORCH-R6E: one message, request line then answer line; an unknown
+    speaker reads 'Someone'; the parser accepts Hermes' mirror header."""
+    text = hermes.format_voice_post(
+        speaker="Alex", request=" what time is dinner? ", answer="At seven.\nBring wine.",
+        assistant_name="Otto")
+    assert text == "\U0001F399 Alex (voice): what time is dinner?\n\U0001F50A Otto: At seven.\nBring wine."
+    mirrored = f"[Webhook delivery: otto-voice]\n{text}"
+    assert hermes.parse_voice_post(mirrored) == ("Alex", "what time is dinner?", "At seven.\nBring wine.")
+    assert hermes.strip_mirror_header(mirrored) == text
+    anon = hermes.format_voice_post(speaker="unknown", request="hi", answer="Hello.", assistant_name=" ")
+    assert anon == "\U0001F399 Someone (voice): hi\n\U0001F50A Otto: Hello."
+    assert hermes.format_voice_post(speaker=None, request="a", answer="b", assistant_name="Bot") \
+        .startswith("\U0001F399 Someone (voice): a")
+    assert hermes.parse_voice_post("Mum: dinner at 7?") is None
+
+
+def test_telegram_target_from_session_key():
+    """@req ORCH-R6E: chat and thread come from a telegram session key; the
+    General topic (1) and non-telegram keys name no thread / no chat."""
+    assert hermes.telegram_target("telegram:-100:7") == ("-100", "7")
+    assert hermes.telegram_target("telegram:-100:1") == ("-100", "")
+    assert hermes.telegram_target("telegram:-100") == ("-100", "")
+    assert hermes.telegram_target("telegram:") == ("", "")
+    assert hermes.telegram_target("K") == ("", "")
+
+
+def test_build_history_splits_posted_exchanges_and_lists_them():
+    """@req ORCH-R6E: a mirrored voice post becomes a user request plus an
+    assistant answer; posted_voice_texts reports it (header stripped)."""
+    post = hermes.format_voice_post(speaker="Alex", request="dinner?", answer="At seven.",
+                                    assistant_name="Otto")
+    rows = [
+        {"role": "user", "content": "Mum: who cooks?", "timestamp": 1},
+        {"role": "user", "content": f"[Webhook delivery: otto-voice]\n{post}", "timestamp": 2},
+        {"role": "assistant", "content": post, "timestamp": 3},   # not a mirror row
+        "junk",
+    ]
+    assert hermes.build_history(rows) == [
+        {"role": "user", "content": "Mum: who cooks?\n[Alex via voice]: dinner?"},
+        {"role": "assistant", "content": f"At seven.\n{post}"},
+    ]
+    assert hermes.posted_voice_texts(rows) == {post}
+
+
+def test_sign_webhook_is_hermes_generic_v2():
+    """@req ORCH-R6E: hex HMAC-SHA256 over '<timestamp>.<body>'."""
+    import hashlib
+    import hmac as hmac_mod
+
+    expected = hmac_mod.new(b"k", b"123.{}", hashlib.sha256).hexdigest()
+    assert hermes.sign_webhook("k", "123", b"{}") == expected
+
+
+@pytest.mark.asyncio
+async def test_voice_exchange_is_posted_once_signed_with_target(gateway_capture):
+    """@req ORCH-R6E: a voice turn produces one signed webhook post carrying
+    the formatted request + answer and the chat target from session_key."""
+    import json as json_mod
+
+    port, state = gateway_capture
+    state["reply_text"] = "At seven. [VOICE_CONTINUE]"
+    conn = _posting_conn(port)
+    reply = await conn.submit_voice_event("telegram:-100:7", _art_event())
+    await conn.wait_voice_posts()
+    assert len(state["posts"]) == 1
+    post = state["posts"][0]
+    payload = json_mod.loads(post["raw"])
+    assert payload == {
+        "event_type": "otto_voice",
+        "text": f"\U0001F399 Alex (voice): what time is dinner?\n\U0001F50A Otto: {reply.text}",
+        "chat_id": "-100",
+        "thread_id": "7",
+        "speaker": "Alex",
+        "request": "what time is dinner?",
+        "answer": "At seven.",
+    }
+    ts = post["headers"]["X-Webhook-Timestamp"]
+    assert post["headers"]["X-Webhook-Signature-V2"] == hermes.sign_webhook(_SECRET, ts, post["raw"])
+    await conn.wait_voice_posts()   # nothing in flight: no-op
+
+
+@pytest.mark.asyncio
+async def test_voice_post_falls_back_to_event_text_without_metadata(gateway_capture):
+    """@req ORCH-R6E: without a transcript in metadata the event text is posted."""
+    import json as json_mod
+
+    port, state = gateway_capture
+    conn = _posting_conn(port, assistant_name="Jarvis")
+    await conn.submit_voice_event("K", VoiceEvent(text="hello"))
+    await conn.wait_voice_posts()
+    payload = json_mod.loads(state["posts"][0]["raw"])
+    assert payload["text"] == "\U0001F399 Someone (voice): hello\n\U0001F50A Jarvis: hi back"
+    assert payload["chat_id"] == "" and payload["thread_id"] == ""
+
+
+@pytest.mark.asyncio
+async def test_voice_post_off_by_default_and_skips_empty_or_unconfigured(gateway_capture, caplog):
+    """@req ORCH-R6E: nothing is posted when posting is off, the reply is
+    empty, or the webhook url/secret is missing (a warning is logged)."""
+    port, state = gateway_capture
+    conn = _hermes_conn(port)
+    await conn.submit_voice_event("K", _art_event())
+    state["reply_text"] = ""
+    await _posting_conn(port).submit_voice_event("K", _art_event())
+    state["reply_text"] = "ok"
+    unconfigured = _hermes_conn(port, hermes_post_voice=True, hermes_webhook_url="u")
+    with caplog.at_level("WARNING"):
+        await unconfigured.submit_voice_event("K", _art_event())
+    await conn.wait_voice_posts()
+    assert state["posts"] == []
+    assert any("webhook url or secret is not set" in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_voice_post_failure_is_logged_not_raised(gateway_capture, free_tcp_port, caplog):
+    """@req ORCH-R6E: a refused or unreachable post never fails the turn."""
+    port, state = gateway_capture
+    state["post_status"] = 502
+    conn = _posting_conn(port)
+    with caplog.at_level("WARNING"):
+        reply = await conn.submit_voice_event("K", _art_event())
+        await conn.wait_voice_posts()
+    assert reply.text == "hi back"
+    assert any("posting the voice exchange to the chat failed: http 502" in r.getMessage()
+               for r in caplog.records)
+
+    dead = _hermes_conn(port, hermes_post_voice=True, hermes_webhook_secret="x",
+                        hermes_webhook_url=f"http://127.0.0.1:{free_tcp_port()}/webhooks/x")
+    await dead.submit_voice_event("K", _art_event())
+    await dead.wait_voice_posts()
+    assert sum("posting the voice exchange" in r.getMessage() for r in caplog.records) == 2
+
+
+@pytest.mark.asyncio
+async def test_posted_exchange_is_not_replayed_twice(gateway_capture):
+    """@req ORCH-R6E / ORCH-R6C: once the chat transcript carries a posted
+    exchange it is used from there, and the in-memory copy is skipped; until
+    then (post not mirrored yet) the memory copy is replayed."""
+    port, state = gateway_capture
+    state["sessions"] = _GROUP
+    conn = _posting_conn(port)
+    state["reply_text"] = "At seven."
+    await conn.submit_voice_event("telegram:-100:1", _art_event())
+    await conn.wait_voice_posts()
+    posted = state["posts"][0]
+    import json as json_mod
+    text = json_mod.loads(posted["raw"])["text"]
+
+    # Not mirrored yet: the memory copy is replayed.
+    state["reply_text"] = "Pasta."
+    await conn.submit_voice_event("telegram:-100:1", _art_event("and what?"))
+    assert state["body"]["messages"][0]["content"].startswith("[Alex via voice, tone: casual")
+
+    # Mirrored now: the chat carries both exchanges; the first comes from
+    # the chat once, not again from memory.
+    await conn.wait_voice_posts()
+    second = json_mod.loads(state["posts"][1]["raw"])["text"]
+    state["messages"] = [
+        {"role": "user", "content": f"[Webhook delivery: otto-voice]\n{text}", "timestamp": 1},
+        {"role": "user", "content": f"[Webhook delivery: otto-voice]\n{second}", "timestamp": 2},
+    ]
+    state["reply_text"] = "Yes."
+    await conn.submit_voice_event("telegram:-100:1", _art_event("sure?"))
+    msgs = state["body"]["messages"]
+    assert msgs[:4] == [
+        {"role": "user", "content": "[Alex via voice]: what time is dinner?"},
+        {"role": "assistant", "content": "At seven."},
+        {"role": "user", "content": "[Alex via voice]: and what?"},
+        {"role": "assistant", "content": "Pasta."},
+    ]
+    assert len(msgs) == 5
+    assert msgs[-1]["content"].startswith("[Alex via voice, tone: casual, scene: kitchen]: sure?")

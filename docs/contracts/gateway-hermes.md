@@ -61,10 +61,11 @@ but is not consumed on this wire).
 The intended deployment answers voice turns **with the context of a
 pre-existing Telegram chat where a Hermes agent bot already runs** — as
 if Otto were a participant of that chat who knows what is happening
-there — while the reply is **spoken only**. Nothing is posted into the
-chat. See `README.md §Project goal`.
+there. The reply is spoken; optionally each voice exchange is also
+posted into the chat (see [Posting voice exchanges](#posting-voice-exchanges-into-the-chat)).
+See `README.md §Project goal`.
 
-The chat session is therefore **read-only context**:
+For the chat completion the chat session is **read-only context**:
 
 - `x-hermes-session-key` (from `gateway.session_key`) selects the
   agent's *memory* scope.
@@ -74,12 +75,85 @@ The chat session is therefore **read-only context**:
   resolved at request time.
 - The voice turn itself runs in the API server's own (implicit) session.
 
-Otto never writes into the chat session: Hermes does not let the API
-server bind a session owned by a messaging surface (`x-hermes-session-id`
-is refused with HTTP 409 `permission_denied`). Voice exchanges are
-therefore **not written back** to the Telegram session — the Telegram
-side does not see what was said by voice. Otto keeps the last few voice
-exchanges in memory (see below) so spoken follow-ups stay coherent.
+The chat completion never writes into the chat session: Hermes does not
+let the API server bind a session owned by a messaging surface
+(`x-hermes-session-id` is refused with HTTP 409 `permission_denied`).
+Getting an exchange into the chat therefore goes through Hermes' webhook
+platform instead (next section). Otto also keeps the last few voice
+exchanges in memory (see below) so spoken follow-ups stay coherent even
+before, or without, the chat post.
+
+### Posting voice exchanges into the chat
+
+Off by default. With `gateway.hermes_post_voice: true`, every answered
+voice turn produces **one** message in the chat:
+
+```
+🎙 Alex (voice): what time is dinner?
+🔊 Otto: Dinner is at seven.
+```
+
+(`🔊 <name>` is `gateway.hermes_post_assistant_name`, default `Otto`; an
+unknown speaker is shown as `Someone`.) Only voice turns are posted —
+text messages are already in the chat and are never re-posted.
+
+The API server cannot write to a Telegram-owned session, but a Hermes
+**webhook route** can: `deliver_only: true` sends the rendered payload
+straight to Telegram through the Hermes bot (no agent run), and
+`mirror_to_session: true` also appends it to that chat's session
+transcript. Later text turns in Telegram and later voice turns (which
+read the same transcript) then have the exchange in context.
+
+Route in the Hermes `config.yaml` (webhook platform, default port 8644):
+
+```yaml
+platforms:
+  webhook:
+    enabled: true
+    extra:
+      routes:
+        otto-voice:
+          secret: "<random secret, same as gateway.hermes_webhook_secret>"
+          events: ["otto_voice"]
+          deliver_only: true
+          deliver: telegram
+          mirror_to_session: true
+          prompt: "{text}"
+          deliver_extra:
+            chat_id: "{chat_id}"
+            thread_id: "{thread_id}"
+```
+
+Otto settings: `gateway.hermes_webhook_url` =
+`http://<hermes-host>:8644/webhooks/otto-voice`,
+`gateway.hermes_webhook_secret` = the route secret.
+
+Wire format, sent in the background after the reply is parsed (it never
+delays the spoken answer, and a failure only logs a warning):
+
+```
+POST {hermes_webhook_url}
+Content-Type: application/json
+X-Webhook-Timestamp: <epoch seconds>
+X-Webhook-Signature-V2: hex(HMAC-SHA256(secret, "<timestamp>.<body>"))
+
+{"event_type": "otto_voice",
+ "text": "🎙 Alex (voice): what time is dinner?\n🔊 Otto: Dinner is at seven.",
+ "chat_id": "-1001234567890", "thread_id": "",
+ "speaker": "Alex", "request": "what time is dinner?", "answer": "Dinner is at seven."}
+```
+
+`chat_id` / `thread_id` come from `gateway.session_key`
+(`telegram:<chat_id>:<thread_id>`). Thread `1` (a forum's General topic)
+is sent empty, which Telegram routes to General; with a non-Telegram key
+both are empty and Hermes posts to its home channel.
+
+Hermes mirrors the post as a `user` row headed
+`[Webhook delivery: otto-voice]`. When reading context, Otto splits such
+a row back into the spoken request (`user`, `[Alex via voice]: …`) and
+Otto's answer (`assistant`), and it skips the in-memory copy of any
+exchange the transcript already carries, so the model sees each
+exchange once.
 
 ### Session resolution
 
@@ -135,9 +209,12 @@ the history:
   dropped; multimodal content keeps its text parts only;
 - rows are ordered oldest-first by `timestamp`, and consecutive rows of
   the same role are merged (newline-joined);
+- a voice exchange Otto posted into the chat (mirrored row headed
+  `[Webhook delivery: …]`) is split back into request + answer;
 - the last few **voice exchanges** (≤ 6, ≤ 30 minutes old, kept in
   memory per `session_key`, lost on restart) are appended, so a
-  `[VOICE_CONTINUE]` follow-up knows what was just said;
+  `[VOICE_CONTINUE]` follow-up knows what was just said — except those
+  whose chat post is already in the transcript;
 - the history starts with a `user` turn, and a trailing `user` turn
   (chat lines nobody answered yet) is folded into the voice turn, so
   roles strictly alternate and the voice turn is always last.

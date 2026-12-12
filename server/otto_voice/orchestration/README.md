@@ -519,9 +519,9 @@ shapes live in `gateway/openclaw.py` and `gateway/hermes.py`.
   core-only (WEB-R1).
 - **ORCH-R6C** Hermes read-only chat context. The voice turn shall be
   answered *with the context of* the session resolved by ORCH-R6B, as
-  if Otto were a participant of that chat, but the reply shall be
-  returned to Otto only (spoken) and never posted into the chat. The
-  connector shall therefore not write to that session at all:
+  if Otto were a participant of that chat; the reply is returned to
+  Otto (spoken). The chat-completion call shall not write to that
+  session (posting an exchange back is ORCH-R6E):
   1. It reads the newest `gateway.hermes_context_messages` rows
      (default 40; `0` disables) with
      `GET {base_url}/api/sessions/<id>/messages?limit=<n>&order=latest&inline_images=false`
@@ -537,8 +537,9 @@ shapes live in `gateway/openclaw.py` and `gateway/hermes.py`.
      turn is folded into the voice turn so roles strictly alternate.
   A failed or refused transcript read shall degrade to a turn without
   chat context (warning logged with the upstream error detail), never
-  fail the turn. Voice exchanges are not written back to the chat
-  session; the Telegram side does not see them.
+  fail the turn. A voice exchange whose ORCH-R6E post is already in
+  the transcript shall not be replayed from memory as well (step 3
+  skips it), so the model sees each exchange once.
 - **ORCH-R6D** Voice memory outlives reloads. The recent voice exchanges
   of ORCH-R6C.3 shall be held by a `VoiceMemory` that the App creates
   once per process and hands to every `GatewayHttpConnector` it builds.
@@ -547,6 +548,33 @@ shapes live in `gateway/openclaw.py` and `gateway/hermes.py`.
   keeps the memory, so changing a setting mid-conversation does not
   make Otto forget what was just said. Only a restart of the server
   process starts with an empty memory.
+- **ORCH-R6E** Post voice exchanges into the chat (Hermes only, off by
+  default). When `gateway.hermes_post_voice` is true and
+  `gateway.hermes_webhook_url` + `gateway.hermes_webhook_secret` are
+  set, every answered voice turn (non-empty reply) shall produce exactly
+  one post to that Hermes webhook route, in the background so the
+  spoken reply is not delayed:
+  1. Body: JSON `{"event_type": "otto_voice", "text", "chat_id",
+     "thread_id", "speaker", "request", "answer"}`. `text` is
+     `🎙 <speaker> (voice): <transcript>` + newline +
+     `🔊 <hermes_post_assistant_name>: <answer>` (unknown speaker →
+     `Someone`; the answer has `[VOICE_CONTINUE]` stripped).
+     `chat_id` / `thread_id` come from a `telegram:<chat>[:<thread>]`
+     `session_key` (thread `1`, a forum's General topic, is sent as
+     none; any other key sends both empty).
+  2. Signed like Hermes' generic webhook V2: `X-Webhook-Timestamp`
+     (epoch seconds) and `X-Webhook-Signature-V2` = hex
+     HMAC-SHA256(secret, `<timestamp>.<body>`).
+  3. A refused or unreachable post is logged as a warning and never
+     fails the turn. Posting on without a url or secret logs a warning
+     and posts nothing.
+  4. The route (`deliver_only: true`, `mirror_to_session: true`) makes
+     Hermes post `text` to the chat and append it to the chat session as
+     a `user` row headed `[Webhook delivery: <route>]`. `build_history`
+     splits such a row back into a `user` request
+     (`[<speaker> via voice]: <transcript>`) and an `assistant` answer.
+  Only voice turns are posted; text-chat messages are already in the
+  chat and are never re-posted.
 
 ### Turn signal sink (`TurnSignalSink`)
 
