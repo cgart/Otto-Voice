@@ -26,7 +26,7 @@ from .media_server.playback import ChromecastPlayer
 from .orchestration.backends.audio_understanding.gemini import (
     GeminiAudioUnderstandingBackend,
 )
-from .orchestration.backends.gateway import GatewayHttpConnector
+from .orchestration.backends.gateway import GatewayHttpConnector, VoiceMemory
 from .orchestration.esphome_bridge import ESPHomeVoiceBridge
 from .orchestration.orchestrator import Orchestrator
 from .webadmin import LogRingBuffer, WebAdminServer, install_log_capture
@@ -145,6 +145,10 @@ class App:
             )
 
         self._orch: Orchestrator | None = None
+        # Recent voice exchanges (ORCH-R6C) live as long as the process, not
+        # the connector: every reload rebuilds the connector, and a settings
+        # change in the console must not wipe the conversation (ORCH-R6D).
+        self._voice_memory = VoiceMemory()
         self._orch_task: asyncio.Task | None = None
         self._discover_task: asyncio.Task | None = None
         self.discover_interval_seconds: float = 30.0
@@ -216,6 +220,7 @@ class App:
             hermes_session_title=cfg.gateway.hermes_session_title,
             hermes_session_source=cfg.gateway.hermes_session_source,
             hermes_context_messages=cfg.gateway.hermes_context_messages,
+            voice_memory=self._voice_memory,
         )
 
         def wake_factory(satellite_id: str) -> WakeWordEngine:

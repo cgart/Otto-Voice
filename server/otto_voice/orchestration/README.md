@@ -539,6 +539,14 @@ shapes live in `gateway/openclaw.py` and `gateway/hermes.py`.
   chat context (warning logged with the upstream error detail), never
   fail the turn. Voice exchanges are not written back to the chat
   session; the Telegram side does not see them.
+- **ORCH-R6D** Voice memory outlives reloads. The recent voice exchanges
+  of ORCH-R6C.3 shall be held by a `VoiceMemory` that the App creates
+  once per process and hands to every `GatewayHttpConnector` it builds.
+  A reload (`POST /api/config`, `/reload`, a console settings change)
+  or a soft restart (`/control/restart`) rebuilds the connector but
+  keeps the memory, so changing a setting mid-conversation does not
+  make Otto forget what was just said. Only a restart of the server
+  process starts with an empty memory.
 
 ### Turn signal sink (`TurnSignalSink`)
 

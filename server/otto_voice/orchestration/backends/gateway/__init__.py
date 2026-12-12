@@ -8,6 +8,7 @@ from .connector import (
     GatewaySessionError,
     GatewayTimeout,
     VoiceEvent,
+    VoiceMemory,
     voice_intercom_instruction,
 )
 from .event_builder import RoomContext, build_voice_event
@@ -22,6 +23,7 @@ __all__ = [
     "GatewayTimeout",
     "VOICE_CONTINUE_MARKER",
     "VoiceEvent",
+    "VoiceMemory",
     "RoomContext",
     "build_voice_event",
     "voice_intercom_instruction",

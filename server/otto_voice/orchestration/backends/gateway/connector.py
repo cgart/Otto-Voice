@@ -109,6 +109,41 @@ VOICE_MEMORY_TURNS = 6
 VOICE_MEMORY_TTL_S = 30 * 60
 
 
+class VoiceMemory:
+    """Recent voice exchanges per session_key (ORCH-R6C).
+
+    Kept apart from the connector so it outlives a config reload: every
+    reload builds a new `GatewayHttpConnector`, and the App hands each one
+    the same `VoiceMemory` (ORCH-R6D). Only a process restart loses it.
+    """
+
+    def __init__(self) -> None:
+        self._turns: dict[str, deque[tuple[float, str, str]]] = {}
+
+    def recent(self, session_key: str) -> list[dict[str, str]]:
+        """Still-fresh exchanges for `session_key`, oldest first, as
+        user/assistant history turns."""
+        cutoff = time.monotonic() - VOICE_MEMORY_TTL_S
+        turns: list[dict[str, str]] = []
+        for at, said, replied in self._turns.get(session_key, ()):
+            if at >= cutoff:
+                turns.append({"role": "user", "content": said})
+                turns.append({"role": "assistant", "content": replied})
+        return turns
+
+    def remember(self, session_key: str, said: str, replied: str) -> None:
+        """Record a completed exchange. Empty replies are not recorded."""
+        if not replied:
+            return
+        memory = self._turns.setdefault(
+            session_key, deque(maxlen=VOICE_MEMORY_TURNS)
+        )
+        memory.append((time.monotonic(), said, replied))
+
+    def __len__(self) -> int:
+        return sum(len(d) for d in self._turns.values())
+
+
 class GatewayConnector(Protocol):
     """Protocol every concrete gateway connector implements."""
 
@@ -163,6 +198,7 @@ class GatewayHttpConnector:
         hermes_session_title: str | None = None,
         hermes_session_source: str = "telegram",
         hermes_context_messages: int = 40,
+        voice_memory: VoiceMemory | None = None,
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._token = gateway_token
@@ -176,7 +212,8 @@ class GatewayHttpConnector:
         self._hermes_session_title = hermes_session_title
         self._hermes_session_source = hermes_session_source
         self._hermes_context_messages = hermes_context_messages
-        self._voice_memory: dict[str, deque[tuple[float, str, str]]] = {}
+        # Shared across reloads when the App passes its own (ORCH-R6D).
+        self._voice_memory = voice_memory if voice_memory is not None else VoiceMemory()
 
     @property
     def gateway_provider(self) -> str:
@@ -230,7 +267,7 @@ class GatewayHttpConnector:
                         session, session_key
                     )
                     history = await self._hermes_context_history(session, session_id)
-                    history += self._recent_voice_turns(session_key)
+                    history += self._voice_memory.recent(session_key)
                     headers = hermes_provider.build_headers(
                         token=self._token,
                         session_key=session_key,
@@ -262,7 +299,7 @@ class GatewayHttpConnector:
                     payload = await resp.json()
                     reply = self._parse_response(payload)
                     if self._gateway_provider == "hermes":
-                        self._remember_voice_turn(session_key, voice_event.text, reply.text)
+                        self._voice_memory.remember(session_key, voice_event.text, reply.text)
                     log.info(
                         "gateway: reply <- %s provider: %s",
                         self._gateway_provider,
@@ -311,27 +348,6 @@ class GatewayHttpConnector:
             len(history),
         )
         return history
-
-    def _recent_voice_turns(self, session_key: str) -> list[dict[str, str]]:
-        """Still-fresh voice exchanges for `session_key`, oldest first, as
-        user/assistant history turns (ORCH-R6C)."""
-        cutoff = time.monotonic() - VOICE_MEMORY_TTL_S
-        turns: list[dict[str, str]] = []
-        for at, said, replied in self._voice_memory.get(session_key, ()):
-            if at >= cutoff:
-                turns.append({"role": "user", "content": said})
-                turns.append({"role": "assistant", "content": replied})
-        return turns
-
-    def _remember_voice_turn(self, session_key: str, said: str, replied: str) -> None:
-        """Record a completed voice exchange for later turns (ORCH-R6C).
-        Empty replies are not recorded."""
-        if not replied:
-            return
-        memory = self._voice_memory.setdefault(
-            session_key, deque(maxlen=VOICE_MEMORY_TURNS)
-        )
-        memory.append((time.monotonic(), said, replied))
 
     async def _resolve_hermes_session_id(
         self,
