@@ -21,6 +21,9 @@ CONF_DEFAULT_OUTPUT_DEVICE = "default_output_device"
 CONF_DEFAULT_VOLUME_PROFILE = "default_volume_profile"
 CONF_ROOM_NAME = "room_name"
 
+# Entry options (set from entities, not the config flow)
+OPT_POST_VOICE_TO_CHAT = "post_voice_to_chat"
+
 GATEWAY_PROVIDERS = ["openclaw", "hermes"]
 AU_BACKENDS = ["gemini"]
 TTS_BACKENDS = ["elevenlabs", "gemini", "piper"]

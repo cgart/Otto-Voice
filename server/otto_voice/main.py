@@ -269,6 +269,7 @@ class App:
             audio_understanding=cfg.audio_understanding.backend,
             tts=cfg.tts.backend,
         )
+        self.state.set_post_voice_to_chat(cfg.gateway.hermes_post_voice)
         self.state.set_output_device(cfg.playback.default_device)
         self.state.set_volume_profile(cfg.playback.default_profile)
         self.state.set_configured(True, degraded=degraded)

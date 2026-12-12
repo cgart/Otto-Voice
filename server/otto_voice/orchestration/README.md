@@ -574,7 +574,9 @@ shapes live in `gateway/openclaw.py` and `gateway/hermes.py`.
      splits such a row back into a `user` request
      (`[<speaker> via voice]: <transcript>`) and an `assistant` answer.
   Only voice turns are posted; text-chat messages are already in the
-  chat and are never re-posted.
+  chat and are never re-posted. `/state.post_voice_to_chat` reports the
+  setting; Home Assistant toggles it with
+  `switch.otto_voice_post_voice_to_chat`.
 
 ### Turn signal sink (`TurnSignalSink`)
 

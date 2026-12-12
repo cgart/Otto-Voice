@@ -27,6 +27,7 @@ from .const import (
     CONF_ROOM_NAME,
     CONF_TTS_BACKEND,
     DOMAIN,
+    OPT_POST_VOICE_TO_CHAT,
 )
 from .coordinator import OttoVoiceCoordinator
 
@@ -43,8 +44,10 @@ PLATFORMS: list[Platform] = [
 ]
 
 
-def _build_bootstrap_payload(data: dict) -> dict:
-    """Translate HA config-entry data into the server bootstrap shape."""
+def _build_bootstrap_payload(data: dict, options: dict | None = None) -> dict:
+    """Translate HA config-entry data (and entity-set options) into the
+    server bootstrap shape."""
+    options = options or {}
     au_backend = data[CONF_AU_BACKEND]
     tts_backend = data[CONF_TTS_BACKEND]
 
@@ -61,16 +64,22 @@ def _build_bootstrap_payload(data: dict) -> dict:
     elif tts_backend == "gemini":
         tts_section["gemini"] = {"api_key": data.get(CONF_GEMINI_KEY, "")}
 
+    gateway: dict = {
+        "gateway_provider": data.get(CONF_GATEWAY_PROVIDER, "openclaw"),
+        "base_url": data[CONF_GATEWAY_BASE_URL],
+        "gateway_token": data[CONF_GATEWAY_TOKEN],
+        "session_key": data[CONF_GATEWAY_SESSION],
+        "agent_target": data.get(CONF_GATEWAY_AGENT_TARGET, "openclaw/default"),
+        "message_channel": data.get(CONF_GATEWAY_MESSAGE_CHANNEL, "telegram"),
+        "backend_model_override": data.get(CONF_GATEWAY_MODEL_OVERRIDE) or None,
+    }
+    # Set by switch.otto_voice_post_voice_to_chat; only sent once the
+    # switch has been used, so a console choice is not overridden before.
+    if OPT_POST_VOICE_TO_CHAT in options:
+        gateway["hermes_post_voice"] = bool(options[OPT_POST_VOICE_TO_CHAT])
+
     return {
-        "gateway": {
-            "gateway_provider": data.get(CONF_GATEWAY_PROVIDER, "openclaw"),
-            "base_url": data[CONF_GATEWAY_BASE_URL],
-            "gateway_token": data[CONF_GATEWAY_TOKEN],
-            "session_key": data[CONF_GATEWAY_SESSION],
-            "agent_target": data.get(CONF_GATEWAY_AGENT_TARGET, "openclaw/default"),
-            "message_channel": data.get(CONF_GATEWAY_MESSAGE_CHANNEL, "telegram"),
-            "backend_model_override": data.get(CONF_GATEWAY_MODEL_OVERRIDE) or None,
-        },
+        "gateway": gateway,
         "audio_understanding": au_section,
         "tts": tts_section,
         "playback": {
@@ -86,7 +95,12 @@ def _build_bootstrap_payload(data: dict) -> dict:
 
 async def _async_entry_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Reconfigure (options flow) saved: reload so the new settings are
-    pushed to the server via a fresh `/bootstrap` immediately."""
+    pushed to the server immediately. A change of only the entity-set
+    options (the post-to-chat switch, which already applied itself) does
+    not reload the entry."""
+    pushed = hass.data.get(DOMAIN, {}).get(f"{entry.entry_id}_data")
+    if pushed is not None and pushed == dict(entry.data):
+        return
     await hass.config_entries.async_reload(entry.entry_id)
 
 
@@ -97,9 +111,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if not await client.healthz():
         _LOGGER.warning("Otto Voice server not reachable at %s", client.base_url)
 
-    payload = _build_bootstrap_payload(dict(entry.data))
+    payload = _build_bootstrap_payload(dict(entry.data), dict(entry.options))
     try:
-        await client.bootstrap(payload)
+        # Merged onto the server's current config (POST /reload, which
+        # falls back to a full apply on a fresh server), so settings that
+        # only the Control Web Console manages — e.g. the Hermes webhook
+        # url/secret for voice posting — survive an HA restart.
+        await client.reload(payload)
     except Exception as e:
         _LOGGER.warning("bootstrap push failed: %s", e)
 
@@ -108,6 +126,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await coord.start_event_stream()
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coord
+    hass.data[DOMAIN][f"{entry.entry_id}_data"] = dict(entry.data)
     entry.async_on_unload(entry.add_update_listener(_async_entry_updated))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
@@ -115,6 +134,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    hass.data.get(DOMAIN, {}).pop(f"{entry.entry_id}_data", None)
     coord: OttoVoiceCoordinator | None = hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
     if coord:
         await coord.stop_event_stream()
