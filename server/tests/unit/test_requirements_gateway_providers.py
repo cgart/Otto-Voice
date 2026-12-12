@@ -989,7 +989,33 @@ async def test_openclaw_does_not_keep_voice_memory(gateway_capture):
     conn = GatewayHttpConnector(
         f"http://127.0.0.1:{port}", "tok", backend_model_override="m")
     await conn.submit_voice_event("K", VoiceEvent(text="hi"))
-    assert conn._voice_memory == {}  # noqa: SLF001
+    assert len(conn._voice_memory) == 0  # noqa: SLF001
+
+
+@pytest.mark.asyncio
+async def test_hermes_voice_memory_survives_a_rebuilt_connector(gateway_capture):
+    """@req ORCH-R6D: a reload builds a new connector; handed the same
+    VoiceMemory it still replays the exchanges heard by its predecessor."""
+    from otto_voice.orchestration.backends.gateway import VoiceMemory
+
+    port, state = gateway_capture
+    memory = VoiceMemory()
+    state["reply_text"] = "A red-gold bauble."
+    await _hermes_conn(port, voice_memory=memory).submit_voice_event(
+        "K", VoiceEvent(text="what is on the tree?"))
+
+    rebuilt = _hermes_conn(port, voice_memory=memory)   # e.g. after /api/config
+    state["reply_text"] = "Found it."
+    await rebuilt.submit_voice_event("K", VoiceEvent(text="find it"))
+    assert state["body"]["messages"][:2] == [
+        {"role": "user", "content": "what is on the tree?"},
+        {"role": "assistant", "content": "A red-gold bauble."},
+    ]
+    assert len(memory) == 2
+
+    # Without a shared memory a fresh connector starts empty.
+    await _hermes_conn(port).submit_voice_event("K", VoiceEvent(text="again"))
+    assert len(state["body"]["messages"]) == 1
 
 
 # ---------------------------------------------------------------------------

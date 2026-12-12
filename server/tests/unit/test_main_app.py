@@ -572,6 +572,37 @@ async def test_second_bootstrap_replaces_orchestrator_task(monkeypatch, tmp_path
 
 
 @pytest.mark.asyncio
+async def test_reload_keeps_voice_memory(monkeypatch, tmp_path, cfg_dict):
+    """@req ORCH-R6D: a reload (console settings change) and a soft restart
+    rebuild the gateway connector but hand it the App's VoiceMemory, so the
+    recent voice conversation survives; only a new process starts empty."""
+    _set_env(monkeypatch, tmp_path)
+    from otto_voice.core.config import RuntimeConfig
+    from otto_voice.main import App
+
+    app = App()
+    cfg = RuntimeConfig.model_validate(cfg_dict)
+    await app._on_bootstrap(cfg)  # type: ignore[attr-defined]
+    first_task = app._orch_task  # type: ignore[attr-defined]
+    first = app._orch._gateway  # type: ignore[attr-defined]
+    first._voice_memory.remember("K", "where is the bauble?", "Bottom left.")  # noqa: SLF001
+
+    await app._on_bootstrap(cfg)  # type: ignore[attr-defined]
+    second = app._orch._gateway  # type: ignore[attr-defined]
+    assert second is not first
+    assert second._voice_memory is first._voice_memory  # noqa: SLF001
+    assert second._voice_memory.recent("K")[0]["content"] == "where is the bauble?"  # noqa: SLF001
+    assert App()._voice_memory is not first._voice_memory  # type: ignore[attr-defined]
+
+    app._orch_task.cancel()  # type: ignore[attr-defined]
+    for task in (first_task, app._orch_task):  # type: ignore[attr-defined]
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+
+@pytest.mark.asyncio
 async def test_bootstrap_attaches_bridged_satellite_when_already_connected(monkeypatch, tmp_path, cfg_dict):
     """Covers the `if self._bridge is not None and self._bridge.is_connected`
     branch true."""
