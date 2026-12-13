@@ -206,6 +206,10 @@ PARAM_META: dict[str, dict[str, Any]] = {
         "the next reload.")},
     "esphome.port": {"provider": None, "help": (
         "ESPHome native API port on the device (default 6053).")},
+    "esphome.udp_port": {"provider": None, "help": (
+        "Local UDP port the bridge listens on for audio from the ESPHome device. "
+        "0 (default) lets the OS pick an ephemeral port. Set a fixed port (e.g. 6055, "
+        "outside the OS ephemeral range) when the device is behind a firewall rule.")},
     "esphome.password": {"provider": None, "help": (
         "Legacy ESPHome API password (usually empty; modern devices use noise_psk).")},
     "esphome.noise_psk": {"provider": None, "help": (

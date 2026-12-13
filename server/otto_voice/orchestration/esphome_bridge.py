@@ -48,14 +48,18 @@ class ESPHomeVoiceBridge:
         *,
         host: str,
         port: int,
+        udp_port: int = 0,
         password: str,
         noise_psk: str,
         satellite_id: str,
         on_connection: ConnectionHandler,
         on_frame: FrameHandler,
     ) -> None:
+        if not isinstance(udp_port, int) or not 0 <= udp_port <= 65535:
+            raise ValueError(f"udp_port must be an int in 0..65535, got {udp_port!r}")
         self._host = host
         self._port = port
+        self._udp_bind_port = udp_port
         self._password = password
         self._noise_psk = noise_psk
         self._satellite_id = satellite_id
@@ -112,10 +116,18 @@ class ESPHomeVoiceBridge:
         if self._udp_transport is not None:
             return
         loop = asyncio.get_running_loop()
-        transport, _ = await loop.create_datagram_endpoint(
-            lambda: _UdpForwardProtocol(self._satellite_id, self._on_frame),
-            local_addr=("0.0.0.0", 0),
-        )
+        try:
+            transport, _ = await loop.create_datagram_endpoint(
+                lambda: _UdpForwardProtocol(self._satellite_id, self._on_frame),
+                local_addr=("0.0.0.0", self._udp_bind_port),
+            )
+        except OSError as e:
+            log.error(
+                "Failed to bind ESPHome UDP listener on port %d: %s",
+                self._udp_bind_port,
+                e,
+            )
+            raise
         self._udp_transport = transport
         sockname = transport.get_extra_info("sockname")
         self._udp_port = int(sockname[1]) if sockname else None

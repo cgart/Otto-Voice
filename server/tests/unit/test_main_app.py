@@ -308,6 +308,38 @@ async def test_app_init_with_bridge(monkeypatch, tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_app_init_bridge_honours_env_udp_port(monkeypatch, tmp_path):
+    _set_env(monkeypatch, tmp_path, esphome=True)
+    monkeypatch.setenv("OTTO_ESPHOME_UDP_PORT", "6055")
+    from otto_voice.main import App
+
+    app = App()
+    assert app._bridge is not None  # type: ignore[attr-defined]
+    assert app._bridge._udp_bind_port == 6055  # type: ignore[attr-defined]
+
+
+@pytest.mark.asyncio
+async def test_bootstrap_applies_runtime_udp_port_to_bridge(monkeypatch, tmp_path, cfg_dict):
+    _set_env(monkeypatch, tmp_path, esphome=True)
+    from otto_voice.core.config import RuntimeConfig
+    from otto_voice.main import App
+
+    app = App()
+    cfg_dict["esphome"] = {"host": "192.168.1.5", "port": 6053, "udp_port": 6055}
+    cfg = RuntimeConfig.model_validate(cfg_dict)
+    await app._on_bootstrap(cfg)  # type: ignore[attr-defined]
+    assert app._bridge is not None  # type: ignore[attr-defined]
+    assert app._bridge._udp_bind_port == 6055  # type: ignore[attr-defined]
+    assert app._bridge_settings[2] == 6055  # type: ignore[attr-defined]
+    app._orch_task.cancel()  # type: ignore[attr-defined]
+    try:
+        await app._orch_task  # type: ignore[attr-defined]
+    except asyncio.CancelledError:
+        pass
+    await app._bridge.stop()  # type: ignore[attr-defined]
+
+
+@pytest.mark.asyncio
 async def test_bootstrap_happy_creates_orchestrator(monkeypatch, tmp_path, cfg_dict):
     _set_env(monkeypatch, tmp_path)
     from otto_voice.core.config import RuntimeConfig
@@ -875,7 +907,7 @@ async def test_apply_esphome_bridge_creates_idempotent_replaces(monkeypatch, tmp
     await app._apply_esphome_bridge(cfg1)  # type: ignore[attr-defined]
     b1 = app._bridge  # type: ignore[attr-defined]
     assert b1 is not None
-    assert app._bridge_settings == ("192.168.1.60", 6053, "", "psk", "otto")  # type: ignore[attr-defined]
+    assert app._bridge_settings == ("192.168.1.60", 6053, 0, "", "psk", "otto")  # type: ignore[attr-defined]
 
     # Identical settings -> no-op (same instance, connection not bounced).
     await app._apply_esphome_bridge(

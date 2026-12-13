@@ -129,6 +129,7 @@ class App:
         )
 
         esphome_host = os.environ.get("OTTO_ESPHOME_HOST", "").strip()
+        esphome_udp_port = int(os.environ.get("OTTO_ESPHOME_UDP_PORT", "0"))
         self._bridge: ESPHomeVoiceBridge | None = None
         # Set once the bridge is (re)built from config so reloads that don't
         # touch the esphome section don't bounce the connection.
@@ -137,6 +138,7 @@ class App:
             self._bridge = ESPHomeVoiceBridge(
                 host=esphome_host,
                 port=int(os.environ.get("OTTO_ESPHOME_PORT", "6053")),
+                udp_port=esphome_udp_port,
                 password=os.environ.get("OTTO_ESPHOME_PASSWORD", ""),
                 noise_psk=os.environ.get("OTTO_ESPHOME_NOISE_PSK", ""),
                 satellite_id=os.environ.get("OTTO_ESPHOME_SATELLITE_ID", "otto_ai_assistant"),
@@ -176,7 +178,14 @@ class App:
         """
         if not ec.host.strip():
             return
-        desired = (ec.host.strip(), ec.port, ec.password, ec.noise_psk, ec.satellite_id)
+        desired = (
+            ec.host.strip(),
+            ec.port,
+            ec.udp_port,
+            ec.password,
+            ec.noise_psk,
+            ec.satellite_id,
+        )
         if desired == self._bridge_settings:
             return
         if self._bridge is not None:
@@ -185,9 +194,10 @@ class App:
         self._bridge = ESPHomeVoiceBridge(
             host=desired[0],
             port=desired[1],
-            password=desired[2],
-            noise_psk=desired[3],
-            satellite_id=desired[4],
+            udp_port=desired[2],
+            password=desired[3],
+            noise_psk=desired[4],
+            satellite_id=desired[5],
             on_connection=self._satellite_conn,
             on_frame=self._satellite_frame,
         )

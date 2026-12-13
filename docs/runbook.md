@@ -23,6 +23,7 @@ If you already have a Voice PE working with the legacy local
 2. Start Otto Voice with these env vars set:
    - `OTTO_ESPHOME_HOST`
    - `OTTO_ESPHOME_PORT` (usually `6053`)
+   - `OTTO_ESPHOME_UDP_PORT` (default `0` = random ephemeral; set a fixed port such as `6055`, outside the OS ephemeral range, when the device sits behind a firewall rule)
    - `OTTO_ESPHOME_PASSWORD` (if any)
    - `OTTO_ESPHOME_NOISE_PSK`
    - `OTTO_ESPHOME_SATELLITE_ID`
