@@ -1,4 +1,4 @@
-"""aiohttp access logging at DEBUG instead of INFO.
+"""aiohttp access logging at DEBUG (except error responses).
 
 aiohttp logs every HTTP request at INFO on the ``aiohttp.access`` logger
 (classified as the ``external`` subsystem by `webadmin.logbuffer`). At the
@@ -7,9 +7,10 @@ default ``OTTO_LOG_LEVEL=INFO`` that means routine requests — Docker's
 Control Web Console's own ``/api/logs`` reload — keep flooding the
 captured log stream.
 
-`DebugAccessLogger` emits those lines at DEBUG instead, so the console's
-level filter (e.g. "INFO+") hides them while the detail stays available
-under ``OTTO_LOG_LEVEL=DEBUG``. Install it by passing
+`DebugAccessLogger` drops successful responses to DEBUG so the console's
+level filter (e.g. "INFO+") hides them, while error responses (status
+``>= 400``) stay at INFO so misconfigured clients and server errors
+remain visible in the default view. Install it by passing
 ``access_log_class=DebugAccessLogger`` to every ``web.AppRunner(...)``.
 """
 from __future__ import annotations
@@ -22,20 +23,16 @@ from aiohttp.web_response import StreamResponse
 
 
 class DebugAccessLogger(AccessLogger):
-    """`aiohttp.web_log.AccessLogger` that reports at DEBUG, not INFO.
+    """`aiohttp.web_log.AccessLogger` that reports successes at DEBUG.
 
-    The parent hardcodes ``self.logger.info(...)`` in `log` and gates on
-    `logging.INFO` in `enabled`; both are overridden here so the line is
-    formatted and emitted as a DEBUG record. When the root logger is at
-    the default INFO level the access record is therefore dropped, and
-    when it is at DEBUG the console can still filter it back out.
+    The parent hardcodes ``self.logger.info(...)`` in `log`. Here the
+    emitted level follows the response status: errors (``>= 400``) are
+    logged at INFO, everything else at DEBUG. `enabled` is inherited from
+    the parent and still gates on `logging.INFO`, so error lines survive
+    even when the root logger is at the default INFO level (the line is
+    formatted but discarded for the DEBUG-only successes — the trade-off
+    aiohttp itself made before it grew the `enabled` fast-path).
     """
-
-    @property
-    def enabled(self) -> bool:
-        # Avoid formatting the log line when it will not be emitted at
-        # the current effective level.
-        return self.logger.isEnabledFor(logging.DEBUG)
 
     def log(self, request: BaseRequest, response: StreamResponse, time: float) -> None:
         try:
@@ -53,7 +50,11 @@ class DebugAccessLogger(AccessLogger):
                     dct[k2] = value
                     extra[k1] = dct
 
-            self.logger.debug(self._log_format % tuple(values), extra=extra)
+            message = self._log_format % tuple(values)
+            if response.status >= 400:
+                self.logger.info(message, extra=extra)
+            else:
+                self.logger.debug(message, extra=extra)
         except Exception:  # pragma: no cover - defensive; logging must never throw
             self.logger.exception("Error in logging")
 
