@@ -41,6 +41,12 @@ additionally records, at `INFO`, the prompt text sent to the agent and
 the reply text received — so a turn can be audited from the console —
 but never the bearer token or session key.
 
+HTTP request lines from aiohttp's access logger (health check, HA
+polling, the console's own `/api/logs` reload) are captured in the
+`external` lane at `DEBUG` for successful responses, so routine requests
+do not drown out the console's default `INFO+` view; error responses
+(status `>= 400`) stay at `INFO` (see `core.accesslog.DebugAccessLogger`).
+
 ## Endpoints
 
 ### `GET /`

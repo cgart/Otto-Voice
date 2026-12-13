@@ -14,6 +14,8 @@ from dataclasses import dataclass
 
 from aiohttp import web
 
+from ..core.accesslog import DebugAccessLogger
+
 log = logging.getLogger(__name__)
 
 
@@ -52,7 +54,7 @@ class MediaServer:
         return self._advertise
 
     async def start(self) -> None:
-        self._runner = web.AppRunner(self._app)
+        self._runner = web.AppRunner(self._app, access_log_class=DebugAccessLogger)
         await self._runner.setup()
         self._site = web.TCPSite(self._runner, self._cfg.host, self._cfg.port)
         await self._site.start()
