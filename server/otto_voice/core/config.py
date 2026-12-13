@@ -244,6 +244,7 @@ class EsphomeBridgeConfig(BaseModel):
 
     host: str = ""
     port: int = Field(6053, ge=1, le=65535)
+    udp_port: int = Field(0, ge=0, le=65535)
     password: str = ""
     noise_psk: str = ""
     satellite_id: str = "otto_ai_assistant"

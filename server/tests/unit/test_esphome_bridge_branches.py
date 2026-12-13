@@ -498,3 +498,73 @@ async def test_handle_start_re_uses_existing_udp_port(fake_esphome):
     assert p == first_port
     if b._udp_transport is not None:  # type: ignore[attr-defined]
         b._udp_transport.close()  # type: ignore[attr-defined]
+
+
+# ---------------------------------------------------------------------------
+# Configurable UDP port
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_default_udp_port_yields_os_assigned_port(fake_esphome):
+    bridge_mod, *_ = fake_esphome
+    b = bridge_mod.ESPHomeVoiceBridge(
+        host="x", port=1, password="", noise_psk="", satellite_id="s",
+        on_connection=AsyncMock(), on_frame=AsyncMock(),
+    )
+    await b._ensure_udp_listener()  # type: ignore[attr-defined]
+    try:
+        assert b._udp_port is not None and b._udp_port > 0  # type: ignore[attr-defined]
+        assert b._udp_bind_port == 0  # type: ignore[attr-defined]
+    finally:
+        if b._udp_transport is not None:  # type: ignore[attr-defined]
+            b._udp_transport.close()  # type: ignore[attr-defined]
+
+
+@pytest.mark.asyncio
+async def test_fixed_udp_port_binds_requested_port(fake_esphome):
+    import socket as _socket
+
+    bridge_mod, *_ = fake_esphome
+    # Ask the OS for a free port, then release it for the bridge.
+    with _socket.socket(_socket.AF_INET, _socket.SOCK_DGRAM) as sock:
+        sock.bind(("0.0.0.0", 0))
+        free_port = int(sock.getsockname()[1])
+
+    b = bridge_mod.ESPHomeVoiceBridge(
+        host="x", port=1, udp_port=free_port, password="", noise_psk="", satellite_id="s",
+        on_connection=AsyncMock(), on_frame=AsyncMock(),
+    )
+    await b._ensure_udp_listener()  # type: ignore[attr-defined]
+    try:
+        assert b._udp_port == free_port  # type: ignore[attr-defined]
+    finally:
+        if b._udp_transport is not None:  # type: ignore[attr-defined]
+            b._udp_transport.close()  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize("bad_port", [-1, 65536, 70000])
+def test_out_of_range_udp_port_rejected(fake_esphome, bad_port):
+    bridge_mod, *_ = fake_esphome
+    with pytest.raises(ValueError, match="udp_port must be an int in 0..65535"):
+        bridge_mod.ESPHomeVoiceBridge(
+            host="x", port=1, udp_port=bad_port, password="", noise_psk="", satellite_id="s",
+            on_connection=AsyncMock(), on_frame=AsyncMock(),
+        )
+
+
+@pytest.mark.asyncio
+async def test_bind_failure_on_fixed_port_logs_and_re_raises(fake_esphome, caplog):
+    import socket as _socket
+
+    bridge_mod, *_ = fake_esphome
+    with _socket.socket(_socket.AF_INET, _socket.SOCK_DGRAM) as sock:
+        sock.bind(("0.0.0.0", 0))
+        in_use_port = int(sock.getsockname()[1])
+        b = bridge_mod.ESPHomeVoiceBridge(
+            host="x", port=1, udp_port=in_use_port, password="", noise_psk="", satellite_id="s",
+            on_connection=AsyncMock(), on_frame=AsyncMock(),
+        )
+        with pytest.raises(OSError):
+            await b._ensure_udp_listener()  # type: ignore[attr-defined]
+        assert f"Failed to bind ESPHome UDP listener on port {in_use_port}" in caplog.text

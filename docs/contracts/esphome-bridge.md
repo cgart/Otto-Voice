@@ -32,6 +32,7 @@ The bridge can be configured two ways, with config taking precedence
 |--------------|---------|---------|---------|
 | `esphome.host` | `OTTO_ESPHOME_HOST` | `""` = bridge disabled | ESPHome device host/IP. |
 | `esphome.port` | `OTTO_ESPHOME_PORT` | `6053` | ESPHome native API port. |
+| `esphome.udp_port` | `OTTO_ESPHOME_UDP_PORT` | `0` = OS picks a random ephemeral port | Local UDP port the bridge listens on for device audio. Set a fixed port (e.g. `6055`, outside the OS ephemeral range) when the satellite is behind a firewall rule. |
 | `esphome.password` | `OTTO_ESPHOME_PASSWORD` | `""` | ESPHome API password, if any. |
 | `esphome.noise_psk` | `OTTO_ESPHOME_NOISE_PSK` | `""` | ESPHome noise-encryption PSK (must equal the device `api.encryption.key`). |
 | `esphome.satellite_id` | `OTTO_ESPHOME_SATELLITE_ID` | `otto_ai_assistant` | The `satellite_id` the bridged audio is attributed to. |
