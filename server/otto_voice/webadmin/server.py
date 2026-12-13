@@ -24,6 +24,7 @@ from typing import Any, Awaitable, Callable
 
 from aiohttp import web
 
+from ..core.accesslog import DebugAccessLogger
 from ..core.config import ConfigStore, RuntimeConfig
 from ..core.profiles import PROFILES
 from ..core.state import RuntimeState, StateMachine
@@ -120,7 +121,7 @@ class WebAdminServer:
         return app
 
     async def start(self) -> None:
-        self._runner = web.AppRunner(self._app)
+        self._runner = web.AppRunner(self._app, access_log_class=DebugAccessLogger)
         await self._runner.setup()
         self._site = web.TCPSite(
             self._runner, self._host, self._port, ssl_context=self._ssl_context
