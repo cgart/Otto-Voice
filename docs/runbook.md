@@ -81,6 +81,87 @@ production.
 - **Container restart**: `docker compose restart otto-voice`. Used
   when bumping the image.
 
+## Releasing
+
+Releases are cut with `scripts/release.sh`. The script is fully generic: all
+site-specific values come from command-line flags or environment variables.
+
+The basic form builds a wheel locally (into `./dist/`) without publishing:
+
+```bash
+scripts/release.sh X.Y.Z
+```
+
+The release version must be plain semver (`X.Y.Z`) with no leading `v`.
+
+### Flags and environment variables
+
+| Flag | Environment variable | Default |
+|------|------------------------|---------|
+| `--publish-dir DIR` | `RELEASE_PUBLISH_DIR` | *(none)* |
+| `--base-url URL` | `RELEASE_BASE_URL` | *(none)* |
+| `--remote NAME` | `RELEASE_REMOTE` | `origin` |
+| `--branch NAME` | `RELEASE_BRANCH` | `main` |
+| *(n/a)* | `RELEASE_PYTHON` | `3.11` |
+| `--no-tests` | *(n/a)* | *(run tests)* |
+| `--no-push` | *(n/a)* | *(push tag)* |
+| `--dry-run` | *(n/a)* | *(execute for real)* |
+
+Flags override environment variables.
+
+### Preconditions
+
+The script aborts with a clear error if any of these are not met:
+
+- you are on the release branch;
+- the tracked working tree is clean (untracked files are ignored);
+- `git fetch <remote>` succeeds and `HEAD == <remote>/<branch>`;
+- the tag `vX.Y.Z` does not exist locally or on the remote;
+- if publishing to `--publish-dir`, the target wheel does not already exist.
+
+Published versions are immutable and are never overwritten.
+
+### What the script does
+
+1. Runs unit tests (`cd server && uv run --python $RELEASE_PYTHON pytest -q -p no:cacheprovider --no-cov tests/unit`) unless `--no-tests` is given.
+2. Exports the tracked `server/` tree from the exact `HEAD` commit with `git archive`, rewrites `version = ...` in `server/pyproject.toml` to the release version, and builds a wheel with `uv build --wheel` (falling back to `python -m build --wheel` if `uv` is not on `PATH`).
+3. Creates an annotated tag `vX.Y.Z` locally, publishes the wheel if requested,
+   then pushes the tag to the remote unless `--no-push` is given.
+4. If `--publish-dir` is set, copies the wheel into `<publish-dir>/otto-voice/`:
+   files are written via a temporary file and an atomic `mv`, with files set
+   to `644` and the directory to `755`;
+   `SHA256SUMS` is regenerated for all wheels present; and
+   `LATEST` is written with the current wheel filename.
+
+The resulting directory is a plain static file tree that works with any web
+server or `pip --find-links`.
+
+If publishing fails after the local tag has been created, the script deletes
+the local tag and aborts. If the tag push fails after the package has been
+published, the script exits non-zero and prints the exact `git push` command
+that must be run manually to publish the tag.
+
+Use `--dry-run` to run the preconditions, the versioned build, and print what
+would be tagged and published, without creating a tag, writing to the publish
+directory, or pushing.
+
+### Serving the publish directory
+
+Point any static web server at the publish directory. For example:
+
+```bash
+cd <publish-dir>
+python -m http.server 8000
+```
+
+Clients can then install or fetch from it:
+
+```bash
+pip install otto-voice==0.2.0 \
+  --find-links https://packages.example.lan/otto-voice \
+  --no-index
+```
+
 ## Backups
 
 The only stateful artifact is `config/runtime.json`. Back it up if you
