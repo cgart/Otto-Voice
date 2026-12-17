@@ -155,6 +155,10 @@ PARAM_META: dict[str, dict[str, Any]] = {
     "playback.cooldown_seconds": {"provider": None, "help": (
         "Quiet period (s) after a reply finishes during which new wake words are "
         "ignored.")},
+    "playback.min_clip_ms": {"provider": None, "help": (
+        "Minimum MP3 clip duration (ms) below which trailing silence is padded. "
+        "Short clips (< ~1 s) can finish before the receiver reaches PLAYING and "
+        "play nothing; padding ensures they are audible. 0 disables padding.")},
     "audio.ring_buffer_seconds": {"provider": None, "help": (
         "Length (s) of the rolling pre-wake audio buffer (5-15). Larger keeps more "
         "speech from before the wake word.")},

@@ -59,6 +59,7 @@ push didn't land — re-run the integration setup.
 | Voice PE LEDs stay stuck in processing/TTS | bridge and device lifecycle got out of sync | check for `idle_reset`, `turn_finished`, or `stop_abort_True` in the log; Otto Voice should emit `RUN_END` and then re-arm ambient streaming |
 | TTS plays nothing | ffmpeg missing (Gemini/Piper) | `docker compose exec otto-voice ffmpeg -version` |
 | Long silence after speaker stops | EMA smoothing dampens silence | increase `silence.silence_ratio` or decrease `silence_duration_ms` |
+| Receiver rebooted (e.g. firmware update) — nothing plays, no error before restart | Stale Chromecast connection; play_media succeeds at the protocol level but the receiver never reaches PLAYING | Otto now detects the failure (WARNING log line `Cast playback failed on '<device>'`) and retries with a fresh connection once. Look for `Cast playback retry for '<device>'` (INFO) in the logs. If the retry also fails, the turn is aborted with `playback_failed:<reason>` and the voice event shows phase `fail`. A fresh process is no longer required. |
 
 ## Logs
 

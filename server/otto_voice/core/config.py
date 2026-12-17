@@ -194,6 +194,11 @@ class PlaybackConfig(BaseModel):
     profile_volumes: ProfileVolumesConfig = Field(default_factory=ProfileVolumesConfig)
     auto_volume: AutoVolumeConfig = Field(default_factory=AutoVolumeConfig)
     cooldown_seconds: float = 2.0
+    # Minimum MP3 clip duration (ms) below which trailing silence is
+    # padded. Short clips (e.g. a single word TTS) can be fully consumed
+    # by the receiver's buffer before it transitions to PLAYING, so the
+    # receiver never plays them. Default 1500 ms; 0 disables padding.
+    min_clip_ms: int = Field(1500, ge=0, le=30000)
 
 
 class SilenceConfig(BaseModel):
