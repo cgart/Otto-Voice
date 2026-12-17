@@ -25,6 +25,7 @@ from ..core.profiles import (
 )
 from ..core.state import RuntimeState, StateMachine
 from ..media_server import MediaServer
+from ..media_server._pad import pad_mp3_clip
 from ..media_server.backends.tts import TtsBackend, TtsError, TtsRequest
 from ..media_server.playback import Player
 from .backends.audio_understanding import (
@@ -641,7 +642,19 @@ class Orchestrator:
             await self._abort_turn(f"tts_error:{e.code}")
             return
 
-        url = self._media.publish(tts.audio, tts.mime)
+        # Pad short clips so the receiver has time to reach PLAYING before
+        # the stream ends (MS-R25).  The padded duration replaces the TTS
+        # estimate for the playback deadline.
+        tts_audio, tts_expected_ms = await pad_mp3_clip(
+            tts.audio, self._config.playback.min_clip_ms
+        )
+        # When no padding was needed, tts_audio is the original bytes and
+        # tts_expected_ms == tts.duration_estimate_ms (or an equivalent
+        # byte-length estimate).
+        if tts_expected_ms and tts.duration_estimate_ms:
+            tts_expected_ms = max(tts_expected_ms, tts.duration_estimate_ms or 0)
+
+        url = self._media.publish(tts_audio, tts.mime)
         device = self._state.snapshot().output_device or self._config.playback.default_device
         if not device:
             await self._abort_turn("no_output_device")
@@ -656,7 +669,7 @@ class Orchestrator:
             volume=volume,
             # Bound the playback wait by the clip's length so a receiver that
             # reports IDLE late can't hold the turn (and LED) open (MS-R22).
-            expected_ms=tts.duration_estimate_ms,
+            expected_ms=tts_expected_ms,
         )
         if not result.ok:
             self._broadcast_event("playback", {"phase": "fail"})

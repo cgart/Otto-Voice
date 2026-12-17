@@ -385,13 +385,17 @@ class App:
             return
         # Direct path: synth + play, bypassing AU + agent gateway.
         from .media_server.backends.tts import TtsRequest
+        from .media_server._pad import pad_mp3_clip
         try:
             tts = await self._orch._tts.synthesize(  # type: ignore[reportPrivateUsage]
                 TtsRequest(text=text)
             )
         except Exception:
             return
-        url = self.media.publish(tts.audio, tts.mime)
+        tts_audio, tts_expected_ms = await pad_mp3_clip(
+            tts.audio, self._orch._config.playback.min_clip_ms  # type: ignore[reportPrivateUsage]
+        )
+        url = self.media.publish(tts_audio, tts.mime)
         snap = self.state.snapshot()
         device = snap.output_device
         if not device:
@@ -402,7 +406,7 @@ class App:
         volume = self._orch._config.playback.profile_volumes.volume_for(  # type: ignore[reportPrivateUsage]
             snap.volume_profile
         )
-        await self.player.play(device, url, content_type=tts.mime, volume=volume)
+        await self.player.play(device, url, content_type=tts.mime, volume=volume, expected_ms=tts_expected_ms)
 
     async def _on_test_turn(self, text: str, template: str | None = None) -> dict:
         """Text test turn (CORE-R86): inject a simulated speech-detection

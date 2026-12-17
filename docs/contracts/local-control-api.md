@@ -48,7 +48,8 @@ Body: full effective configuration.
       "report_interval_seconds": 30.0,
       "thresholds": { "quiet_max": 500.0, "normal_max": 2000.0 }
     },
-    "cooldown_seconds": 2.0
+    "cooldown_seconds": 2.0,
+    "min_clip_ms": 1500
   },
   "audio": {
     "ring_buffer_seconds": 8,
