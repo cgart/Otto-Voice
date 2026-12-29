@@ -70,7 +70,8 @@ def test_describe_optional_scalar_and_secret_flags():
 
 def test_secret_field_names_are_the_documented_set():
     # session_key is a routing key, not a credential, so it is NOT secret.
-    assert SECRET_FIELD_NAMES == frozenset({"api_key", "gateway_token"})
+    assert SECRET_FIELD_NAMES == frozenset(
+        {"api_key", "gateway_token", "hermes_webhook_secret"})
 
 
 def test_session_key_is_not_secret():

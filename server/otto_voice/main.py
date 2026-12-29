@@ -231,6 +231,10 @@ class App:
             hermes_session_source=cfg.gateway.hermes_session_source,
             hermes_context_messages=cfg.gateway.hermes_context_messages,
             voice_memory=self._voice_memory,
+            hermes_post_voice=cfg.gateway.hermes_post_voice,
+            hermes_webhook_url=cfg.gateway.hermes_webhook_url,
+            hermes_webhook_secret=cfg.gateway.hermes_webhook_secret,
+            assistant_name=cfg.gateway.hermes_post_assistant_name,
         )
 
         def wake_factory(satellite_id: str) -> WakeWordEngine:
@@ -275,6 +279,7 @@ class App:
             audio_understanding=cfg.audio_understanding.backend,
             tts=cfg.tts.backend,
         )
+        self.state.set_post_voice_to_chat(cfg.gateway.hermes_post_voice)
         self.state.set_output_device(cfg.playback.default_device)
         self.state.set_volume_profile(cfg.playback.default_profile)
         self.state.set_configured(True, degraded=degraded)

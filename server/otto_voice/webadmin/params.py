@@ -29,7 +29,9 @@ _UNION_ORIGINS = (Union, types.UnionType)
 # enough across the Otto config tree. `session_key` is deliberately NOT
 # here: it is a session *routing* key (e.g. "telegram:<chat-id>"), not a
 # credential, so the console shows it normally.
-SECRET_FIELD_NAMES: frozenset[str] = frozenset({"api_key", "gateway_token"})
+SECRET_FIELD_NAMES: frozenset[str] = frozenset(
+    {"api_key", "gateway_token", "hermes_webhook_secret"}
+)
 
 _SCALAR_TYPES: dict[type, str] = {int: "int", float: "float", str: "str", bool: "bool"}
 
@@ -78,8 +80,7 @@ PARAM_META: dict[str, dict[str, Any]] = {
         "Manual fallback session pick. Normally the live session is resolved "
         "automatically from gateway.session_key; use this only when that key isn't a "
         "Telegram chat key. Click ↻ to load sessions and pick one by name (Otto stores "
-        "its id + title and reads that chat's recent messages as context; replies are "
-        "spoken only, never posted to the chat).")},
+        "its id + title and reads that chat's recent messages as context).")},
     "gateway.hermes_session_title": {"provider": "hermes", "hidden": True, "help": (
         "Human-readable title of the picked Hermes session. Set automatically with "
         "the dropdown; used to re-find the session if Hermes rotates its id.")},
@@ -89,6 +90,17 @@ PARAM_META: dict[str, dict[str, Any]] = {
     "gateway.hermes_context_messages": {"provider": "hermes", "help": (
         "How many of the selected chat session's newest messages Otto reads as context "
         "for each voice turn. 0 disables chat context (memory only).")},
+    "gateway.hermes_post_voice": {"provider": "hermes", "help": (
+        "Post each voice exchange (the transcribed request and Otto's answer) into the "
+        "chat as one message, so everyone sees it and later text or voice turns have it "
+        "in context. Needs a Hermes webhook route with deliver_only + mirror_to_session "
+        "(see docs/contracts/gateway-hermes.md).")},
+    "gateway.hermes_webhook_url": {"provider": "hermes", "help": (
+        "URL of that Hermes webhook route, e.g. 'http://hermes:8644/webhooks/otto-voice'.")},
+    "gateway.hermes_webhook_secret": {"provider": "hermes", "help": (
+        "HMAC secret of the Hermes webhook route (signs each post). Secret.")},
+    "gateway.hermes_post_assistant_name": {"provider": "hermes", "help": (
+        "Name Otto's answer is attributed to in the posted message (default 'Otto').")},
     "audio_understanding.backend": {"provider": None, "help": (
         "Audio-understanding backend. v1 supports 'gemini' (full multimodal "
         "analysis of the captured clip).")},

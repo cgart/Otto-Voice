@@ -208,7 +208,8 @@ def test_describe_types_constraints_defaults():
 
 def test_secret_names_and_redaction():
     """@req WEB-R32."""
-    assert SECRET_FIELD_NAMES == frozenset({"api_key", "gateway_token"})
+    assert SECRET_FIELD_NAMES == frozenset(
+        {"api_key", "gateway_token", "hermes_webhook_secret"})
     out = redact({"api_key": "K", "gateway_token": "", "n": 1})
     assert out == {"api_key": "***", "gateway_token": "", "n": 1}
 

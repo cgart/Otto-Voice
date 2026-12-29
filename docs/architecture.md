@@ -255,9 +255,10 @@ of cast devices working on the LAN — see `docs/deployment.md`.
     *memory*, and the connector resolves the live chat session id via
     `GET /api/sessions` (ORCH-R6B), reads its recent transcript with
     `GET /api/sessions/{id}/messages` and sends it as read-only
-    history ahead of the voice turn (ORCH-R6C; the reply is spoken
-    only, never posted into the chat; recent voice exchanges are
-    replayed too and survive config reloads, ORCH-R6D) — primarily by matching the `chat_id:thread_id` suffix of
+    history ahead of the voice turn (ORCH-R6C; the reply is spoken;
+    recent voice exchanges are replayed too and survive config
+    reloads, ORCH-R6D; optionally each exchange is posted into the
+    chat through a Hermes webhook route, ORCH-R6E) — primarily by matching the `chat_id:thread_id` suffix of
     `session_key` against Hermes' session keys (automatic group
     resolution), falling back to a console-picked id/title. No
     `x-openclaw-*` headers. The body is a plain

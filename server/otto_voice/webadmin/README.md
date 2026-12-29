@@ -119,7 +119,7 @@ Companion document: `docs/contracts/control-web-console.md`.
   `Field(...)` constraints shall surface as `minimum` / `maximum` /
   `exclusive_minimum` / `exclusive_maximum`, and a `default` shall be
   included when the field defines one.
-- **WEB-R32** `SECRET_FIELD_NAMES` shall be `{api_key, gateway_token}`
+- **WEB-R32** `SECRET_FIELD_NAMES` shall be `{api_key, gateway_token, hermes_webhook_secret}`
   (credentials only — `session_key` is a session *routing* key, not a
   credential, and is shown normally). `redact(value)` shall deep-copy
   `value`, masking any dict key in that set whose value is truthy while

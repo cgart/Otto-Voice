@@ -63,6 +63,7 @@ class StateSnapshot:
     discovered_devices: list[str]
     uptime_seconds: int
     conversation_depth: int
+    post_voice_to_chat: bool = False
 
     def as_json(self) -> dict:
         return {
@@ -84,6 +85,7 @@ class StateSnapshot:
             "volume_profile": self.volume_profile,
             "discovered_devices": self.discovered_devices,
             "conversation_depth": self.conversation_depth,
+            "post_voice_to_chat": self.post_voice_to_chat,
             "uptime_seconds": self.uptime_seconds,
         }
 
@@ -114,6 +116,7 @@ class StateMachine:
         self._volume_profile: str = "normal"
         self._discovered_devices: list[str] = []
         self._conversation_depth: int = 0
+        self._post_voice_to_chat = False
         self._started_at = datetime.now(timezone.utc)
         self._listeners: list[Listener] = []
 
@@ -210,6 +213,10 @@ class StateMachine:
         self._volume_profile = profile
         self._notify()
 
+    def set_post_voice_to_chat(self, on: bool) -> None:
+        self._post_voice_to_chat = bool(on)
+        self._notify()
+
     def set_discovered_devices(self, devices: list[str]) -> None:
         self._discovered_devices = list(devices)
         self._notify()
@@ -235,6 +242,7 @@ class StateMachine:
             volume_profile=self._volume_profile,
             discovered_devices=list(self._discovered_devices),
             conversation_depth=self._conversation_depth,
+            post_voice_to_chat=self._post_voice_to_chat,
             uptime_seconds=uptime,
         )
 

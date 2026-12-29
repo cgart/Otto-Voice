@@ -186,7 +186,8 @@ class OttoVoiceOptionsFlow(config_entries.OptionsFlow):
                 **user_input,
             }
             self.hass.config_entries.async_update_entry(self._entry, data=new_data)
-            return self.async_create_entry(title="", data={})
+            # Keep entity-set options (e.g. the post-to-chat switch).
+            return self.async_create_entry(title="", data=dict(self._entry.options))
         # Pre-fill with current values where possible.
         defaults = {
             CONF_GATEWAY_BASE_URL: self._entry.data.get(CONF_GATEWAY_BASE_URL, ""),

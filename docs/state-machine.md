@@ -204,6 +204,7 @@ follow-up edge.
   "last_scene_summary": "kitchen, dishwasher running",
   "last_error": null,
   "conversation_depth": 0,
+  "post_voice_to_chat": false,
   "uptime_seconds": 12345
 }
 ```

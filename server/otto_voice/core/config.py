@@ -40,7 +40,8 @@ class GatewayConfig(BaseModel):
     # agent's *memory*; to answer with the context of a live chat (e.g.
     # the family Telegram group) the connector resolves that session's
     # `id` from `GET /api/sessions` and reads its recent transcript as
-    # read-only history — the reply is spoken, never posted to the chat. The operator picks a session in the console
+    # read-only history (posting exchanges back is separate, ORCH-R6E).
+    # The operator picks a session in the console
     # dropdown, which persists its id and human-readable title here; both
     # are filled together (not typed by hand). The connector uses the id
     # when it is still live, else re-resolves by title (Hermes may rotate
@@ -54,6 +55,17 @@ class GatewayConfig(BaseModel):
     # context for each voice turn (GET /api/sessions/{id}/messages).
     # 0 disables chat context (memory-only).
     hermes_context_messages: int = Field(40, ge=0, le=500)
+    # Post each voice exchange (transcribed request + Otto's answer) into
+    # the chat as one message, so the family sees it and later text or
+    # voice turns have it in context (ORCH-R6E). Delivered through a Hermes
+    # webhook route (`deliver_only: true`, `mirror_to_session: true`) that
+    # posts via the Hermes bot and mirrors the post into the chat session.
+    # Off by default; needs the route URL and its HMAC secret.
+    hermes_post_voice: bool = False
+    hermes_webhook_url: str | None = None
+    hermes_webhook_secret: str | None = None
+    # Name the answer is attributed to in the posted message.
+    hermes_post_assistant_name: str = "Otto"
 
 
 # Default audio-understanding prompt for the Gemini backend. Editable at

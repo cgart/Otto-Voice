@@ -16,7 +16,10 @@ Spec reference: §15.
 3. HA hits `GET /healthz` to verify reachability, then `GET /state`.
 4. Config flow then asks for backend selections + secrets via a
    *reconfigure* style flow (so secrets never appear as entities).
-5. HA calls `POST /bootstrap` with the full effective configuration.
+5. HA pushes the configuration it owns with `POST /reload`, which
+   deep-merges it onto the server's current config (a full apply on a
+   fresh server). Settings only the Control Web Console manages (e.g.
+   the Hermes webhook url/secret) therefore survive HA restarts.
 6. HA opens `WS /events`. Coordinator now mirrors server state into
    entities.
 
@@ -28,6 +31,13 @@ to clear them, or use the runbook.
 
 ### `switch`
 - `switch.otto_voice_mute` → toggles mute via `POST /control/mute`.
+- `switch.otto_voice_post_voice_to_chat` → posts each voice exchange
+  into the chat (`gateway.hermes_post_voice`, ORCH-R6E). State comes
+  from `/state.post_voice_to_chat`; a toggle is applied with a partial
+  `POST /reload {"gateway": {"hermes_post_voice": <bool>}}` and kept in
+  the entry options so HA re-sends it on its next config push. The
+  Hermes webhook url/secret themselves are set in the Control Web
+  Console.
 
 ### `select`
 - `select.otto_voice_audio_understanding_backend`

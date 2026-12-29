@@ -18,6 +18,11 @@ refuses to bind a messaging-owned session from the API server
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
+import json
+import re
+import time
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
@@ -138,7 +143,10 @@ def build_history(messages: list[dict]) -> list[dict[str, str]]:
     calls, tool results, hidden/display-only rows (`display_kind`) and
     empty rows are dropped. Rows are ordered oldest-first by `timestamp`
     when every row has one, and consecutive rows of the same role are
-    merged so the history alternates cleanly.
+    merged so the history alternates cleanly. A voice exchange Otto
+    posted into the chat (ORCH-R6E), which Hermes mirrors into the
+    transcript as one labelled `user` row, is split back into the
+    spoken request (`user`) and Otto's answer (`assistant`).
     """
     rows = [m for m in messages if isinstance(m, dict)]
     stamps = [m.get("timestamp") for m in rows]
@@ -150,9 +158,161 @@ def build_history(messages: list[dict]) -> list[dict[str, str]]:
         if role not in ("user", "assistant") or m.get("display_kind"):
             continue
         text = _message_text(m.get("content"))
-        if text:
+        if not text:
+            continue
+        exchange = parse_voice_post(text) if role == "user" else None
+        if exchange is not None:
+            speaker, request, answer = exchange
+            turns.append({"role": "user", "content": f"[{speaker} via voice]: {request}"})
+            turns.append({"role": "assistant", "content": answer})
+        else:
             turns.append({"role": role, "content": text})
     return merge_roles(turns)
+
+
+# ---------------------------------------------------------------------------
+# ORCH-R6E — post each voice exchange into the chat
+# ---------------------------------------------------------------------------
+#
+# Hermes does not let the API server write into a messaging-owned session
+# (ORCH-R6C), but its webhook platform can: a route with
+# `deliver_only: true` sends the rendered payload to Telegram through the
+# Hermes bot, and `mirror_to_session: true` also appends it to that chat's
+# session transcript (as a `user` row labelled
+# "[Webhook delivery: <route>]"). So the family sees what was said by
+# voice, and later text or voice turns have it in context.
+
+VOICE_POST_EVENT_TYPE = "otto_voice"
+VOICE_POST_REQUEST_MARK = "\U0001F399"   # studio microphone
+VOICE_POST_ANSWER_MARK = "\U0001F50A"    # speaker
+UNKNOWN_SPEAKER_LABEL = "Someone"
+
+# `[Webhook delivery: <route>]` header Hermes prepends to a mirrored row.
+_MIRROR_HEADER_RE = re.compile(r"^\[Webhook delivery: [^\]]*\]\s*\n")
+_VOICE_POST_RE = re.compile(
+    rf"^{VOICE_POST_REQUEST_MARK} (?P<speaker>[^\n]+?) \(voice\): (?P<request>.*?)\n"
+    rf"{VOICE_POST_ANSWER_MARK} [^\n:]+: (?P<answer>.*)$",
+    re.DOTALL,
+)
+
+
+def format_voice_post(
+    *, speaker: str | None, request: str, answer: str, assistant_name: str
+) -> str:
+    """The chat message for one voice exchange (ORCH-R6E)::
+
+        \U0001F399 Alex (voice): what time is dinner?
+        \U0001F50A Otto: Dinner is at seven.
+
+    An unknown speaker is shown as "Someone". `parse_voice_post` reverses it.
+    """
+    who = (speaker or "").strip()
+    if not who or who.lower() == "unknown":
+        who = UNKNOWN_SPEAKER_LABEL
+    name = assistant_name.strip() or "Otto"
+    return (
+        f"{VOICE_POST_REQUEST_MARK} {who} (voice): {request.strip()}\n"
+        f"{VOICE_POST_ANSWER_MARK} {name}: {answer.strip()}"
+    )
+
+
+def strip_mirror_header(text: str) -> str:
+    """Drop Hermes' `[Webhook delivery: <route>]` line from a mirrored row."""
+    return _MIRROR_HEADER_RE.sub("", text.strip(), count=1)
+
+
+def parse_voice_post(text: str) -> tuple[str, str, str] | None:
+    """`(speaker, request, answer)` if `text` is a voice exchange posted by
+    `format_voice_post` (with or without Hermes' mirror header), else None."""
+    m = _VOICE_POST_RE.match(strip_mirror_header(text))
+    if m is None:
+        return None
+    return m["speaker"], m["request"].strip(), m["answer"].strip()
+
+
+def posted_voice_texts(messages: list[dict]) -> set[str]:
+    """The voice-exchange posts already present in a transcript, normalised
+    with `strip_mirror_header`. Used to keep the in-memory copy of an
+    exchange from being replayed a second time once the chat has it."""
+    seen: set[str] = set()
+    for m in messages:
+        if not isinstance(m, dict) or m.get("role") != "user":
+            continue
+        text = strip_mirror_header(_message_text(m.get("content")))
+        if parse_voice_post(text) is not None:
+            seen.add(text)
+    return seen
+
+
+def telegram_target(session_key: str) -> tuple[str, str]:
+    """`(chat_id, thread_id)` named by a `telegram:<chat_id>[:<thread_id>]`
+    session key, else `("", "")` (Hermes then uses its home channel).
+
+    Thread `1` is a forum's General topic; it is sent as no thread, which
+    Telegram routes to General and Hermes' mirror lookup also tries first.
+    """
+    parts = session_key.split(":")
+    if len(parts) < 2 or parts[0] != "telegram" or not parts[1]:
+        return "", ""
+    thread = parts[2] if len(parts) > 2 else ""
+    if thread == "1":
+        thread = ""
+    return parts[1], thread
+
+
+def build_voice_post_payload(
+    *, session_key: str, speaker: str | None, request: str, answer: str,
+    assistant_name: str,
+) -> dict[str, str]:
+    """JSON body for the Hermes webhook route (ORCH-R6E). The route renders
+    `{text}` as the message and `{chat_id}` / `{thread_id}` as its target."""
+    chat_id, thread_id = telegram_target(session_key)
+    return {
+        "event_type": VOICE_POST_EVENT_TYPE,
+        "text": format_voice_post(
+            speaker=speaker, request=request, answer=answer,
+            assistant_name=assistant_name,
+        ),
+        "chat_id": chat_id,
+        "thread_id": thread_id,
+        "speaker": (speaker or "").strip() or UNKNOWN_SPEAKER_LABEL,
+        "request": request.strip(),
+        "answer": answer.strip(),
+    }
+
+
+def sign_webhook(secret: str, timestamp: str, body: bytes) -> str:
+    """Hermes generic webhook signature V2: hex HMAC-SHA256 of
+    `<timestamp>.<body>` with the route secret."""
+    return hmac.new(
+        secret.encode(), timestamp.encode() + b"." + body, hashlib.sha256
+    ).hexdigest()
+
+
+async def post_voice_exchange(
+    http: "aiohttp.ClientSession",
+    url: str,
+    secret: str,
+    payload: dict[str, str],
+) -> None:
+    """POST one voice exchange to the Hermes webhook route (ORCH-R6E),
+    signed with `X-Webhook-Signature-V2` over `X-Webhook-Timestamp`.
+
+    Raises `SessionLookupError` with the upstream detail on a non-2xx
+    status; transport errors propagate as `aiohttp.ClientError`.
+    """
+    body = json.dumps(payload, ensure_ascii=False).encode()
+    timestamp = str(int(time.time()))
+    headers = {
+        "Content-Type": "application/json",
+        "X-Webhook-Timestamp": timestamp,
+        "X-Webhook-Signature-V2": sign_webhook(secret, timestamp, body),
+    }
+    async with http.post(url, data=body, headers=headers) as resp:
+        status = resp.status
+        detail = await resp.text()
+    if status >= 400:
+        raise SessionLookupError(http_error_detail(status, detail))
 
 
 def merge_roles(turns: list[dict[str, str]]) -> list[dict[str, str]]:

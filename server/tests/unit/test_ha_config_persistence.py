@@ -264,3 +264,23 @@ async def test_secrets_never_appear_in_state_endpoint(server):
 
     for secret in ("tok-secret", "sess-secret", "gemini-secret", "el-secret"):
         assert secret not in snap_text, f"{secret!r} leaked into /state response"
+
+
+def test_build_payload_sends_post_voice_switch_only_once_set():
+    """The post-to-chat switch's entry option becomes
+    gateway.hermes_post_voice; without it the key is not sent, so a
+    console choice is not overridden (ORCH-R6E)."""
+    assert "hermes_post_voice" not in _build_bootstrap_payload(_ha_entry_data())["gateway"]
+    on = _build_bootstrap_payload(_ha_entry_data(), {"post_voice_to_chat": True})
+    off = _build_bootstrap_payload(_ha_entry_data(), {"post_voice_to_chat": False})
+    assert on["gateway"]["hermes_post_voice"] is True
+    assert off["gateway"]["hermes_post_voice"] is False
+    RuntimeConfig.model_validate(on)
+
+
+def test_snapshot_reports_post_voice_to_chat():
+    """/state carries post_voice_to_chat for the HA switch (ORCH-R6E)."""
+    sm = StateMachine()
+    assert sm.snapshot().as_json()["post_voice_to_chat"] is False
+    sm.set_post_voice_to_chat(True)
+    assert sm.snapshot().as_json()["post_voice_to_chat"] is True
