@@ -206,9 +206,9 @@ PARAM_META: dict[str, dict[str, Any]] = {
     "esphome.host": {"provider": None, "help": (
         "IP/hostname of the Home Assistant Voice PE device. Otto connects to it over "
         "the ESPHome native API and drives its mic + LED ring. EMPTY keeps "
-        "the environment/default bridge settings. Setting this takes over from the "
-        "legacy OTTO_ESPHOME_* env vars on "
-        "the next reload.")},
+        "the environment/default bridge settings. Setting this activates runtime "
+        "configuration on the next reload; unset fields fall back to the legacy "
+        "OTTO_ESPHOME_* env vars.")},
     "esphome.port": {"provider": None, "help": (
         "ESPHome native API port on the device (default 6053).")},
     "esphome.mdns_timeout_s": {"provider": None, "help": (
@@ -217,14 +217,16 @@ PARAM_META: dict[str, dict[str, Any]] = {
         "connection attempt.")},
     "esphome.udp_port": {"provider": None, "help": (
         "Local UDP port the bridge listens on for audio from the ESPHome device. "
-        "0 (default) lets the OS pick an ephemeral port. Set a fixed port (e.g. 6055, "
-        "outside the OS ephemeral range) when the device is behind a firewall rule.")},
+        "0 (default) uses OTTO_ESPHOME_UDP_PORT when set, otherwise lets the OS pick "
+        "an ephemeral port. Set a fixed port (e.g. 6055, outside the OS ephemeral "
+        "range) when the device is behind a firewall rule.")},
     "esphome.password": {"provider": None, "help": (
-        "Legacy ESPHome API password (usually empty; modern devices use noise_psk).")},
+        "Legacy ESPHome API password (usually empty; modern devices use noise_psk). "
+        "Leave empty to keep the server's current/environment value.")},
     "esphome.noise_psk": {"provider": None, "help": (
         "Base64 Noise pre-shared key — must EQUAL the device's api.encryption.key, "
         "or the bridge's handshake fails (HANDSHAKESTATE_READ_FAILED) and no audio "
-        "streams. Leave empty only if the device has API encryption disabled.")},
+        "streams. Leave empty to keep the server's current/environment value.")},
     "esphome.satellite_id": {"provider": None, "help": (
         "Logical satellite id Otto uses for this device's audio stream "
         "(default 'otto_ai_assistant').")},

@@ -391,8 +391,13 @@ class EsphomeBridgeConfig(BaseModel):
     `docs/contracts/esphome-bridge.md`. Empty `host` leaves any
     environment/default bridge settings unchanged.
 
-    These mirror the legacy `OTTO_ESPHOME_*` env vars; a non-empty `host`
-    here takes over from the env-configured bridge on (re)load.
+    These mirror the legacy `OTTO_ESPHOME_*` env vars. With a non-empty
+    `host`, each field is resolved independently on (re)load: a supplied
+    runtime value wins, then the corresponding environment variable, then
+    the field default. Empty strings and `udp_port=0` mean that the runtime
+    value is not set; numeric defaults are distinguished from explicitly
+    supplied values. The port default remains `6053` and the satellite ID
+    default remains `otto_ai_assistant`.
     """
 
     host: str = ""

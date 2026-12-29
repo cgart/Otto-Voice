@@ -296,6 +296,8 @@ def test_bootstrap_esphome_section_is_optional():
     assert payload["esphome"] == {
         "host": "satellite.local",
         "port": 6054,
+        "udp_port": 0,
+        "mdns_timeout_s": 3.0,
         "password": "pw",
         "noise_psk": "psk",
         "satellite_id": "sat",
@@ -303,6 +305,27 @@ def test_bootstrap_esphome_section_is_optional():
     assert "esphome" not in payloads._build_bootstrap_payload(
         _entry_data(esphome_host="", esphome_password="pw")
     )
+
+
+def test_bootstrap_esphome_maps_connection_fields_and_omits_empty_secrets():
+    payload = payloads._build_bootstrap_payload(
+        _entry_data(
+            esphome_host="voice-satellite.local",
+            esphome_udp_port=6055,
+            esphome_mdns_timeout_s=1.5,
+            esphome_password="",
+            esphome_noise_psk="",
+        )
+    )
+    assert payload["esphome"] == {
+        "host": "voice-satellite.local",
+        "port": 6053,
+        "udp_port": 6055,
+        "mdns_timeout_s": 1.5,
+        "satellite_id": "otto_ai_assistant",
+    }
+    assert "password" not in payload["esphome"]
+    assert "noise_psk" not in payload["esphome"]
 
 
 def test_startup_payload_merges_only_esphome_credentials():
@@ -414,6 +437,8 @@ def test_connection_payload_omits_empty_credentials_and_session_key():
     assert payload["esphome"] == {
         "host": "",
         "port": 6053,
+        "udp_port": 0,
+        "mdns_timeout_s": 3.0,
         "satellite_id": "otto_ai_assistant",
     }
 
@@ -423,6 +448,8 @@ def test_connection_payload_includes_esphome_values_and_nonempty_secrets():
         _entry_data(
             esphome_host="satellite.local",
             esphome_port=6054,
+            esphome_udp_port=6055,
+            esphome_mdns_timeout_s=2.5,
             esphome_satellite_id="sat",
             esphome_password="pw",
             esphome_noise_psk="",
@@ -431,6 +458,8 @@ def test_connection_payload_includes_esphome_values_and_nonempty_secrets():
     assert payload["esphome"] == {
         "host": "satellite.local",
         "port": 6054,
+        "udp_port": 6055,
+        "mdns_timeout_s": 2.5,
         "satellite_id": "sat",
         "password": "pw",
     }
@@ -439,11 +468,19 @@ def test_connection_payload_includes_esphome_values_and_nonempty_secrets():
 def test_esphome_form_defaults_come_from_live_server_config():
     server_config = RuntimeConfig.model_validate(_full_payload()).model_dump()
     server_config["esphome"].update(
-        {"host": "satellite.local", "port": 6054, "satellite_id": "live-sat"}
+        {
+            "host": "satellite.local",
+            "port": 6054,
+            "udp_port": 6055,
+            "mdns_timeout_s": 2.5,
+            "satellite_id": "live-sat",
+        }
     )
     assert payloads.esphome_form_defaults(server_config) == {
         "esphome_host": "satellite.local",
         "esphome_port": 6054,
+        "esphome_udp_port": 6055,
+        "esphome_mdns_timeout_s": 2.5,
         "esphome_satellite_id": "live-sat",
     }
     server_config["esphome"]["satellite_id"] = ""

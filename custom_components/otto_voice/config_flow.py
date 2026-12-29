@@ -29,10 +29,12 @@ from .const import (
     CONF_ELEVENLABS_KEY,
     CONF_ELEVENLABS_VOICE,
     CONF_ESPHOME_HOST,
+    CONF_ESPHOME_MDNS_TIMEOUT_S,
     CONF_ESPHOME_NOISE_PSK,
     CONF_ESPHOME_PASSWORD,
     CONF_ESPHOME_PORT,
     CONF_ESPHOME_SATELLITE_ID,
+    CONF_ESPHOME_UDP_PORT,
     CONF_GATEWAY_AGENT_TARGET,
     CONF_GATEWAY_BASE_URL,
     CONF_GATEWAY_MESSAGE_CHANNEL,
@@ -201,6 +203,10 @@ def _details_schema(
         {
             vol.Optional(CONF_ESPHOME_HOST, default=""): str,
             vol.Optional(CONF_ESPHOME_PORT, default=6053): _number(1, 65535, 1),
+            vol.Optional(CONF_ESPHOME_UDP_PORT, default=0): _number(0, 65535, 1),
+            vol.Optional(
+                CONF_ESPHOME_MDNS_TIMEOUT_S, default=3.0
+            ): _number(0.1, 60, 0.1),
             vol.Optional(CONF_ESPHOME_PASSWORD, default=""): _password(),
             vol.Optional(CONF_ESPHOME_NOISE_PSK, default=""): _password(),
             vol.Optional(
@@ -230,6 +236,8 @@ def _connection_defaults(data: dict) -> dict:
         CONF_ROOM_NAME: data.get(CONF_ROOM_NAME, "Living Room"),
         CONF_ESPHOME_HOST: data.get(CONF_ESPHOME_HOST, ""),
         CONF_ESPHOME_PORT: data.get(CONF_ESPHOME_PORT, 6053),
+        CONF_ESPHOME_UDP_PORT: data.get(CONF_ESPHOME_UDP_PORT, 0),
+        CONF_ESPHOME_MDNS_TIMEOUT_S: data.get(CONF_ESPHOME_MDNS_TIMEOUT_S, 3.0),
         CONF_ESPHOME_PASSWORD: data.get(CONF_ESPHOME_PASSWORD, ""),
         CONF_ESPHOME_NOISE_PSK: data.get(CONF_ESPHOME_NOISE_PSK, ""),
         CONF_ESPHOME_SATELLITE_ID: data.get(
