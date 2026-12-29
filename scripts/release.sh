@@ -110,6 +110,39 @@ if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   exit 1
 fi
 
+set_pyproject_version() {
+  local file="$1"
+  awk -v ver="$version" '
+    /^\[/ { in_project = 0 }
+    /^\[project\]$/ { in_project = 1 }
+    in_project && /^version[[:space:]]*=/ { $0 = "version = \"" ver "\"" }
+    { print }
+  ' "$file" > "${file}.new"
+  mv "${file}.new" "$file"
+}
+
+set_manifest_version() {
+  local file="$1"
+  python3 - "$file" "$version" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+version = sys.argv[2]
+text = path.read_text(encoding="utf-8")
+pattern = re.compile(r'("version"\s*:\s*")[^"]*(")')
+updated, count = pattern.subn(
+    lambda match: f"{match.group(1)}{version}{match.group(2)}", text
+)
+if count != 1:
+    raise SystemExit(
+        f"error: expected exactly one version key in {path}, found {count}"
+    )
+path.write_text(updated, encoding="utf-8")
+PY
+}
+
 # The wheel produced by setuptools for otto-voice is pure-python
 # (py3-none-any) so the filename is deterministic.
 wheel_name="otto_voice-${version}-py3-none-any.whl"
@@ -173,22 +206,17 @@ if [[ "$no_tests" == false ]]; then
 fi
 
 # ---------------------------------------------------------------------------
-# Build wheel from the exact HEAD commit
+# Build wheel from HEAD plus the release version bumps
 # ---------------------------------------------------------------------------
 tmp_dir=$(mktemp -d)
 cleanup_cmds+=("rm -rf '\$tmp_dir'" )
 
-echo "Archiving server tree from HEAD ..."
-git archive HEAD server | tar -x -C "$tmp_dir"
+echo "Archiving server and integration metadata from HEAD ..."
+git archive HEAD server custom_components/otto_voice/manifest.json | tar -x -C "$tmp_dir"
 
-echo "Setting version ${version} in pyproject.toml ..."
-awk -v ver="$version" '
-  /^\[/ { in_project = 0 }
-  /^\[project\]$/ { in_project = 1 }
-  in_project && /^version[[:space:]]*=/ { $0 = "version = \"" ver "\"" }
-  { print }
-' "$tmp_dir/server/pyproject.toml" > "$tmp_dir/server/pyproject.toml.new"
-mv "$tmp_dir/server/pyproject.toml.new" "$tmp_dir/server/pyproject.toml"
+echo "Setting version ${version} in the archived pyproject.toml and manifest.json ..."
+set_pyproject_version "$tmp_dir/server/pyproject.toml"
+set_manifest_version "$tmp_dir/custom_components/otto_voice/manifest.json"
 
 echo "Building wheel ..."
 mkdir -p dist
@@ -228,6 +256,7 @@ echo "SHA256:   $wheel_sha"
 # Dry-run summary (no tag, no publish, no push)
 # ---------------------------------------------------------------------------
 if [[ "$dry_run" == true ]]; then
+  echo "[dry-run] would synchronize the server and integration versions (committing if needed)"
   echo "[dry-run] would create annotated tag v${version}"
   if [[ -n "$publish_dir" && -n "${target_dir:-}" ]]; then
     echo "[dry-run] would publish $wheel_name to $target_dir"
@@ -244,8 +273,18 @@ if [[ "$dry_run" == true ]]; then
 fi
 
 # ---------------------------------------------------------------------------
-# Tagging (local first)
+# Version commit and tagging (local first)
 # ---------------------------------------------------------------------------
+echo "Synchronizing server and integration version ${version} ..."
+set_pyproject_version server/pyproject.toml
+set_manifest_version custom_components/otto_voice/manifest.json
+if git diff --quiet -- server/pyproject.toml custom_components/otto_voice/manifest.json; then
+  echo "Server and integration versions already match ${version}; no version commit needed"
+else
+  git add -- server/pyproject.toml custom_components/otto_voice/manifest.json
+  git commit -m "chore: release v${version}"
+fi
+
 git tag -a "v${version}" -m "Release v${version}"
 echo "Created tag v${version}"
 
@@ -279,19 +318,20 @@ if [[ -n "$base_url" ]]; then
 fi
 
 # ---------------------------------------------------------------------------
-# Push tag (publishing already succeeded)
+# Push release commit and tag (publishing already succeeded)
 # ---------------------------------------------------------------------------
 if [[ "$no_push" == true ]]; then
-  echo "Tag v${version} created locally; not pushing (--no-push)"
+  echo "Release commit and tag v${version} created locally; not pushing (--no-push)"
   exit 0
 fi
 
-if git push "$remote" "refs/tags/v${version}"; then
-  echo "Pushed tag v${version} to ${remote}"
+if git push "$remote" "HEAD:refs/heads/${branch}" "refs/tags/v${version}"; then
+  echo "Pushed ${branch} and tag v${version} to ${remote}"
 else
   push_status=$?
-  echo "error: failed to push tag v${version} to ${remote}" >&2
-  echo "The package is already published. Push the tag manually with:" >&2
+  echo "error: failed to push ${branch} and tag v${version} to ${remote}" >&2
+  echo "The package is already published. Push the release commit and tag manually with:" >&2
+  echo "  git push ${remote} HEAD:refs/heads/${branch}" >&2
   echo "  git push ${remote} refs/tags/v${version}" >&2
   exit "$push_status"
 fi

@@ -6,7 +6,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime, timezone
+import re
+import time
+from collections import deque
+from datetime import UTC, datetime
 
 from ..capture.capture import CaptureParams, CaptureResult, CaptureSession
 from ..capture.loudness import LoudnessMonitor
@@ -14,7 +17,8 @@ from ..capture.ringbuffer import RingBuffer
 from ..capture.silence import SilenceDetector, SilenceParams
 from ..capture.wakeword import CooldownGate, WakeWordEngine
 from ..core.config import RuntimeConfig
-from ..core.events import CaptureClip, PlaybackEvent, WakeEvent
+from ..core.events import CaptureClip, WakeEvent
+from ..core.prompt import HistoryEntry, assemble_au_prompt
 from ..core.profiles import (
     ManualProfileSelector,
     ProfileSelector,
@@ -38,9 +42,11 @@ from .backends.gateway import (
     GatewayConnector,
     GatewayError,
     GatewayReply,
+    GatewayTimeout,
     RoomContext,
     build_voice_event,
 )
+from .backends.home_agent import HomeAgentConnector
 
 log = logging.getLogger(__name__)
 
@@ -77,6 +83,7 @@ class Orchestrator:
         signal_sink: TurnSignalSink | None = None,
         conversation_broadcaster=None,   # callable: (phase: str, depth: int) -> None
         event_broadcaster=None,          # callable: (event_type: str, payload: dict) -> None
+        home_agent: HomeAgentConnector | None = None,
     ) -> None:
         self._state = state
         self._config = config
@@ -86,6 +93,7 @@ class Orchestrator:
         # affected pipeline stage refuses to run (architecture §7).
         self._au = au_backend
         self._gateway = gateway
+        self._home = home_agent
         self._tts = tts
         self._media = media
         self._player = player
@@ -117,6 +125,11 @@ class Orchestrator:
         # The in-flight turn task (ORCH-R37): AU/gateway/TTS/playback
         # run here so the audio-frame path is never blocked on them.
         self._turn_task: asyncio.Task | None = None
+
+        # Recent voice turns used as context for the home-routing AU addendum.
+        # Size is fixed at 10 (spec); the effective window is further narrowed by
+        # home_routing.history_turns and followup_window_s at request time.
+        self._turn_history: deque[tuple[float, str, str, str]] = deque(maxlen=10)
 
         # In-process events.
         self._wake_q: asyncio.Queue[WakeEvent] = asyncio.Queue(maxsize=8)
@@ -300,7 +313,7 @@ class Orchestrator:
         wake_triggered: bool = False,
     ) -> None:
         self._capture_wake_triggered = wake_triggered
-        self._state.record_wake(timestamp or datetime.now(timezone.utc))
+        self._state.record_wake(timestamp or datetime.now(UTC))
         self._state.transition(RuntimeState.WAKE_HIT)
 
         silence = SilenceDetector(
@@ -371,7 +384,7 @@ class Orchestrator:
             return
         await self._notify_processing_started()
         self._state.transition(RuntimeState.PROCESSING)
-        await self._process_clip(clip, force=force)
+        await self._process_clip(clip, was_followup=was_followup, force=force)
 
     async def _fail_capture(self, reason: str) -> None:
         was_followup = self._capture_is_conversation_followup
@@ -455,13 +468,18 @@ class Orchestrator:
         if self._signals is not None:
             await self._signals.force_idle_reset()
 
-    async def _process_clip(self, clip: CaptureClip, *, force: bool = False) -> None:
+    async def _process_clip(
+        self, clip: CaptureClip, *, was_followup: bool = False, force: bool = False
+    ) -> None:
         if self._au is None:
             # Degraded: the selected AU backend is unusable (missing
             # section/secret) — the stage refuses to run (architecture §7).
             log.warning("AU backend unavailable (degraded); dropping turn")
             await self._abort_turn("au_unavailable")
             return
+        history_entries = self._build_history_entries()
+        effective_prompt = assemble_au_prompt(self._config, history_entries=history_entries)
+        au_start = time.monotonic()
         try:
             au_clip = AudioClip(
                 pcm16=clip.pcm16,
@@ -471,15 +489,22 @@ class Orchestrator:
                 satellite_id=clip.satellite_id,
                 room_id=clip.room_id,
             )
-            au = await self._au.understand(au_clip)
+            au = await self._au.understand(au_clip, effective_prompt=effective_prompt)
+            au_ms = (time.monotonic() - au_start) * 1000.0
             log.info("Gemini AU parsed=%s", au.model_dump_json())
         except BackendError as e:
+            au_ms = (time.monotonic() - au_start) * 1000.0
             log.warning("AU backend error: %s", e)
             await self._abort_turn(f"au_error:{e.code}")
             return
 
         await self._process_understanding(
-            au, satellite_id=clip.satellite_id, captured_at=clip.captured_at, force=force
+            au,
+            satellite_id=clip.satellite_id,
+            captured_at=clip.captured_at,
+            is_followup=was_followup,
+            force=force,
+            au_ms=au_ms,
         )
 
     async def _process_understanding(
@@ -490,6 +515,8 @@ class Orchestrator:
         captured_at: datetime,
         allow_followup: bool = True,
         force: bool = False,
+        au_ms: float = 0.0,
+        is_followup: bool = False,
     ) -> None:
         """Post-detection pipeline shared by real captures and injected
         test turns: record understanding, drop non-directed /
@@ -513,19 +540,75 @@ class Orchestrator:
             await self._abort_turn("not_directed_or_unintelligible", soft=True)
             return
 
-        try:
-            ev = build_voice_event(
-                au,
-                RoomContext(id=self._config.room.id, name=self._config.room.name),
-                captured_at,
-            )
-            reply = await self._gateway.submit_voice_event(
-                self._config.gateway.session_key, ev
-            )
-        except GatewayError as e:
-            log.warning("gateway error: %s", e)
-            await self._abort_turn(f"gateway_error:{e.code}")
-            return
+        au_route = "home" if (au.route or "").strip().lower() == "home" else "main"
+        home_ms = 0.0
+        main_ms = 0.0
+        final_route = au_route
+        reply: GatewayReply | None = None
+
+        if is_followup and self._turn_history:
+            route = self._turn_history[-1][2]
+            reason = "followup"
+        elif self._home is None:
+            route = "main"
+            reason = "disabled"
+        elif au_route == "home":
+            route = "home"
+            reason = "home"
+        else:
+            route = "main"
+            reason = "main"
+
+        if self._home is not None and route == "home":
+            home_start = time.monotonic()
+            try:
+                reply = await self._home.submit(au.heard, au)
+                home_ms = (time.monotonic() - home_start) * 1000.0
+                if self._is_pass_reply(reply.text):
+                    final_route = "main"
+                    reason = "pass"
+                    reply = None
+                else:
+                    reason = "home"
+            except GatewayTimeout as e:
+                home_ms = (time.monotonic() - home_start) * 1000.0
+                log.warning("home agent timeout: %s", e)
+                final_route = "main"
+                reason = "timeout"
+            except GatewayError as e:
+                home_ms = (time.monotonic() - home_start) * 1000.0
+                log.warning("home agent error: %s", e)
+                final_route = "main"
+                reason = "error"
+
+        if reply is None:
+            main_start = time.monotonic()
+            try:
+                ev = build_voice_event(
+                    au,
+                    RoomContext(id=self._config.room.id, name=self._config.room.name),
+                    captured_at,
+                )
+                reply = await self._gateway.submit_voice_event(
+                    self._config.gateway.session_key, ev
+                )
+                main_ms = (time.monotonic() - main_start) * 1000.0
+            except GatewayError as e:
+                main_ms = (time.monotonic() - main_start) * 1000.0
+                log.warning("gateway error: %s", e)
+                await self._abort_turn(f"gateway_error:{e.code}")
+                return
+
+        self._record_turn(au.heard, final_route, reply.text)
+        log.info(
+            "route decision: au=%s final=%s reason=%s au_ms=%.1f home_ms=%.1f main_ms=%.1f",
+            au_route,
+            final_route,
+            reason,
+            au_ms,
+            home_ms,
+            main_ms,
+        )
 
         await self._respond(
             reply, au, satellite_id=satellite_id, allow_followup=allow_followup
@@ -548,7 +631,7 @@ class Orchestrator:
         """
         if self._state.state != RuntimeState.IDLE:
             return False
-        when = datetime.now(timezone.utc)
+        when = datetime.now(UTC)
         self._state.record_wake(when)
         self._state.transition(RuntimeState.WAKE_HIT)
         self._state.transition(RuntimeState.CAPTURING)
@@ -773,6 +856,63 @@ class Orchestrator:
         self._broadcast_conversation_event("continue", new_depth)
 
     # --- helpers --------------------------------------------------------
+
+    def effective_prompt_preview(self) -> str:
+        """Return the fully assembled AU prompt for the console preview.
+
+        If there is no live history, an example turn is used so the
+        routing section is still visible to the operator.
+        """
+        entries = self._build_history_entries()
+        if not entries:
+            entries = [
+                HistoryEntry(
+                    age_seconds=25,
+                    transcript="Und die Schlösser?",
+                    route="home",
+                    assistant_reply="Soll ich die beiden abschliessen?",
+                )
+            ]
+        return assemble_au_prompt(self._config, history_entries=entries)
+
+    def _build_history_entries(self) -> list[HistoryEntry]:
+        """Build the recent-turn list used by the home-routing AU prompt.
+
+        Only the most recent ``home_routing.history_turns`` turns that are
+        still inside ``home_routing.followup_window_s`` are included.
+        """
+        cfg = self._config.home_routing
+        now = time.monotonic()
+        cutoff = now - cfg.followup_window_s
+        recent = [t for t in self._turn_history if t[0] >= cutoff]
+        selected = recent[-cfg.history_turns :]
+        entries: list[HistoryEntry] = []
+        for at, transcript, route, assistant_reply in selected:
+            age_s = int(round(now - at))
+            entries.append(
+                HistoryEntry(
+                    age_seconds=age_s,
+                    transcript=transcript,
+                    route=route,
+                    assistant_reply=assistant_reply,
+                )
+            )
+        return entries
+
+    def _is_pass_reply(self, text: str | None) -> bool:
+        """Check whether the home-agent reply is the configured pass-through token."""
+        if not text:
+            return False
+        cleaned = re.sub(r"[^\w]+$", "", text.strip().lower())
+        return cleaned == self._config.home_routing.pass_token.lower()
+
+    def _record_turn(
+        self, transcript: str, route: str, assistant_reply: str | None = None
+    ) -> None:
+        """Record a completed voice turn in the in-memory history ring."""
+        self._turn_history.append(
+            (time.monotonic(), transcript, route, assistant_reply or "")
+        )
 
     def _ensure_satellite(self, satellite_id: str) -> None:
         if satellite_id not in self._ring:

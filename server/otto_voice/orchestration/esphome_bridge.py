@@ -10,9 +10,17 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import socket
 from collections.abc import Awaitable, Callable
+from ipaddress import ip_address
+from typing import Any
 
-from aioesphomeapi import APIClient, ReconnectLogic, VoiceAssistantEventType
+from aioesphomeapi import (
+    APIClient,
+    ReconnectLogic,
+    VoiceAssistantEventType,
+    host_resolver,
+)
 from aioesphomeapi.model import ButtonInfo, SwitchInfo, VoiceAssistantAudioSettings
 
 log = logging.getLogger(__name__)
@@ -20,6 +28,33 @@ log = logging.getLogger(__name__)
 
 FrameHandler = Callable[[str, bytes], Awaitable[None]]
 ConnectionHandler = Callable[[str, bool], Awaitable[None]]
+
+
+class _RefreshingAPIClient:
+    """Delegate to APIClient, refreshing addresses before every resolve.
+
+    aioesphomeapi normally races mDNS and system DNS for local names. The
+    bridge supplies literal addresses from its own resolver instead, so the
+    library's IP fast path cannot dial a stale system-DNS result. Delegation
+    keeps ReconnectLogic's zeroconf and reconnect behaviour unchanged.
+    """
+
+    def __init__(
+        self, client: APIClient, refresh: Callable[[], Awaitable[None]]
+    ) -> None:
+        self._client = client
+        self._refresh = refresh
+
+    async def start_resolve_host(
+        self, on_stop: Any = None, log_errors: bool = True
+    ) -> None:
+        await self._refresh()
+        await self._client.start_resolve_host(
+            on_stop=on_stop, log_errors=log_errors
+        )
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._client, name)
 
 
 class _UdpForwardProtocol(asyncio.DatagramProtocol):
@@ -52,6 +87,7 @@ class ESPHomeVoiceBridge:
         password: str,
         noise_psk: str,
         satellite_id: str,
+        mdns_timeout_s: float = 3.0,
         on_connection: ConnectionHandler,
         on_frame: FrameHandler,
     ) -> None:
@@ -63,8 +99,11 @@ class ESPHomeVoiceBridge:
         self._password = password
         self._noise_psk = noise_psk
         self._satellite_id = satellite_id
+        self._mdns_timeout_s = mdns_timeout_s
         self._on_connection = on_connection
         self._on_frame = on_frame
+        self._addresses = [host]
+        self._address_source = "dns"
 
         self._client: APIClient | None = None
         self._reconnect: ReconnectLogic | None = None
@@ -88,7 +127,7 @@ class ESPHomeVoiceBridge:
             noise_psk=self._noise_psk,
         )
         self._reconnect = ReconnectLogic(
-            client=self._client,
+            client=_RefreshingAPIClient(self._client, self._refresh_addresses),
             on_connect=self._on_connect,
             on_disconnect=self._on_disconnect,
         )
@@ -112,6 +151,85 @@ class ESPHomeVoiceBridge:
             self._udp_transport = None
             self._udp_port = None
 
+    async def _resolve_dns(self) -> list[str]:
+        """Resolve only through the operating system's normal DNS path."""
+        loop = asyncio.get_running_loop()
+        infos = await loop.getaddrinfo(
+            self._host,
+            self._port,
+            type=socket.SOCK_STREAM,
+            proto=socket.IPPROTO_TCP,
+        )
+        return list(dict.fromkeys(info[4][0] for info in infos))
+
+    def _store_addresses(self, addresses: list[str], source: str) -> None:
+        self._addresses = addresses or [self._host]
+        self._address_source = source
+        if self._client is None:
+            return
+        # APIClient has no public replace-addresses operation. Mutating the
+        # existing list preserves the client shared with ReconnectLogic and
+        # ensures old addresses are not retried after a fresh resolution.
+        params = getattr(self._client, "_params", None)
+        if params is not None and hasattr(params, "addresses"):
+            params.addresses[:] = self._addresses
+
+    async def _refresh_addresses(self) -> None:
+        """Resolve the configured host afresh for one connection attempt."""
+        if self._client is None:
+            return
+        host = self._host.strip()
+        try:
+            ip_address(host)
+        except ValueError:
+            pass
+        else:
+            self._store_addresses([host], "literal")
+            return
+
+        normalized = host.rstrip(".")
+        if normalized.lower().endswith(".local"):
+            short_host = normalized.split(".", 1)[0]
+            try:
+                # The public resolver also starts getaddrinfo; this helper
+                # performs the mDNS query only.
+                aiozc = self._client.zeroconf_manager.get_async_zeroconf()
+                resolved = await host_resolver._async_resolve_short_host_zeroconf(
+                    aiozc,
+                    short_host,
+                    self._port,
+                    timeout=self._mdns_timeout_s,
+                )
+                addresses = list(
+                    dict.fromkeys(item.sockaddr.address for item in resolved)
+                )
+            except Exception as err:
+                log.warning(
+                    "mDNS resolution for %s failed: %s; falling back to normal DNS",
+                    host,
+                    err,
+                )
+            else:
+                if addresses:
+                    self._store_addresses(addresses, "mdns")
+                    return
+                log.warning(
+                    "mDNS resolution for %s returned no addresses within %.1f "
+                    "seconds; falling back to normal DNS",
+                    host,
+                    self._mdns_timeout_s,
+                )
+            try:
+                addresses = await self._resolve_dns()
+            except Exception as err:
+                log.warning("DNS fallback for %s failed: %s", host, err)
+                addresses = []
+            self._store_addresses(addresses or [host], "dns")
+            return
+
+        # Non-.local names retain aioesphomeapi's existing resolution path.
+        self._store_addresses([host], "dns")
+
     async def _ensure_udp_listener(self) -> None:
         if self._udp_transport is not None:
             return
@@ -134,6 +252,18 @@ class ESPHomeVoiceBridge:
 
     async def _on_connect(self) -> None:
         assert self._client is not None
+        connected_address = getattr(self._client, "connected_address", None)
+        address = (
+            connected_address
+            if isinstance(connected_address, str) and connected_address
+            else self._addresses[0]
+        )
+        log.info(
+            "ESPHome bridge using %s for %s (resolved via %s)",
+            address,
+            self._host,
+            self._address_source,
+        )
         self._connected = True
         self._ambient_switch_key = None
         self._va_button_key = None

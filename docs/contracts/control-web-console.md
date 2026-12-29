@@ -142,7 +142,9 @@ re-applied through the shared reload handler. Response:
 Errors: `400 {"error":{"code":"BAD_REQUEST"}}` for a non-object/empty
 body or an empty `path`; `400 {"error":{"code":"INVALID_CONFIG"}}` when
 the resulting config fails `RuntimeConfig` validation (e.g. an
-out-of-range value).
+out-of-range value). Each accepted change emits one INFO line with the
+changed dotted leaf paths only (never their values), using the same
+`changed_paths` helper as the local control API.
 
 ### `GET /api/logs`
 Query parameters (all optional):

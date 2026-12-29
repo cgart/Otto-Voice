@@ -26,6 +26,9 @@ def fake_esphome(monkeypatch):
     pkg = ModuleType("aioesphomeapi")
     pkg.APIClient = MagicMock(name="APIClient")  # type: ignore[attr-defined]
     pkg.ReconnectLogic = MagicMock(name="ReconnectLogic")  # type: ignore[attr-defined]
+    pkg.host_resolver = SimpleNamespace(  # type: ignore[attr-defined]
+        _async_resolve_short_host_zeroconf=AsyncMock()
+    )
 
     class _VAEvent:
         VOICE_ASSISTANT_RUN_START = "RUN_START"

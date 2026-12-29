@@ -31,6 +31,9 @@ def _stub_sdks(monkeypatch):
         return rl
 
     pkg.ReconnectLogic = MagicMock(side_effect=_reconnect_factory)  # type: ignore[attr-defined]
+    pkg.host_resolver = SimpleNamespace(  # type: ignore[attr-defined]
+        _async_resolve_short_host_zeroconf=AsyncMock()
+    )
 
     class _VAEvent:
         VOICE_ASSISTANT_RUN_START = "RUN_START"
@@ -316,6 +319,17 @@ async def test_app_init_bridge_honours_env_udp_port(monkeypatch, tmp_path):
     app = App()
     assert app._bridge is not None  # type: ignore[attr-defined]
     assert app._bridge._udp_bind_port == 6055  # type: ignore[attr-defined]
+
+
+@pytest.mark.asyncio
+async def test_app_init_bridge_honours_env_mdns_timeout(monkeypatch, tmp_path):
+    _set_env(monkeypatch, tmp_path, esphome=True)
+    monkeypatch.setenv("OTTO_ESPHOME_MDNS_TIMEOUT_S", "1.5")
+    from otto_voice.main import App
+
+    app = App()
+    assert app._bridge is not None  # type: ignore[attr-defined]
+    assert app._bridge._mdns_timeout_s == 1.5  # type: ignore[attr-defined]
 
 
 @pytest.mark.asyncio
@@ -903,21 +917,89 @@ async def test_apply_esphome_bridge_creates_idempotent_replaces(monkeypatch, tmp
     assert app._bridge is None  # type: ignore[attr-defined]
 
     # Non-empty host -> creates + starts.
-    cfg1 = EsphomeBridgeConfig(host="192.168.1.60", noise_psk="psk", satellite_id="otto")
+    cfg1 = EsphomeBridgeConfig(host="192.0.2.10", noise_psk="psk", satellite_id="otto")
     await app._apply_esphome_bridge(cfg1)  # type: ignore[attr-defined]
     b1 = app._bridge  # type: ignore[attr-defined]
     assert b1 is not None
-    assert app._bridge_settings == ("192.168.1.60", 6053, 0, "", "psk", "otto")  # type: ignore[attr-defined]
+    assert app._bridge_settings == (  # type: ignore[attr-defined]
+        "192.0.2.10", 6053, 0, "", "psk", "otto", 3.0
+    )
 
     # Identical settings -> no-op (same instance, connection not bounced).
     await app._apply_esphome_bridge(
-        EsphomeBridgeConfig(host="192.168.1.60", noise_psk="psk", satellite_id="otto")
+        EsphomeBridgeConfig(host="192.0.2.10", noise_psk="psk", satellite_id="otto")
     )  # type: ignore[attr-defined]
     assert app._bridge is b1  # type: ignore[attr-defined]
 
     # Changed settings -> stops old, starts a fresh bridge.
     await app._apply_esphome_bridge(
-        EsphomeBridgeConfig(host="192.168.1.111", noise_psk="psk", satellite_id="otto")
+        EsphomeBridgeConfig(host="192.0.2.11", noise_psk="psk", satellite_id="otto")
     )  # type: ignore[attr-defined]
     assert app._bridge is not None and app._bridge is not b1  # type: ignore[attr-defined]
     await app._bridge.stop()  # type: ignore[attr-defined]  # cleanup the UDP listener
+
+
+@pytest.mark.asyncio
+async def test_reload_host_change_restarts_running_bridge(
+    monkeypatch, tmp_path, cfg_dict
+):
+    """The control API reload path reconnects a changed satellite host."""
+    _set_env(monkeypatch, tmp_path)
+    import otto_voice.main as main_mod
+    from otto_voice.core.config import RuntimeConfig
+
+    created = []
+
+    class FakeBridge:
+        def __init__(self, **kwargs) -> None:
+            self.kwargs = kwargs
+            self.start = AsyncMock()
+            self.stop = AsyncMock()
+            self.is_connected = False
+            self.satellite_id = kwargs["satellite_id"]
+            created.append(self)
+
+    class FakeOrchestrator:
+        def __init__(self, **kwargs) -> None:
+            self.on_satellite_connection = AsyncMock()
+
+        async def run(self) -> None:
+            await asyncio.Event().wait()
+
+    monkeypatch.setattr(main_mod, "ESPHomeVoiceBridge", FakeBridge)
+    monkeypatch.setattr(main_mod, "Orchestrator", FakeOrchestrator)
+    monkeypatch.setattr(main_mod, "GatewayHttpConnector", MagicMock())
+    monkeypatch.setattr(main_mod, "_build_au_backend", lambda _cfg: None)
+    monkeypatch.setattr(main_mod, "_build_tts_backend", lambda _cfg: None)
+    monkeypatch.setattr(main_mod, "_build_home_agent", lambda _cfg: None)
+
+    app = main_mod.App()
+    first_cfg = RuntimeConfig.model_validate(
+        {**cfg_dict, "esphome": {"host": "satellite.local"}}
+    )
+    app.config_store.apply(first_cfg.model_dump())
+    await app._on_bootstrap(first_cfg)
+    first = created[0]
+
+    request = SimpleNamespace(
+        can_read_body=True,
+        remote=None,
+        json=AsyncMock(return_value={"esphome": {"host": "192.0.2.10"}}),
+    )
+    response = await app.api._reload(request)
+
+    assert response.status == 200
+    assert len(created) == 2
+    first.stop.assert_awaited_once_with()
+    second = created[1]
+    second.start.assert_awaited_once_with()
+    assert second.kwargs["host"] == "192.0.2.10"
+    assert app.config_store.config is not None
+    assert app.config_store.config.esphome.host == "192.0.2.10"
+
+    app._orch_task.cancel()
+    try:
+        await app._orch_task
+    except asyncio.CancelledError:
+        pass
+    await second.stop()

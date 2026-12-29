@@ -114,6 +114,16 @@ CONSOLE_HTML = """<!doctype html>
           <textarea id="tt-template" rows="10" spellcheck="false"></textarea>
         </details>
         <hr style="border:none;border-top:1px solid #334155;margin:14px 0">
+        <div class="row" style="align-items:stretch">
+          <div style="display:flex;flex-direction:column;gap:6px;flex:1">
+            <label style="font-size:13px;color:#94a3b8">Effective AU prompt</label>
+            <textarea id="au-preview" rows="12" readonly spellcheck="false" style="width:100%;box-sizing:border-box;font-family:ui-monospace,monospace;font-size:12px;resize:vertical;background:#020617"></textarea>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:6px;justify-content:flex-start">
+            <button class="secondary" onclick="loadPromptPreview()">Refresh preview</button>
+            <small style="max-width:160px">Shows the exact prompt Gemini receives now, including the routing history.</small>
+          </div>
+        </div>
         <div class="row">
           <button id="mic-btn" onclick="toggleMic()">🎤 Speak (use mic)</button>
           <div style="display:flex;flex-direction:column;gap:4px">
@@ -164,6 +174,9 @@ function lcTab(which){
 }
 async function loadTestTemplate(){
   try { const r = await getJSON('/api/test_template'); $('tt-template').value = r.template; } catch(e){}
+}
+async function loadPromptPreview(){
+  try { const r = await getJSON('/api/effective_prompt_preview'); $('au-preview').value = r.effective_prompt || r.prompt || ''; } catch(e){ $('au-preview').value = 'preview unavailable'; }
 }
 async function sendTest(){
   const t = $('testmsg').value.trim(); if(!t) return;
@@ -442,7 +455,7 @@ function connectWS(){
   ws.onclose = ()=> setTimeout(connectWS, 2000);
 }
 
-(async function(){ await initSubs(); await initProfiles(); await loadTestTemplate(); await loadState(); await loadParams(); await loadLogs(); connectWS(); })();
+(async function(){ await initSubs(); await initProfiles(); await loadTestTemplate(); await loadState(); await loadParams(); await loadPromptPreview(); await loadLogs(); connectWS(); })();
 </script>
 </body>
 </html>

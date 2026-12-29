@@ -27,6 +27,7 @@ from .orchestration.backends.audio_understanding.gemini import (
     GeminiAudioUnderstandingBackend,
 )
 from .orchestration.backends.gateway import GatewayHttpConnector, VoiceMemory
+from .orchestration.backends.home_agent import HomeAgentConnector
 from .orchestration.esphome_bridge import ESPHomeVoiceBridge
 from .orchestration.orchestrator import Orchestrator
 from .webadmin import LogRingBuffer, WebAdminServer, install_log_capture
@@ -44,6 +45,35 @@ def _build_au_backend(cfg: RuntimeConfig):
         return None
     return GeminiAudioUnderstandingBackend(
         api_key=gem.api_key, model=gem.model, prompt=gem.prompt, timeout_ms=gem.timeout_ms
+    )
+
+
+def _build_home_agent(cfg: RuntimeConfig) -> HomeAgentConnector | None:
+    """Return the configured home-agent connector, or None when disabled.
+
+    The bearer key comes ONLY from the OTTO_HOME_AGENT_KEY environment
+    variable. If home routing is enabled but the base URL or key is
+    missing, log one warning and behave as disabled.
+    """
+    hr = cfg.home_routing
+    if not hr.enabled:
+        return None
+    key = os.environ.get("OTTO_HOME_AGENT_KEY", "").strip()
+    if not hr.base_url or not key:
+        logging.getLogger(__name__).warning(
+            "home routing enabled but base_url or OTTO_HOME_AGENT_KEY missing; disabled"
+        )
+        return None
+    return HomeAgentConnector(
+        base_url=hr.base_url,
+        api_key=key,
+        model=hr.model,
+        timeout_ms=hr.timeout_ms,
+        session_prefix=hr.session_prefix,
+        session_idle_s=hr.session_idle_s,
+        persona=hr.persona,
+        pass_token=hr.pass_token,
+        conversation_enabled=cfg.conversation.enabled,
     )
 
 
@@ -119,6 +149,7 @@ class App:
             on_mic_frame=self._mic_frame,
             on_mic_stop=self._mic_stop,
             on_hermes_sessions=self._hermes_sessions,
+            on_effective_prompt=self._effective_prompt_preview,
             ssl_context=self._build_webadmin_ssl(cfg_dir),
         )
 
@@ -142,6 +173,9 @@ class App:
                 password=os.environ.get("OTTO_ESPHOME_PASSWORD", ""),
                 noise_psk=os.environ.get("OTTO_ESPHOME_NOISE_PSK", ""),
                 satellite_id=os.environ.get("OTTO_ESPHOME_SATELLITE_ID", "otto_ai_assistant"),
+                mdns_timeout_s=float(
+                    os.environ.get("OTTO_ESPHOME_MDNS_TIMEOUT_S", "3")
+                ),
                 on_connection=self._satellite_conn,
                 on_frame=self._satellite_frame,
             )
@@ -185,6 +219,7 @@ class App:
             ec.password,
             ec.noise_psk,
             ec.satellite_id,
+            ec.mdns_timeout_s,
         )
         if desired == self._bridge_settings:
             return
@@ -198,6 +233,7 @@ class App:
             password=desired[3],
             noise_psk=desired[4],
             satellite_id=desired[5],
+            mdns_timeout_s=desired[6],
             on_connection=self._satellite_conn,
             on_frame=self._satellite_frame,
         )
@@ -215,6 +251,7 @@ class App:
         # UNCONFIGURED; the orchestrator refuses the affected stage
         # until a reload supplies the missing piece (architecture §7).
         au = _build_au_backend(cfg)
+        home_agent = _build_home_agent(cfg)
         tts = _build_tts_backend(cfg)
         degraded = bool(missing) or au is None or tts is None
         gateway = GatewayHttpConnector(
@@ -270,6 +307,7 @@ class App:
             signal_sink=self._bridge,
             conversation_broadcaster=self.api.broadcast_conversation,
             event_broadcaster=self.api.broadcast_event,
+            home_agent=home_agent,
         )
         self.state.set_selected_backends(
             audio_understanding=cfg.audio_understanding.backend,
@@ -467,6 +505,29 @@ class App:
         except (aiohttp.ClientError, asyncio.TimeoutError, hermes.SessionLookupError) as e:
             return {"ok": False, "detail": f"session lookup failed: {e}"}
         return {"ok": True, "sessions": hermes.session_options(sessions)}
+
+    async def _effective_prompt_preview(self) -> str:
+        """Return the exact audio-understanding prompt the orchestrator
+        would send right now (base prompt + routing + current history).
+        Wired to the web console preview endpoint."""
+        from .core.prompt import HistoryEntry, assemble_au_prompt
+
+        cfg = self.config_store.config or self.config_store.load()
+        if cfg is None:
+            return ""
+        if self._orch is not None:
+            return self._orch.effective_prompt_preview()
+        # No orchestrator yet: preview with an example history so the
+        # routing section is visible.
+        example_history = [
+            HistoryEntry(
+                age_seconds=25,
+                transcript="Und die Schlösser?",
+                route="home",
+                assistant_reply="Soll ich die beiden abschliessen?",
+            )
+        ]
+        return assemble_au_prompt(cfg, example_history)
 
     # --- orchestration ------------------------------------------------
 

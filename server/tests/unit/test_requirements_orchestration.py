@@ -111,7 +111,13 @@ class FakeAU:
         )
         self.calls: list[AudioClip] = []
 
-    async def understand(self, clip: AudioClip, *, budget_ms: int = 8000) -> AudioUnderstanding:
+    async def understand(
+        self,
+        clip: AudioClip,
+        *,
+        budget_ms: int = 8000,
+        effective_prompt: str | None = None,
+    ) -> AudioUnderstanding:
         self.calls.append(clip)
         return self.output
 
@@ -513,7 +519,7 @@ async def test_au_error_calls_notify_turn_error():
 
     class ErrorAU:
         name = "error-au"
-        async def understand(self, clip, *, budget_ms=8000):
+        async def understand(self, clip, *, budget_ms=8000, effective_prompt: str | None = None):
             raise BackendError("TEST_ERR", "forced failure")
 
     engines: dict[str, FakeWakeEngine] = {}

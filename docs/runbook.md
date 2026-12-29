@@ -23,6 +23,7 @@ If you already have a Voice PE working with the legacy local
 2. Start Otto Voice with these env vars set:
    - `OTTO_ESPHOME_HOST`
    - `OTTO_ESPHOME_PORT` (usually `6053`)
+   - `OTTO_ESPHOME_MDNS_TIMEOUT_S` (default `3`; `.local` names use mDNS only before normal-DNS fallback)
    - `OTTO_ESPHOME_UDP_PORT` (default `0` = random ephemeral; set a fixed port such as `6055`, outside the OS ephemeral range, when the device sits behind a firewall rule)
    - `OTTO_ESPHOME_PASSWORD` (if any)
    - `OTTO_ESPHOME_NOISE_PSK`
@@ -71,6 +72,83 @@ tail -f logs/otto-voice.jsonl  # if persistent file logging is enabled
 Logs never include raw audio bytes. Set `OTTO_DEBUG=1` and
 `OTTO_LOG_LEVEL=DEBUG` only for diagnostics; never leave on in
 production.
+
+## Optional home routing
+
+Otto can route pure home-control voice turns (lights, climate, locks, doors,
+appliances, sensors, scenes) to a dedicated OpenAI-compatible "home agent"
+endpoint, leaving everything else on the normal main gateway path.
+
+Enable it in the Control Web Console or by setting `home_routing.enabled:
+true` in `config/runtime.json`, then provide the credentials via the
+environment:
+
+```bash
+OTTO_HOME_AGENT_KEY=your-key-here
+```
+
+The `home_routing.base_url` setting in `runtime.json` points at the agent root;
+the connector calls `{base_url}/v1/chat/completions` and
+`{base_url}/api/sessions`. For example:
+
+```json
+{
+  "home_routing": {
+    "enabled": true,
+    "base_url": "https://home-agent.example.lan/profile-name",
+    "model": "hermes-agent",
+    "timeout_ms": 15000,
+    "session_prefix": "voice-home-",
+    "session_idle_s": 7000,
+    "history_turns": 4,
+    "followup_window_s": 600
+  }
+}
+```
+
+If `home_routing.enabled` is true but `base_url` or `OTTO_HOME_AGENT_KEY` is
+missing, Otto logs a single warning and behaves as if home routing were off.
+
+### Prompt assembly and preview
+
+The AU prompt sent to Gemini is `audio_understanding.gemini.prompt` with the
+literal `{history}` token replaced by the recent voice-turn list. If the
+prompt does not contain `{history}`, it is sent unchanged. JSON braces
+elsewhere are left untouched.
+
+`home_routing.enabled` only controls whether the `route` field returned by
+Gemini is used; the `{history}` placeholder is always filled so the operator
+prompt can also drive follow-up routing context even when home routing is off.
+
+Open `GET /api/effective_prompt_preview` in the Control Web Console (or query
+it directly) to see the exact assembled prompt that Gemini would receive right
+now. The response is:
+
+```json
+{"effective_prompt": "..."}
+```
+
+The assembled prompt is logged at `DEBUG` level only.
+
+### What the log line means
+
+Every turn emits a line like:
+
+```
+route decision: au=home final=home reason=home au_ms=1234.0 home_ms=456.0 main_ms=0.0
+```
+
+Fields:
+
+* `au` — route returned by audio understanding (`home` or `main`).
+* `final` — route actually used after fallback (`home` or `main`).
+* `reason` — `home` when the home-agent path produced a non-pass reply; `pass`
+  when the home agent returned the pass token; `error`/`timeout` when the home
+  call failed and Otto fell back to the main gateway; `disabled` when home
+  routing is off.
+* `au_ms`, `home_ms`, `main_ms` — elapsed milliseconds in each leg.
+
+The bearer key is never logged.
 
 ## Restart vs reload
 
@@ -125,9 +203,15 @@ Published versions are immutable and are never overwritten.
 ### What the script does
 
 1. Runs unit tests (`cd server && uv run --python $RELEASE_PYTHON pytest -q -p no:cacheprovider --no-cov tests/unit`) unless `--no-tests` is given.
-2. Exports the tracked `server/` tree from the exact `HEAD` commit with `git archive`, rewrites `version = ...` in `server/pyproject.toml` to the release version, and builds a wheel with `uv build --wheel` (falling back to `python -m build --wheel` if `uv` is not on `PATH`).
-3. Creates an annotated tag `vX.Y.Z` locally, publishes the wheel if requested,
-   then pushes the tag to the remote unless `--no-push` is given.
+2. Exports the tracked `server/` tree and integration `manifest.json` from the
+   exact `HEAD` commit with `git archive`, sets both versions to the release
+   version, and builds a wheel with `uv build --wheel` (falling back to
+   `python -m build --wheel` if `uv` is not on `PATH`).
+3. Applies the same server and integration version bumps, creating a
+   `chore: release vX.Y.Z` commit if either file changed, and creates an
+   annotated tag `vX.Y.Z` on the resulting `HEAD`. It publishes the wheel if
+   requested and, unless `--no-push` is given, pushes the release branch and
+   tag to the remote.
 4. If `--publish-dir` is set, copies the wheel into `<publish-dir>/otto-voice/`:
    files are written via a temporary file and an atomic `mv`, with files set
    to `644` and the directory to `755`;
@@ -138,13 +222,13 @@ The resulting directory is a plain static file tree that works with any web
 server or `pip --find-links`.
 
 If publishing fails after the local tag has been created, the script deletes
-the local tag and aborts. If the tag push fails after the package has been
-published, the script exits non-zero and prints the exact `git push` command
-that must be run manually to publish the tag.
+the local tag and aborts. If the release push fails after the package has been
+published, the script exits non-zero and prints the exact `git push` commands
+that must be run manually to publish the release branch and tag.
 
 Use `--dry-run` to run the preconditions, the versioned build, and print what
-would be tagged and published, without creating a tag, writing to the publish
-directory, or pushing.
+would be tagged and published, without changing tracked files, creating a
+commit or tag, writing to the publish directory, or pushing.
 
 ### Serving the publish directory
 
@@ -158,7 +242,7 @@ python -m http.server 8000
 Clients can then install or fetch from it:
 
 ```bash
-pip install otto-voice==0.2.0 \
+pip install otto-voice==0.1.0 \
   --find-links https://packages.example.lan/otto-voice \
   --no-index
 ```

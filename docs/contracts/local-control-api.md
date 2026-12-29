@@ -16,6 +16,29 @@ Used by Docker healthcheck.
 ### `GET /state`
 Returns the runtime snapshot (see `docs/state-machine.md` §Snapshot).
 
+### `GET /config`
+Returns the current effective config as a top-level JSON object (the
+`RuntimeConfig.model_dump()` shape). Every leaf named `api_key`,
+`gateway_token`, `password`, or `noise_psk` is replaced by `null`.
+A sibling top-level `secrets_set` object maps each secret leaf's dotted
+path to `true` when its original value was non-empty and `false` otherwise:
+```json
+{
+  "gateway": { "gateway_token": null, "session_key": "..." },
+  "audio_understanding": { "gemini": { "api_key": null } },
+  "esphome": { "password": null, "noise_psk": null },
+  "secrets_set": {
+    "gateway.gateway_token": true,
+    "audio_understanding.gemini.api_key": false,
+    "esphome.password": false,
+    "esphome.noise_psk": false
+  }
+}
+```
+The response contains the full config, not only the fields shown above.
+Secret values are never returned. If no config exists, the endpoint returns
+`404 {"error":{"code":"NO_CONFIG","detail":"no persisted config"}}`.
+
 ### `POST /bootstrap`
 Body: full effective configuration.
 ```json
@@ -90,6 +113,15 @@ all other values replace — see CORE-R74). Example:
 `{"tts": {"backend": "piper"}}` switches the TTS backend while
 preserving everything else. Same response shape as `/bootstrap`.
 
+#### Accepted-change logging
+Each accepted `POST /bootstrap` and `POST /reload` emits exactly one INFO
+line containing only the dotted leaf paths whose values changed, for
+example `config reload from <peer>: changed=['gateway.timeout_ms']`.
+The web console's `POST /api/config` emits the equivalent line. Added and
+removed objects are reported by their leaf paths; an accepted request that
+changes nothing reports `changed=[]`. Config values and secret values are
+never included in these messages.
+
 ### `POST /control/mute`
 Body `{"muted": true|false}` → `200 {"muted": ...}`.
 
@@ -157,6 +189,7 @@ The state snapshot pushed via `state` events also carries
 |------|---------|
 | 200  | OK |
 | 400  | Validation error (bad payload). |
+| 404  | `GET /config` found no persisted config (`NO_CONFIG`). |
 | 409  | Server is `UNCONFIGURED` and request requires configured state. |
 | 503  | Reserved. Not emitted in v1: `ERROR` is transient (the orchestrator immediately routes back to `IDLE`), so controls stay available. |
 

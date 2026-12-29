@@ -91,7 +91,7 @@ class _AU:
         self.output = output
         self.calls: list[AudioClip] = []
 
-    async def understand(self, clip, *, budget_ms=8000):
+    async def understand(self, clip, *, budget_ms=8000, effective_prompt: str | None = None):
         self.calls.append(clip)
         if isinstance(self.output, Exception):
             raise self.output

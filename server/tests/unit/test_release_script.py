@@ -7,6 +7,7 @@ publish anything from the real repository.
 
 from __future__ import annotations
 
+import json
 import os
 import stat
 import subprocess
@@ -135,6 +136,16 @@ def _make_repo(tmp_path: Path, env: dict[str, str]) -> Path:
         'include = ["otto_voice*"]\n'
     )
 
+    integration = repo / "custom_components" / "otto_voice"
+    integration.mkdir(parents=True)
+    (integration / "manifest.json").write_text(
+        '{\n'
+        '  "domain": "otto_voice",\n'
+        '  "name": "Otto Voice",\n'
+        '  "version": "0.1.0"\n'
+        '}\n'
+    )
+
     subprocess.run(["git", "-C", str(repo), "add", "."], check=True, env=env)
     subprocess.run(
         ["git", "-C", str(repo), "commit", "-m", "initial"],
@@ -191,6 +202,61 @@ def env_and_repo(tmp_path: Path) -> tuple[dict[str, str], Path]:
     return env, repo
 
 
+def test_release_commit_syncs_server_and_integration_versions(
+    env_and_repo: tuple[dict[str, str], Path],
+) -> None:
+    env, repo = env_and_repo
+
+    result = _run(repo, env, "1.2.3", "--no-tests", "--no-push")
+
+    assert result.returncode == 0
+    tagged_manifest = json.loads(
+        subprocess.check_output(
+            [
+                "git",
+                "-C",
+                str(repo),
+                "show",
+                "v1.2.3:custom_components/otto_voice/manifest.json",
+            ],
+            text=True,
+        )
+    )
+    tagged_pyproject = subprocess.check_output(
+        ["git", "-C", str(repo), "show", "v1.2.3:server/pyproject.toml"],
+        text=True,
+    )
+    assert tagged_manifest["version"] == "1.2.3"
+    assert 'version = "1.2.3"' in tagged_pyproject
+    assert json.loads(
+        (repo / "custom_components" / "otto_voice" / "manifest.json").read_text()
+    )["version"] == "1.2.3"
+    assert 'version = "1.2.3"' in (repo / "server" / "pyproject.toml").read_text()
+    subject = subprocess.check_output(
+        ["git", "-C", str(repo), "log", "-1", "--format=%s"], text=True
+    ).strip()
+    assert subject == "chore: release v1.2.3"
+
+
+def test_already_synchronized_release_does_not_create_empty_commit(
+    env_and_repo: tuple[dict[str, str], Path],
+) -> None:
+    env, repo = env_and_repo
+    before = subprocess.check_output(
+        ["git", "-C", str(repo), "rev-parse", "HEAD"], text=True
+    ).strip()
+
+    result = _run(repo, env, "0.1.0", "--no-tests", "--no-push")
+
+    assert result.returncode == 0
+    assert "no version commit needed" in result.stdout
+    assert _tag_exists(repo, "v0.1.0")
+    after = subprocess.check_output(
+        ["git", "-C", str(repo), "rev-parse", "HEAD"], text=True
+    ).strip()
+    assert after == before
+
+
 def test_version_must_be_semver(env_and_repo: tuple[dict[str, str], Path]) -> None:
     env, repo = env_and_repo
     result = _run(repo, env, "v1.0.0", check=False)
@@ -243,9 +309,11 @@ def test_published_wheel_is_immutable(env_and_repo: tuple[dict[str, str], Path])
     assert (publish_dir / "otto-voice" / "otto_voice-1.2.3-py3-none-any.whl").exists()
     assert _tag_exists(repo, "v1.2.3")
 
-    # Try to publish the same version again. The immutable publish directory
-    # must reject it before expensive work. Delete the remote tag first
-    # because --no-push left it on the remote while keeping it locally.
+    # Sync the release commit, then remove the tag so the second run reaches
+    # the immutable-publish check rather than the tag or remote-head checks.
+    subprocess.run(
+        ["git", "-C", str(repo), "push", "origin", "main"], check=True, env=env
+    )
     subprocess.run(
         ["git", "-C", str(repo), "push", "origin", ":refs/tags/v1.2.3"],
         check=True,
@@ -287,8 +355,11 @@ def test_dry_run_rejects_existing_published_wheel(
     assert _tag_exists(repo, "v1.2.3")
 
     # Re-running a dry-run for the same version must fail because the wheel
-    # already exists in the publish directory. Remove the tags first so the
-    # precondition does not trip before the immutable-publish check.
+    # already exists in the publish directory. Sync the release commit and
+    # remove the tag first so the earlier preconditions do not trip.
+    subprocess.run(
+        ["git", "-C", str(repo), "push", "origin", "main"], check=True, env=env
+    )
     subprocess.run(["git", "-C", str(repo), "tag", "-d", "v1.2.3"], check=True, env=env)
     subprocess.run(
         ["git", "-C", str(repo), "push", "origin", ":refs/tags/v1.2.3"],
@@ -362,7 +433,10 @@ def test_real_publish_creates_static_tree(env_and_repo: tuple[dict[str, str], Pa
     assert stat.S_IMODE(wheel.stat().st_mode) == 0o644
     assert stat.S_IMODE((publish_dir / "otto-voice").stat().st_mode) == 0o755
 
-    assert "https://packages.example.lan/otto-voice/otto_voice-1.2.3-py3-none-any.whl" in result.stdout
+    assert (
+        "https://packages.example.lan/otto-voice/otto_voice-1.2.3-py3-none-any.whl"
+        in result.stdout
+    )
 
 
 def test_no_push_with_publish_dir_keeps_local_tag(
@@ -405,6 +479,13 @@ def test_successful_run_leaves_tag_locally_and_on_remote(
     # The bare remote directory is inside tmp_path; check it received the tag.
     remote = tmp_path / "remote.git"
     assert _remote_tag_exists(remote, "v1.2.3")
+    local_head = subprocess.check_output(
+        ["git", "-C", str(repo), "rev-parse", "HEAD"], text=True
+    ).strip()
+    remote_head = subprocess.check_output(
+        ["git", "-C", str(remote), "rev-parse", "main"], text=True
+    ).strip()
+    assert remote_head == local_head
     assert (publish_dir / "otto-voice" / "otto_voice-1.2.3-py3-none-any.whl").exists()
 
 

@@ -77,8 +77,9 @@ What the diagram shows (numbers trace one voice turn end to end):
   conversation mode (dashed loop — a `[VOICE_CONTINUE]` marker in
   the agent reply re-opens the microphone without a new wake word).
 - **Home Assistant** — control plane only. The `otto_voice` custom
-  integration owns the config flow + secrets, exposes the entities
-  required by the spec, and mirrors live state via the WS coordinator.
+  integration provides the config flow, settings editor and credential
+  storage, exposes the entities required by the spec, and mirrors live
+  state via the WS coordinator.
 - **Control Web Console** (`webadmin`, port 8768) — a second control
   plane for an operator browser: it shows recent log output from every
   subsystem (audio processing, ingest, orchestration, audio
@@ -98,9 +99,10 @@ The same diagram is maintained as ASCII art in
 `docs/architecture.md §1`; the PNG is generated from
 `docs/images/architecture_diagram.py`.
 
-Configuration, secrets and runtime controls are owned by the
+Configuration, secrets and runtime controls are edited through the
 **Otto Voice** Home Assistant custom integration
-(`custom_components/otto_voice/`).
+(`custom_components/otto_voice/`); the server's persisted `runtime.json`
+remains the single source of truth for effective runtime settings.
 
 Important implementation note:
 
@@ -115,6 +117,63 @@ Important implementation note:
   mode, ignores device-side wake-triggered starts, runs wake detection
   on the server, caps post-wake capture at 10 seconds by default, and
   explicitly resets Voice PE LED phases when a turn returns to idle.
+
+## Home Assistant integration
+
+The Otto Voice server and the Home Assistant integration must run the same
+release version.
+
+### Install with HACS
+
+1. In HACS, open **Custom repositories** and add
+   `https://github.com/cgart/Otto-Voice` with the type **Integration**.
+2. Install **Otto Voice**, then restart Home Assistant.
+3. Open **Settings > Devices & services > Add integration** and select
+   **Otto Voice**.
+
+### Manual install
+
+Copy `custom_components/otto_voice` into `/config/custom_components/`, restart
+Home Assistant, then add **Otto Voice** under **Settings > Devices & services**.
+
+## Home Assistant settings editor
+
+The integration is an editor of the server config, not a second copy.
+On first install, an unconfigured server (or a `GET /config` 404) receives
+the full `POST /bootstrap` payload. On every later HA start or entry reload,
+HA checks `GET /state` and sends only non-empty HA-owned credentials via a
+partial `POST /reload`; if there are none, it skips the POST. It does not
+reset the server's models, timeouts, prompts, home routing, session key or
+other runtime fields from stale entry data. Pushed paths are logged at INFO
+without values.
+
+The options menu separates **Connection** from **Conversation**, **Audio
+understanding**, **Home routing**, **Playback**, and **Wake word**. Connection
+keeps credentials and connection defaults in `entry.data`; saving reloads the
+entry and also merges the submitted non-secret connection values. Every other
+section reads live values from `GET /config` and submits only its own partial
+`POST /reload` payload. Those section values are not written to `entry.data`
+and do not reload the entry.
+
+Connection also edits the Otto Voice server URL (validated with
+`GET /healthz` before saving) and the optional ESPHome satellite host,
+port, password, Noise PSK and satellite ID. Initial setup leaves the
+server's environment/default bridge settings untouched when the host is
+empty. Options pre-fill host, port and satellite ID from `GET /config`;
+only non-empty ESPHome secrets join the HA-owned startup credential
+merge, and empty secret fields are omitted on save so existing server
+secrets survive.
+
+For `.local` satellite names, the bridge resolves via mDNS only and passes
+literal addresses to aioesphomeapi, preventing a stale system-DNS answer
+from being dialled. The configurable `esphome.mdns_timeout_s` (default 3
+seconds, env override `OTTO_ESPHOME_MDNS_TIMEOUT_S`) bounds the mDNS wait;
+an empty result logs a WARNING and falls back to normal DNS. Every
+reconnect resolves again, and successful connections log the actual
+address and whether it came from `mdns`, `dns`, or `literal`. See
+[`docs/contracts/ha-integration.md`](docs/contracts/ha-integration.md) and
+[`docs/contracts/local-control-api.md`](docs/contracts/local-control-api.md)
+for the wire contract, secret redaction and accepted-change logging.
 
 ## Quick links
 

@@ -11,7 +11,9 @@ _LOGGER = logging.getLogger(__name__)
 
 
 class OttoVoiceApiError(Exception):
-    pass
+    def __init__(self, message: str, *, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 class OttoVoiceClient:
@@ -35,18 +37,34 @@ class OttoVoiceClient:
             r.raise_for_status()
             return await r.json()
 
+    async def get_config(self) -> dict[str, Any]:
+        async with self._session.get(f"{self._base}/config", timeout=5) as r:
+            data = await r.json()
+            if r.status >= 400:
+                raise OttoVoiceApiError(
+                    data.get("error", {}).get("detail", "config read failed"),
+                    status=r.status,
+                )
+            return data
+
     async def bootstrap(self, payload: dict[str, Any]) -> dict[str, Any]:
         async with self._session.post(f"{self._base}/bootstrap", json=payload, timeout=15) as r:
             data = await r.json()
             if r.status >= 400:
-                raise OttoVoiceApiError(data.get("error", {}).get("detail", "bootstrap failed"))
+                raise OttoVoiceApiError(
+                    data.get("error", {}).get("detail", "bootstrap failed"),
+                    status=r.status,
+                )
             return data
 
     async def reload(self, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         async with self._session.post(f"{self._base}/reload", json=payload or {}, timeout=15) as r:
             data = await r.json()
             if r.status >= 400:
-                raise OttoVoiceApiError(data.get("error", {}).get("detail", "reload failed"))
+                raise OttoVoiceApiError(
+                    data.get("error", {}).get("detail", "reload failed"),
+                    status=r.status,
+                )
             return data
 
     async def control(self, name: str, payload: dict[str, Any]) -> dict[str, Any]:
