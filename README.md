@@ -199,6 +199,10 @@ docker-compose.yml
 .env.example
 ```
 
+## Contributing
+
+Read [AGENTS.md](AGENTS.md) for privacy, development, integration, and Git rules.
+
 ## Running tests
 
 Requires **Python 3.11** exactly — `openwakeword`'s `tflite-runtime` dependency

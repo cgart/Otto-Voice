@@ -21,8 +21,8 @@ Spec reference: §20.
 ## Networking
 
 `network_mode: host` is the supported mode for v1 because:
-- Chromecast discovery requires multicast (`224.0.0.251`) which Docker
-  bridge networking does not propagate without extra effort.
+- Chromecast discovery requires mDNS multicast, which Docker bridge
+  networking does not propagate without extra effort.
 - Cast devices need to reach the media server on a LAN-routable address.
 - It avoids one round of NAT for low-latency audio.
 

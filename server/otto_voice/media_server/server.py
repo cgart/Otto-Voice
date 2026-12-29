@@ -30,7 +30,9 @@ class MediaConfig:
 def _detect_lan_address() -> str:
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
-        s.connect(("8.8.8.8", 80))
+        # UDP connect selects a route without sending packets. Use an RFC 5737
+        # documentation address rather than a real public address in source.
+        s.connect(("192.0.2.1", 80))
         return s.getsockname()[0]
     except Exception:
         return "127.0.0.1"

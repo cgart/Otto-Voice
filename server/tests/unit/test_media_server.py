@@ -92,16 +92,15 @@ async def test_gc_loop_keeps_recent_clips(free_tcp_port):
 
 
 def test_advertise_address_explicit_overrides_autodetect(free_tcp_port):
-    cfg = MediaConfig(port=free_tcp_port(), advertise_address="10.0.0.42")
+    cfg = MediaConfig(port=free_tcp_port(), advertise_address="192.0.2.42")
     server = MediaServer(cfg)
-    assert server.advertise_address == "10.0.0.42"
+    assert server.advertise_address == "192.0.2.42"
 
 
 def test_detect_lan_address_returns_string():
-    """Real autodetect: should return some IPv4 address string. The
-    socket.connect() to 8.8.8.8:80 doesn't actually transmit data."""
+    """Autodetect returns an IPv4 string; UDP connect sends no data."""
     addr = _detect_lan_address()
-    # Either a real LAN IP or the 127.0.0.1 fallback.
+    # Either an autodetected address or the 127.0.0.1 fallback.
     socket.inet_aton(addr)
 
 

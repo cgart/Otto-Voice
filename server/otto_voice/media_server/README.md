@@ -134,8 +134,8 @@ normative; "may" is permissive. Companion docs:
   (default 60). The UUID shall be opaque to callers.
 - **MS-R12** `MediaConfig.advertise_address` shall be used verbatim
   if set; otherwise `_detect_lan_address()` shall return the
-  outbound LAN IP via the `connect("8.8.8.8", 80)` UDP-trick,
-  falling back to `127.0.0.1` on any failure. The advertise address
+  outbound LAN IP via the `connect("192.0.2.1", 80)` UDP-trick (which
+  sends no packets), falling back to `127.0.0.1` on any failure. The advertise address
   is what cast devices receive; it must be LAN-routable.
 - **MS-R13** A background GC task shall evict every clip whose
   `monotonic` insertion time is older than `ttl_seconds`. The GC
