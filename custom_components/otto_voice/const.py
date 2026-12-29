@@ -2,16 +2,22 @@
 from __future__ import annotations
 
 DOMAIN = "otto_voice"
+CONFIG_ENTRY_VERSION = 2
+
+# Removed in the Hermes-only config-entry migration.
+OBSOLETE_GATEWAY_ENTRY_KEYS = frozenset({
+    "gateway_provider",
+    "gateway_agent_target",
+    "gateway_message_channel",
+    "gateway_backend_model_override",
+    "gateway_model_override",
+})
 
 # Config keys
 CONF_BASE_URL = "voice_server_base_url"
-CONF_GATEWAY_PROVIDER = "gateway_provider"
 CONF_GATEWAY_BASE_URL = "gateway_base_url"
 CONF_GATEWAY_TOKEN = "gateway_token"
 CONF_GATEWAY_SESSION = "gateway_session_key"
-CONF_GATEWAY_AGENT_TARGET = "gateway_agent_target"
-CONF_GATEWAY_MESSAGE_CHANNEL = "gateway_message_channel"
-CONF_GATEWAY_MODEL_OVERRIDE = "gateway_backend_model_override"
 CONF_AU_BACKEND = "audio_understanding_backend"
 CONF_TTS_BACKEND = "speech_synthesis_backend"
 CONF_GEMINI_KEY = "gemini_api_key"
@@ -28,7 +34,6 @@ CONF_DEFAULT_OUTPUT_DEVICE = "default_output_device"
 CONF_DEFAULT_VOLUME_PROFILE = "default_volume_profile"
 CONF_ROOM_NAME = "room_name"
 
-GATEWAY_PROVIDERS = ["openclaw", "hermes"]
 AU_BACKENDS = ["gemini"]
 TTS_BACKENDS = ["elevenlabs", "gemini", "piper"]
 VOLUME_PROFILES = ["silent", "quiet", "normal", "loud"]

@@ -55,9 +55,8 @@ from otto_voice.orchestration.backends.gateway import (
 | `esphome_bridge.py`                         | Optional. Connects to a Home Assistant Voice PE via `aioesphomeapi`, opens a UDP audio port, mirrors the orchestrator's turn lifecycle back to the device as `voice_assistant` events (so the LED ring shows listening / processing / speaking). Also implements `TurnSignalSink` so it can be wired in as the `signal_sink=` argument to `Orchestrator`. |
 | `backends/audio_understanding/base.py`      | Pydantic `AudioClip` + `AudioUnderstanding` + `Background`. `AudioUnderstandingBackend` Protocol. JSON parser + `BackendError` / `BackendTimeout` / `BackendParseError`. |
 | `backends/audio_understanding/gemini.py`    | `GeminiAudioUnderstandingBackend` — wraps captured PCM into WAV (using `core.wav.pcm16_to_wav`), submits to Gemini, parses JSON response into `AudioUnderstanding`. |
-| `backends/gateway/connector.py`            | `GatewayHttpConnector` — POSTs to `/v1/chat/completions`, dispatching on `gateway.gateway_provider` to the OpenClaw or Hermes request builders. Owns the shared `voice_intercom_instruction()` block, response parsing (`choices[0].message.content`), `[VOICE_CONTINUE]` handling, and the error hierarchy. |
-| `backends/gateway/openclaw.py`             | OpenClaw provider request shape: `x-openclaw-*` headers, `[VOICE_INTERCOM_API]` envelope, OpenClaw-specific notes addendum. See `docs/contracts/gateway-openclaw.md`. |
-| `backends/gateway/hermes.py`               | Hermes provider request shape: `x-hermes-session-key` (memory) header, plain OpenAI-compatible body whose `messages` carry the selected chat's history followed by the voice turn, with the cosmetic `"hermes-agent"` as `model`; `fetch_sessions` + `find_session_id_by_session_key`/`_by_id`/`_by_title` resolve the live session id from `GET /api/sessions`, `session_options` builds the console dropdown (ORCH-R6B), and `fetch_session_messages` + `build_history` read that session's recent transcript as read-only context history (ORCH-R6C). See `docs/contracts/gateway-hermes.md`. |
+| `backends/gateway/connector.py`            | `GatewayHttpConnector` — POSTs to `/v1/chat/completions` using the Hermes request builders, session resolution, read-only context history, and voice memory. Owns the shared `voice_intercom_instruction()` block, response parsing (`choices[0].message.content`), `[VOICE_CONTINUE]` handling, and the error hierarchy. |
+| `backends/gateway/hermes.py`               | Hermes request shape: `x-hermes-session-key` (memory) header, plain OpenAI-compatible body whose `messages` carry the selected chat's history followed by the voice turn, with the cosmetic `"hermes-agent"` as `model`; `fetch_sessions` + `find_session_id_by_session_key`/`_by_id`/`_by_title` resolve the live session id from `GET /api/sessions`, `session_options` builds the console dropdown (ORCH-R6B), and `fetch_session_messages` + `build_history` read that session's recent transcript as read-only context history (ORCH-R6C). See `docs/contracts/gateway-hermes.md`. |
 | `backends/gateway/event_builder.py`        | `build_voice_event(au, room, when) -> VoiceEvent` — formats the captured turn as `[Speaker via voice, tone: …, scene: …]: transcript` for the agent backend. |
 
 ## How it interplays with the rest
@@ -369,61 +368,37 @@ Implements `docs/contracts/audio-understanding-backend.md`.
 ### Gateway connector contract (`backends/gateway/`)
 
 Implements `docs/contracts/gateway-connector.md`. The connector talks
-to one of two upstream gateways selected by
-`gateway.gateway_provider`:
-
-- `"openclaw"` (default) — the documented OpenClaw Gateway
-  OpenAI-compatible HTTP API.
-- `"hermes"` — the Hermes Gateway, also OpenAI-compatible but with a
-  simpler header surface and no in-band envelope.
-
-The connector itself is provider-agnostic; provider-specific request
-shapes live in `gateway/openclaw.py` and `gateway/hermes.py`.
+exclusively to the Hermes Gateway's OpenAI-compatible HTTP API. Hermes
+request construction and session/context helpers live in
+`gateway/hermes.py`; the connector always uses them for every voice
+turn.
 
 - **ORCH-R60** `VoiceEvent` shall be a Pydantic model with `text:
   str` and `metadata: dict[str, Any]`.
 - **ORCH-R61** `GatewayConnector` shall be an async Protocol with
   `submit_voice_event(session_key, voice_event, *, budget_ms=12000)
   -> GatewayReply` returning a structured reply (CONV-R40).
-  The Protocol is provider-agnostic; concrete implementations
-  dispatch on `gateway_provider`.
+  `GatewayHttpConnector` implements this interface for Hermes.
 - **ORCH-R62** `GatewayHttpConnector` shall `POST` to
-  `{base_url}/v1/chat/completions` for *both* providers. Headers
-  and body are provider-specific (ORCH-R63 / ORCH-R67); response
-  parsing and error handling are shared (ORCH-R64 / ORCH-R65).
-- **ORCH-R63** When `gateway_provider == "openclaw"` the request
-  shall include headers:
-   - `Authorization: Bearer <gateway_token>`,
-   - `x-openclaw-session-key: <session_key>` (per-call session
-     routing — the dynamic header),
-   - `x-openclaw-message-channel: <message_channel>` (default
-     `telegram`),
-   - `x-openclaw-model: <override>` only when configured.
-  The body shall follow the OpenAI-compatible shape
-  `{"model": agent_target, "messages": [{"role":"user",
-  "content": "<envelope>"}]}` where `<envelope>` is the literal
-  prefix `[VOICE_INTERCOM_API] ` followed by `voice_event.text`,
-  followed by an `[VOICE_INTERCOM_INSTRUCTION:]` block (ORCH-R6A)
-  and an OpenClaw-specific addendum forbidding the receiving
-  session from invoking local OpenClaw TTS tools (`speak.py`,
-  exec-based TTS) or replying with `NO_REPLY`.
-- **ORCH-R64** Response handling shall be identical for both
-  providers: HTTP `401/403` shall raise `GatewayAuthError`;
-  `404/409` shall raise `GatewaySessionError`; other `>= 400`
-  shall raise `GatewayError("HTTP_<status>", detail)`. The error
+  `{base_url}/v1/chat/completions` using the Hermes request builders.
+  Request headers and body are specified by ORCH-R67 / ORCH-R68;
+  response parsing and error handling are specified by ORCH-R64 /
+  ORCH-R65.
+- **ORCH-R64** Hermes error handling shall map HTTP `401/403` to
+  `GatewayAuthError`; `404/409` to `GatewaySessionError`; other `>= 400`
+  to `GatewayError("HTTP_<status>", detail)`. The error
   body shall never be discarded: every error's `detail` is
   `http <status>` plus the upstream `error.code` / `error.message`
   (or a body excerpt), and it shall be logged at WARNING. Secrets
   (the bearer token) shall never be logged. A
   timeout (asyncio or aiohttp) shall raise `GatewayTimeout`.
   Transport errors shall raise `GatewayError("TRANSPORT", ...)`.
-- **ORCH-R65** On HTTP 200, regardless of provider, the connector
-  shall extract `payload["choices"][0]["message"]["content"]`,
-  validate it is a string, strip any leading `[[reply_to_…]]`
-  artifact, then run the conversation-marker pipeline (CONV-R10..R13,
-  CONV-R51) and return an `GatewayReply`. Missing/non-string
-  content (including an empty `choices` list) shall raise
-  `GatewayError("BAD_RESPONSE", ...)`.
+- **ORCH-R65** On HTTP 200, the connector shall extract
+  `payload["choices"][0]["message"]["content"]`, validate it is a
+  string, strip any leading `[[reply_to_…]]` artifact, then run the
+  conversation-marker pipeline (CONV-R10..R13, CONV-R51) and return a
+  `GatewayReply`. Missing/non-string content (including an empty
+  `choices` list) shall raise `GatewayError("BAD_RESPONSE", ...)`.
 - **ORCH-R66** `build_voice_event(au, room, when)` shall produce a
   `VoiceEvent` whose:
    - `text` follows the template
@@ -437,54 +412,46 @@ shapes live in `gateway/openclaw.py` and `gateway/hermes.py`.
      transcript, room_id, room_name, captured_at` (ISO-8601). The
      orchestrator does not currently send metadata over the wire,
      but ORCH-R66 locks the in-process shape so a richer connector
-     can use it without touching the builder. Both providers
-     receive the same `voice_event.text`; only the body wrapping
-     differs (ORCH-R63 vs ORCH-R67).
-- **ORCH-R67** When `gateway_provider == "hermes"` the request
-  shall include headers:
+     can use it without touching the builder. Hermes receives
+     `voice_event.text` as the final user message after any optional
+     context history (ORCH-R68).
+- **ORCH-R67** The Hermes request shall include headers:
    - `Authorization: Bearer <gateway_token>`,
    - `x-hermes-session-key: <session_key>` — scopes the agent's
      **memory** (a stable per-channel identifier the deployment binds
      to a memory scope); it does NOT select the live session,
-   - `x-hermes-session-id` shall NOT be sent: Hermes refuses to bind
-     a messaging-owned session from the API server (HTTP 409
-     `permission_denied`); the selected chat is context only
-     (ORCH-R6C),
    - `Content-Type: application/json`.
-  No `x-openclaw-*` header shall be sent. `message_channel` is ignored
-  (the Hermes Gateway does not consume it).
-- **ORCH-R68** When `gateway_provider == "hermes"` the request body
-  shall be `{"model": "hermes-agent", "messages":
+  `x-hermes-session-id` shall NOT be sent: Hermes refuses to bind a
+  messaging-owned session from the API server (HTTP 409
+  `permission_denied`); the selected chat is context only (ORCH-R6C).
+- **ORCH-R68** The Hermes request body shall be
+  `{"model": "hermes-agent", "messages":
   [<history…>, {"role":"user", "content":
   "<voice_event.text>\n\n<instruction>"}]}`
   where `<history…>` is the optional context of ORCH-R6C (absent
-  when there is none) and `<instruction>` is the same `[VOICE_INTERCOM_INSTRUCTION:]`
-  block produced by ORCH-R6A. The `model` field is the literal
+  when there is none) and `<instruction>` is the
+  `[VOICE_INTERCOM_INSTRUCTION:]` block produced by ORCH-R6A. The `model` field is the literal
   cosmetic identifier `"hermes-agent"` — the Hermes API server
-  selects the actual LLM server-side, so `backend_model_override`
-  is not consumed by this provider.
-  Unlike OpenClaw, no `[VOICE_INTERCOM_API]` prefix and no
-  OpenClaw-specific tool-restriction addendum is added; the
-  Hermes deployment may layer additional system-level prompting
-  on top.
-- **ORCH-R69** The connector shall reuse the same `_parse_response`
-  logic for both providers. The `[VOICE_CONTINUE]` marker detection
-  and stripping (CONV-R10..R13, CONV-R51) shall apply uniformly:
-  any provider whose LLM emits the marker triggers conversation
-  mode in the orchestrator.
+  selects the actual LLM server-side. The voice turn contains the
+  plain `voice_event.text`; Hermes deployments may layer additional
+  system-level prompting on top.
+- **ORCH-R69** The connector shall parse every Hermes response with
+  `_parse_response`. The `[VOICE_CONTINUE]` marker detection and
+  stripping (CONV-R10..R13, CONV-R51) shall apply uniformly, so a
+  marker emitted by the agent triggers conversation mode in the
+  orchestrator.
 - **ORCH-R6A** A shared helper `voice_intercom_instruction()` (in
-  `gateway/connector.py`)
-  shall return the provider-agnostic instruction text appended to
-  every outbound request body (both OpenClaw and Hermes). The
-  helper shall, at minimum, instruct the receiving agent to:
+  `gateway/connector.py`) shall return the instruction text appended
+  to every outbound Hermes request body. The helper shall, at minimum,
+  instruct the receiving agent to:
    - return its reply as plain text only;
    - not invoke its own TTS tooling (the voice intercom handles
      playback);
    - emit the literal `[VOICE_CONTINUE]` token anywhere in the
      reply when it wants the microphone re-opened for one more
      turn (conversation mode, CONV-R42).
-  Because both providers share this helper, the `[VOICE_CONTINUE]`
-  protocol works identically regardless of `gateway_provider`.
+  This gives Hermes deployments the same `[VOICE_CONTINUE]` protocol
+  regardless of additional system-level prompting.
 - **ORCH-R6B** Hermes context-session resolution. Before each chat
   completion the Hermes connector shall list sessions by
   `GET {base_url}/api/sessions?source=<hermes_session_source>&limit=50`
@@ -648,11 +615,10 @@ PE device. It is *optional* and activated by `OTTO_ESPHOME_HOST`.
 
 ### Conversation mode
 
-A "conversation mode" is the ability of the LLM (via the gateway
-connector, either provider) to
-request that the microphone re-open immediately after the assistant
-finishes speaking, so the user can continue talking without saying the
-wake word again. The signal is in-band: a literal `[VOICE_CONTINUE]`
+A "conversation mode" is the ability of the LLM (via the Hermes
+gateway connector) to request that the microphone re-open immediately
+after the assistant finishes speaking, so the user can continue talking
+without saying the wake word again. The signal is in-band: a literal `[VOICE_CONTINUE]`
 token in the gateway reply text. Companion docs: `docs/state-machine.md
 §Conversation mode`, `docs/contracts/gateway-connector.md
 §Conversation continuation`.
@@ -736,7 +702,7 @@ token in the gateway reply text. Companion docs: `docs/state-machine.md
   updated in lockstep.
 - **CONV-R42** The outbound `[VOICE_INTERCOM_INSTRUCTION: ...]`
   block (the shared `voice_intercom_instruction()` helper in
-  `gateway/connector.py`, appended by both provider builders per
+  `gateway/connector.py`, appended by the Hermes request builder per
   ORCH-R6A) shall additionally
   instruct the LLM that emitting the literal `[VOICE_CONTINUE]`
   token in its reply will keep the microphone open for one more

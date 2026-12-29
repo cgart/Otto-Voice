@@ -43,16 +43,12 @@ _CONSTRAINTS: tuple[tuple[str, str], ...] = (
 
 # Per-parameter operator metadata, keyed by dotted RuntimeConfig path:
 #   help     — what the setting configures (shown as a "?" tooltip)
-#   provider — "openclaw" / "hermes" when the setting only affects that
-#              gateway provider, else None (used by both → no highlight).
+#   provider — "hermes" for Hermes-specific session controls, else None.
 # Kept here (the console's consumer) rather than in core.config so the
 # operator-facing copy lives next to the UI that renders it.
 PARAM_META: dict[str, dict[str, Any]] = {
-    "gateway.gateway_provider": {"provider": None, "help": (
-        "Which upstream agent gateway to talk to. 'openclaw' uses the OpenClaw "
-        "Gateway; 'hermes' uses the Hermes Gateway (the LLM is chosen server-side).")},
     "gateway.base_url": {"provider": None, "help": (
-        "Base URL of the agent gateway; the connector POSTs to "
+        "Base URL of the Hermes gateway; the connector POSTs to "
         "<base_url>/v1/chat/completions.")},
     "gateway.gateway_token": {"provider": None, "help": (
         "Bearer token authenticating the voice server to the gateway. Secret.")},
@@ -61,15 +57,6 @@ PARAM_META: dict[str, dict[str, Any]] = {
         "agent's memory, and for Hermes its chat_id:thread_id suffix auto-resolves the "
         "live chat session whose history is the context of voice turns (no manual pick "
         "needed). Not a credential — shown normally.")},
-    "gateway.agent_target": {"provider": "openclaw", "help": (
-        "OpenClaw agent/model identifier sent as the request 'model' field "
-        "(e.g. 'openclaw/default'). Hermes ignores this and uses a fixed agent.")},
-    "gateway.message_channel": {"provider": "openclaw", "help": (
-        "Channel-context label sent to OpenClaw as x-openclaw-message-channel "
-        "(e.g. 'telegram'). It does not route sessions, and Hermes ignores it.")},
-    "gateway.backend_model_override": {"provider": "openclaw", "help": (
-        "Optional LLM override sent to OpenClaw as x-openclaw-model. Hermes selects "
-        "the LLM server-side, so it is ignored there.")},
     "gateway.timeout_ms": {"provider": None, "help": (
         "Per-call budget (ms) for the agent reply before the turn is aborted with a "
         "gateway timeout. Raise it if the agent's replies (context recall + LLM "
@@ -313,9 +300,8 @@ def describe_parameters(model_cls: type[BaseModel], *, prefix: str = "") -> list
         if field.default is not PydanticUndefined:
             desc["default"] = field.default
 
-        # Attach operator metadata (help text + provider scope) when this
-        # path is registered; non-None values only, so "used by both"
-        # (provider=None) leaves no provider key on the descriptor.
+        # Attach operator metadata when this path is registered; None
+        # values are omitted from the descriptor.
         for key, value in PARAM_META.get(path, {}).items():
             if value is not None:
                 desc[key] = value

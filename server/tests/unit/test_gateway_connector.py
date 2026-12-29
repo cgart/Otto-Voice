@@ -25,16 +25,18 @@ async def server(aiohttp_unused_port):
         state["requests"].append(
             {
                 "auth": request.headers.get("Authorization"),
-                "session_key": request.headers.get("x-openclaw-session-key"),
-                "message_channel": request.headers.get("x-openclaw-message-channel"),
-                "model_override": request.headers.get("x-openclaw-model"),
+                "session_key": request.headers.get("x-hermes-session-key"),
                 "json": body,
             }
         )
         return web.json_response(state["body"], status=state["status"])
 
+    async def sessions_handler(request: web.Request) -> web.Response:
+        return web.json_response({"sessions": []})
+
     app = web.Application()
     app.router.add_post("/v1/chat/completions", handler)
+    app.router.add_get("/api/sessions", sessions_handler)
     runner = web.AppRunner(app)
     await runner.setup()
     port = aiohttp_unused_port()
@@ -63,22 +65,15 @@ def aiohttp_unused_port():
 @pytest.mark.asyncio
 async def test_submit_returns_reply(server):
     port, state = server
-    conn = GatewayHttpConnector(
-        f"http://127.0.0.1:{port}",
-        "tok123",
-        agent_target="openclaw/default",
-        message_channel="telegram",
-        backend_model_override="anthropic/claude-sonnet-4-6",
-    )
+    conn = GatewayHttpConnector(f"http://127.0.0.1:{port}", "tok123")
     reply = await conn.submit_voice_event("S1", VoiceEvent(text="hello"))
     assert reply.text == "hi back"
     assert reply.conversation_continue is False
     assert state["requests"][0]["session_key"] == "S1"
     assert state["requests"][0]["auth"] == "Bearer tok123"
-    assert state["requests"][0]["message_channel"] == "telegram"
-    assert state["requests"][0]["model_override"] == "anthropic/claude-sonnet-4-6"
-    assert state["requests"][0]["json"]["model"] == "openclaw/default"
-    assert "[VOICE_INTERCOM_API] hello" in state["requests"][0]["json"]["messages"][0]["content"]
+    assert state["requests"][0]["json"]["model"] == "hermes-agent"
+    content = state["requests"][0]["json"]["messages"][0]["content"]
+    assert content.startswith("hello\n\n[VOICE_INTERCOM_INSTRUCTION:")
 
 
 @pytest.mark.asyncio

@@ -38,7 +38,6 @@ CONSOLE_HTML = """<!doctype html>
   .pname { display: flex; align-items: center; gap: 6px; }
   .plabel { font-size: 13px; color: #cbd5e1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .prov { flex: 0 0 auto; font-size: 10px; text-transform: uppercase; letter-spacing: .03em; padding: 1px 6px; border-radius: 4px; color: #fff; }
-  .prov.openclaw { background: #7c3aed; }
   .prov.hermes { background: #0891b2; }
   .help { flex: 0 0 auto; cursor: help; width: 16px; height: 16px; line-height: 16px; text-align: center; border-radius: 50%; background: #334155; font-size: 11px; color: #cbd5e1; }
   .pctl { display: flex; align-items: center; gap: 8px; }

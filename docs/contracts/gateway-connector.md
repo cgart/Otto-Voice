@@ -3,31 +3,24 @@
 Spec reference: §3.3, §10.
 
 The voice server forwards each interpreted voice turn to an **agent
-backend** via an HTTP gateway. The gateway is a thin OpenAI-compatible
-HTTP layer in front of the agent — Otto Voice does not run the agent
-itself. Two gateway providers are currently supported, selected at
-runtime by `gateway.gateway_provider`:
+backend** via an HTTP gateway. **Hermes is the only agent gateway.** It is
+a thin OpenAI-compatible HTTP layer in front of the agent — Otto Voice
+does not run the agent itself.
 
-- **`"openclaw"`** — the OpenClaw Gateway (default). Wire format
-  documented in [`gateway-openclaw.md`](gateway-openclaw.md).
-- **`"hermes"`** — the Hermes Gateway. Wire format documented in
-  [`gateway-hermes.md`](gateway-hermes.md).
+Hermes speaks `POST {base_url}/v1/chat/completions` and returns an
+OpenAI-compatible JSON response. Its headers, body shape, session
+resolution, and read-only chat-context behavior are documented in
+[`gateway-hermes.md`](gateway-hermes.md). Everything below describes the
+connector interface and the response, conversation, and error behavior
+shared by the orchestration layer.
 
-Both providers speak `POST {base_url}/v1/chat/completions` and return
-an OpenAI-compatible JSON response. They differ in headers, body
-shape, and the OpenClaw-specific in-band envelope. The connector
-dispatches on `gateway_provider`; everything below is shared between
-providers.
-
-The Python package lives at `otto_voice.orchestration.backends.gateway`,
-with provider-specific request shapes split into separate modules
-(`gateway/openclaw.py`, `gateway/hermes.py`); shared dispatch,
-response parsing, and the `[VOICE_INTERCOM_INSTRUCTION:]` block live
-in `gateway/connector.py`.
+The Python package lives at `otto_voice.orchestration.backends.gateway`.
+`gateway/hermes.py` implements the Hermes request shape and session/context
+helpers; `gateway/connector.py` contains the connector interface, shared
+`[VOICE_INTERCOM_INSTRUCTION:]` block, response parsing, and error mapping.
 
 Throughout this document the term **agent backend** refers to the LLM
-that ultimately consumes the voice turn — independent of which
-provider sits in front of it.
+that ultimately consumes the voice turn behind the Hermes gateway.
 
 ## Interface (Python)
 
@@ -68,14 +61,14 @@ voice-style user turn similar to the current local voice server:
 [Speaker via voice, tone: ..., background: ..., actions: ..., scene: ...]: transcript
 ```
 
-Both providers receive the same `voice_event.text`; only the body
-wrapping differs (see provider-specific docs).
+Hermes places `voice_event.text` in the final user message, after any
+optional read-only context history (see [`gateway-hermes.md`](gateway-hermes.md)).
 
 ## Shared `[VOICE_INTERCOM_INSTRUCTION:]` block
 
-A provider-agnostic instruction block is appended to the body of
-*every* outbound request, regardless of `gateway_provider`. It tells
-the receiving agent how to behave on the voice channel:
+The instruction block is appended to every outbound Hermes chat
+completion. It tells the receiving agent how to behave on the voice
+channel:
 
 - return its reply as plain text only,
 - not invoke its own TTS tooling (the voice intercom handles
@@ -85,15 +78,12 @@ the receiving agent how to behave on the voice channel:
   (conversation mode).
 
 This is implemented as `voice_intercom_instruction()` in
-`gateway/connector.py`. Provider-specific addenda (e.g. the
-OpenClaw-only `[VOICE_INTERCOM_OPENCLAW_NOTES:]` block forbidding
-`speak.py` / exec-based TTS / `NO_REPLY`) are layered on top by the
-provider builders and stay out of this generic doc.
+`gateway/connector.py`. Hermes deployments may add their own system-level
+prompting without changing this block.
 
 ## Response shape
 
-Both providers return a standard OpenAI-compatible response on HTTP
-200:
+Hermes returns a standard OpenAI-compatible response on HTTP 200:
 
 ```json
 {
@@ -136,9 +126,7 @@ The signal is in-band on the reply text:
   any logged text).
 - **About `NO_REPLY`:** this is a *defensive* token, not part of the
   advertised protocol. The shared instruction block never tells the
-  agent to use it, and the OpenClaw-specific notes explicitly forbid
-  it (some OpenClaw sessions historically emitted it to mean "nothing
-  to say"). The orchestrator nevertheless recognizes a literal
+  agent to use it. The orchestrator nevertheless recognizes a literal
   `NO_REPLY` anywhere in the reply — and an empty reply — and
   soft-ends the turn without TTS (`PROCESSING → ERROR(reason=
   "no_reply") → IDLE`, with `notify_turn_finished`, see ORCH-R34).
@@ -146,16 +134,16 @@ The signal is in-band on the reply text:
   connector still strips the marker from the reply (so the user
   never hears it) but always sets `conversation_continue = False`.
 
-The shared `[VOICE_INTERCOM_INSTRUCTION:]` block tells the agent
-this protocol exists, so conversation mode works on either provider
-regardless of deployment-side system prompting.
+The shared `[VOICE_INTERCOM_INSTRUCTION:]` block tells Hermes this
+protocol exists, so conversation mode works regardless of
+deployment-side system prompting.
 
 See `docs/state-machine.md §Conversation mode` for the full state-machine
 contract on the receiving side.
 
 ## Errors
 
-Error mapping is identical for both providers:
+Error mapping for gateway calls:
 
 - `GatewayTimeout` — call exceeded budget (asyncio or aiohttp
   timeout).
@@ -171,10 +159,13 @@ logged.
 - `GatewayError("TRANSPORT", ...)` — `aiohttp.ClientError`.
 - `GatewayError("BAD_RESPONSE", ...)` — malformed 200 payload.
 
+Session-list and chat-context lookup failures are handled separately:
+they degrade the turn to memory-only operation as described in
+[`gateway-hermes.md`](gateway-hermes.md), rather than failing the turn.
+
 ## Testability
 
 - `FakeGatewayConnector` for unit tests; scripted reply per session_key.
 - Contract tests serialize/deserialize against canonical fixture JSONs.
-- Provider-specific wire-format tests in
-  `server/tests/unit/test_requirements_gateway_providers.py` capture
-  headers + body via a real local aiohttp gateway.
+- Hermes wire-format tests capture headers + body via a real local
+  aiohttp gateway, including session resolution and context history.

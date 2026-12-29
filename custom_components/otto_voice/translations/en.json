@@ -11,16 +11,6 @@
           "voice_server_base_url": "Base URL of the Otto Voice server's control API."
         }
       },
-      "settings": {
-        "title": "Otto Voice — agent gateway",
-        "description": "Select the agent gateway that answers voice turns.",
-        "data": {
-          "gateway_provider": "Agent gateway provider"
-        },
-        "data_description": {
-          "gateway_provider": "Which agent gateway answers voice turns: OpenClaw or Hermes."
-        }
-      },
       "details": {
         "title": "Otto Voice — configuration",
         "description": "Backends, secrets and defaults are pushed to the server. Secrets are stored privately in HA and never exposed as entities.",
@@ -35,9 +25,6 @@
           "gateway_base_url": "Gateway base URL",
           "gateway_token": "Gateway token",
           "gateway_session_key": "Gateway session key",
-          "gateway_agent_target": "Agent target",
-          "gateway_message_channel": "Message channel",
-          "gateway_backend_model_override": "Backend model override (optional)",
           "audio_understanding_backend": "Audio understanding backend",
           "speech_synthesis_backend": "Speech synthesis backend",
           "gemini_api_key": "Gemini API key",
@@ -57,10 +44,7 @@
           "esphome_satellite_id": "Logical satellite ID attributed to this device's audio.",
           "gateway_base_url": "Base URL of the agent gateway that answers voice turns.",
           "gateway_token": "Bearer token used to authenticate with the gateway.",
-          "gateway_session_key": "Channel-scoped key that routes voice turns to an agent session.",
-          "gateway_agent_target": "Agent or model identifier sent to OpenClaw.",
-          "gateway_message_channel": "Channel context sent to OpenClaw with each request.",
-          "gateway_backend_model_override": "Optional underlying model override for OpenClaw; leave empty to use the session default.",
+          "gateway_session_key": "Channel-scoped key that routes voice turns to a Hermes session.",
           "audio_understanding_backend": "Multimodal AI that analyzes captured audio.",
           "speech_synthesis_backend": "TTS engine used to speak agent replies.",
           "gemini_api_key": "Used for audio understanding and, if selected, Gemini TTS.",
@@ -90,16 +74,6 @@
           "wakeword": "Wake word"
         }
       },
-      "connection": {
-        "title": "Otto Voice — connection",
-        "description": "Select the agent gateway provider.",
-        "data": {
-          "gateway_provider": "Agent gateway provider"
-        },
-        "data_description": {
-          "gateway_provider": "Which agent gateway answers voice turns: OpenClaw or Hermes."
-        }
-      },
       "details": {
         "title": "Otto Voice — connection and credentials",
         "description": "Save connection details and HA-owned credentials. Saving reloads the entry and merges credentials without replacing other server settings.",
@@ -114,9 +88,6 @@
           "esphome_satellite_id": "ESPHome satellite ID",
           "gateway_base_url": "Gateway base URL",
           "gateway_token": "Gateway token",
-          "gateway_agent_target": "Agent target",
-          "gateway_message_channel": "Message channel",
-          "gateway_backend_model_override": "Backend model override (optional)",
           "audio_understanding_backend": "Audio understanding backend",
           "speech_synthesis_backend": "Speech synthesis backend",
           "gemini_api_key": "Gemini API key",
@@ -136,10 +107,7 @@
           "esphome_noise_psk": "HA-owned encryption key; leave empty to keep the server's current value. Empty values are not pushed.",
           "esphome_satellite_id": "Live server value; logical ID attributed to this satellite's audio.",
           "gateway_base_url": "Base URL of the agent gateway that answers voice turns.",
-          "gateway_token": "Bearer token used to authenticate with the gateway. Empty values are not pushed.",
-          "gateway_agent_target": "Agent or model identifier sent to OpenClaw.",
-          "gateway_message_channel": "Channel context sent to OpenClaw with each request.",
-          "gateway_backend_model_override": "Optional underlying model override for OpenClaw; leave empty to use the session default.",
+          "gateway_token": "Bearer token used to authenticate with Hermes. Empty values are not pushed.",
           "audio_understanding_backend": "Multimodal AI that analyzes captured audio.",
           "speech_synthesis_backend": "TTS engine used to speak agent replies.",
           "gemini_api_key": "Used for audio understanding and, if selected, Gemini TTS. Empty values are not pushed.",

@@ -8,30 +8,58 @@ credentials. We persist the effective config to /config/runtime.json
 from __future__ import annotations
 
 import json
+import logging
 import os
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, ValidationError
 
+log = logging.getLogger(__name__)
+
+_REMOVED_GATEWAY_FIELDS = frozenset({
+    "gateway_provider",
+    "agent_target",
+    "message_channel",
+    "backend_model_override",
+    "model_override",
+})
+
+
+def _migrate_gateway_payload(
+    payload: dict[str, Any],
+) -> tuple[dict[str, Any], bool]:
+    """Drop removed gateway fields and report only their dotted key names."""
+    gateway = payload.get("gateway")
+    if not isinstance(gateway, dict):
+        return payload, False
+    dropped = sorted(
+        f"gateway.{key}" for key in _REMOVED_GATEWAY_FIELDS if key in gateway
+    )
+    if not dropped:
+        return payload, False
+    if gateway.get("gateway_provider") == "openclaw":
+        log.warning("OpenClaw is no longer supported; using the Hermes connector")
+    migrated = dict(payload)
+    migrated["gateway"] = {
+        key: value
+        for key, value in gateway.items()
+        if key not in _REMOVED_GATEWAY_FIELDS
+    }
+    log.info("Dropped obsolete gateway configuration keys: %s", ", ".join(dropped))
+    return migrated, True
+
 
 class GatewayConfig(BaseModel):
-    """Agent-backend gateway configuration.
+    """Hermes agent-gateway configuration.
 
-    Selects which upstream Gateway provider the connector talks to via
-    `gateway_provider`. The OpenClaw-specific fields (``agent_target``,
-    ``message_channel``, ``backend_model_override``) are ignored by
-    the Hermes provider — the Hermes API server selects the actual
-    LLM server-side. See ORCH-R60..R69.
+    The Hermes API server selects the actual LLM server-side. See
+    ORCH-R60..R69.
     """
 
-    gateway_provider: Literal["openclaw", "hermes"] = "openclaw"
     base_url: str
     gateway_token: str
     session_key: str
-    agent_target: str = "openclaw/default"
-    message_channel: str | None = "telegram"
-    backend_model_override: str | None = None
     # Per-call budget for the agent reply. The agent (LLM) leg is the
     # slowest part of a turn — context recall + generation — so this is
     # generous and tunable. A turn is aborted (GatewayTimeout) if the
@@ -41,13 +69,13 @@ class GatewayConfig(BaseModel):
     # agent's *memory*; to answer with the context of a live chat (e.g.
     # the family Telegram group) the connector resolves that session's
     # `id` from `GET /api/sessions` and reads its recent transcript as
-    # read-only history — the reply is spoken, never posted to the chat. The operator picks a session in the console
-    # dropdown, which persists its id and human-readable title here; both
+    # read-only history — the reply is spoken, never posted to the chat.
+    # The operator picks a session in the console dropdown, which persists
+    # its id and human-readable title here; both
     # are filled together (not typed by hand). The connector uses the id
     # when it is still live, else re-resolves by title (Hermes may rotate
-    # the id for a new conversation of the same chat). All three fields are
-    # ignored by the OpenClaw provider; when no session is picked, no
-    # lookup happens (memory-only behaviour).
+    # the id for a new conversation of the same chat). When no session is
+    # picked, no lookup happens (memory-only behaviour).
     hermes_session_id: str | None = None
     hermes_session_title: str | None = None
     hermes_session_source: str = "telegram"
@@ -544,6 +572,9 @@ class ConfigStore:
             return None
         try:
             data = json.loads(self.path.read_text())
+            migrated = False
+            if isinstance(data, dict):
+                data, migrated = _migrate_gateway_payload(data)
             config = RuntimeConfig.model_validate(data)
             # Migration: existing installs that have not customised their
             # AU prompt get the new merged default automatically.
@@ -553,6 +584,8 @@ class ConfigStore:
                 LEGACY_GEMINI_AU_PROMPT_V2,
             ):
                 gemini.prompt = DEFAULT_GEMINI_AU_PROMPT
+                migrated = True
+            if migrated:
                 self.save(config)
             self._config = config
             return self._config
@@ -572,6 +605,7 @@ class ConfigStore:
         self._config = config
 
     def apply(self, payload: dict) -> RuntimeConfig:
+        payload, _ = _migrate_gateway_payload(payload)
         config = RuntimeConfig.model_validate(payload)
         self.save(config)
         return config

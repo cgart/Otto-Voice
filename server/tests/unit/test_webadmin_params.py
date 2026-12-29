@@ -146,13 +146,16 @@ def test_every_parameter_has_help_text():
         assert p.get("help"), p["path"]
 
 
-def test_openclaw_specific_params_are_flagged_others_are_not():
+def test_hermes_session_params_are_flagged_and_shared_params_are_not():
     params = _by_path(describe_parameters(RuntimeConfig))
-    # OpenClaw-only settings carry a provider tag.
-    for path in ("gateway.agent_target", "gateway.message_channel", "gateway.backend_model_override"):
-        assert params[path]["provider"] == "openclaw", path
-    # Settings used by both providers carry no provider key (no highlight).
-    for path in ("gateway.session_key", "gateway.base_url", "gateway.gateway_provider"):
+    for path in (
+        "gateway.hermes_session_id",
+        "gateway.hermes_session_title",
+        "gateway.hermes_session_source",
+        "gateway.hermes_context_messages",
+    ):
+        assert params[path]["provider"] == "hermes", path
+    for path in ("gateway.session_key", "gateway.base_url", "gateway.timeout_ms"):
         assert "provider" not in params[path], path
 
 

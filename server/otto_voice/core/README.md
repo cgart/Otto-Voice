@@ -170,15 +170,12 @@ local-control-api, ha-integration}.md`.
   `audio_understanding.gemini.api_key`,
   `tts.<active>.api_key` (only for cloud backends; Piper is local and
   contributes nothing), `gateway.gateway_token`, `gateway.session_key`.
-  `gateway.backend_model_override` is never required: the Hermes API
-  server selects the actual LLM server-side and treats the body
-  `model` as cosmetic (see ORCH-R68), and OpenClaw uses the override
-  only as an optional header.
-- **CORE-R19** `GatewayConfig.gateway_provider` shall be a
-  `Literal["openclaw", "hermes"]` (default `"openclaw"` for
-  backward compatibility). It selects which upstream Gateway the
-  connector talks to (ORCH-R62..R69). Unknown values shall fail
-  Pydantic validation.
+- **CORE-R19** `ConfigStore.load()` and `ConfigStore.apply()` shall migrate
+  legacy gateway payloads by dropping removed provider fields before
+  validation. Load-time cleanup shall be persisted; full and partial
+  incoming payloads receive the same treatment. Each migrated payload shall
+  emit one INFO entry listing only the dropped dotted key names, and selecting
+  the removed provider shall emit a WARNING. Hermes is always used.
 - **CORE-R15** `ConfigStore.save()` shall persist the JSON
   representation of `RuntimeConfig.model_dump()` to its target path
   with file mode `0600` (owner-only read/write) using a write-then-rename

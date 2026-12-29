@@ -90,10 +90,9 @@ What the diagram shows (numbers trace one voice turn end to end):
   internal media HTTP server, then `pychromecast` tells the
   Chromecast / Google Nest device to play that LAN URL.
 - **Agent & AI services** — the only outbound traffic: Gemini for
-  audio understanding, the **Agent Gateway** (OpenClaw or Hermes,
-  selected by `gateway_provider`) for the actual reply, and the
-  configured TTS backend (ElevenLabs / Gemini TTS; Piper runs
-  locally).
+  audio understanding, the **Hermes agent gateway** for the actual
+  reply, and the configured TTS backend (ElevenLabs / Gemini TTS;
+  Piper runs locally).
 
 The same diagram is maintained as ASCII art in
 `docs/architecture.md §1`; the PNG is generated from
@@ -106,10 +105,11 @@ remains the single source of truth for effective runtime settings.
 
 Important implementation note:
 
-- OpenClaw routing uses the documented Gateway OpenAI-compatible API
-  with explicit session routing headers, and wraps voice turns in the
-  same `[VOICE_INTERCOM_API]` style that already works with the local
-  OpenClaw instance.
+- Hermes routing uses the documented Hermes OpenAI-compatible API.
+  The connector always uses the Hermes request builders, resolves the
+  configured chat session for read-only context, scopes agent memory
+  with the session key, and retains recent voice exchanges across
+  configuration reloads.
 - For migration/testing, the server can also attach to an existing
   ESPHome Voice PE via `OTTO_ESPHOME_*` env vars and reuse the current
   Home Assistant Voice PE audio path as a compatibility bridge.
@@ -147,6 +147,9 @@ reset the server's models, timeouts, prompts, home routing, session key or
 other runtime fields from stale entry data. Pushed paths are logged at INFO
 without values.
 
+Hermes is the fixed agent gateway; initial setup and the Connection
+options flow go directly to the connection details.
+
 The options menu separates **Connection** from **Conversation**, **Audio
 understanding**, **Home routing**, **Playback**, and **Wake word**. Connection
 keeps credentials and connection defaults in `entry.data`; saving reloads the
@@ -157,9 +160,10 @@ and do not reload the entry.
 
 Connection also edits the Otto Voice server URL (validated with
 `GET /healthz` before saving) and the optional ESPHome satellite host,
-port, password, Noise PSK and satellite ID. Initial setup leaves the
-server's environment/default bridge settings untouched when the host is
-empty. Options pre-fill host, port and satellite ID from `GET /config`;
+port, UDP port, mDNS timeout, password, Noise PSK and satellite ID.
+Initial setup leaves the server's environment/default bridge settings
+untouched when the host is empty. Options pre-fill host, port, UDP port,
+mDNS timeout and satellite ID from `GET /config`;
 only non-empty ESPHome secrets join the HA-owned startup credential
 merge, and empty secret fields are omitted on save so existing server
 secrets survive.
@@ -180,8 +184,8 @@ for the wire contract, secret redaction and accepted-change logging.
 - `docs/architecture.md` — system architecture
 - `docs/state-machine.md` — runtime state machine
 - `docs/contracts/*.md` — wire contracts (audio transport, control API,
-  control web console, AU backend, gateway connector [OpenClaw /
-  Hermes], ESPHome bridge, TTS, HA integration)
+  control web console, AU backend, gateway connector and Hermes
+  gateway, ESPHome bridge, TTS, HA integration)
 - `docs/spec-traceability.md` — spec → architecture mapping & self-consistency
 - `docs/deployment.md` — Docker / volumes / ports / networking
 - `docs/extensibility.md` — v2 / v3 forward-compat notes
@@ -203,6 +207,13 @@ docker-compose.yml
 
 Read [AGENTS.md](AGENTS.md) for privacy, development, integration, and Git rules.
 
+## Upgrading to 0.2.0
+
+OpenClaw is removed and Hermes is the only agent gateway. Server and HA
+migrations automatically remove obsolete provider fields from persisted
+configuration, old bootstrap/reload payloads, and config-entry data and
+options; no manual key cleanup is required.
+
 ## Running tests
 
 Requires **Python 3.11** exactly — `openwakeword`'s `tflite-runtime` dependency
@@ -218,7 +229,7 @@ python3.11 -m venv .venv
 ## Status
 
 v1 is in active implementation. The current branch reflects the live
-migration path to an existing Home Assistant Voice PE setup: OpenClaw
-Gateway integration is wired, Gemini AU timeout logging is present, and
+migration path to an existing Home Assistant Voice PE setup: Hermes
+gateway integration is wired, Gemini AU timeout logging is present, and
 the ESPHome bridge now re-arms ambient streaming and closes LED phases
 explicitly after each turn.

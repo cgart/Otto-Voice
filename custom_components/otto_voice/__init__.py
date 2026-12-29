@@ -9,7 +9,12 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .api_client import OttoVoiceApiError, OttoVoiceClient
-from .const import CONF_BASE_URL, DOMAIN
+from .const import (
+    CONF_BASE_URL,
+    CONFIG_ENTRY_VERSION,
+    DOMAIN,
+    OBSOLETE_GATEWAY_ENTRY_KEYS,
+)
 from .coordinator import OttoVoiceCoordinator
 from .payloads import _build_bootstrap_payload as _build_bootstrap_payload
 from .payloads import (
@@ -28,6 +33,29 @@ PLATFORMS: list[Platform] = [
     Platform.BINARY_SENSOR,
     Platform.TEXT,
 ]
+
+
+async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Migrate version-1 entries by removing obsolete gateway fields."""
+    if getattr(entry, "version", 1) >= CONFIG_ENTRY_VERSION:
+        return True
+    data = {
+        key: value
+        for key, value in entry.data.items()
+        if key not in OBSOLETE_GATEWAY_ENTRY_KEYS
+    }
+    options = {
+        key: value
+        for key, value in entry.options.items()
+        if key not in OBSOLETE_GATEWAY_ENTRY_KEYS
+    }
+    hass.config_entries.async_update_entry(
+        entry,
+        data=data,
+        options=options,
+        version=CONFIG_ENTRY_VERSION,
+    )
+    return True
 
 
 async def _async_push_startup_config(client: OttoVoiceClient, data: dict) -> None:

@@ -20,11 +20,7 @@ CONF_ESPHOME_PASSWORD = "esphome_password"
 CONF_ESPHOME_NOISE_PSK = "esphome_noise_psk"
 CONF_ESPHOME_SATELLITE_ID = "esphome_satellite_id"
 CONF_GEMINI_KEY = "gemini_api_key"
-CONF_GATEWAY_AGENT_TARGET = "gateway_agent_target"
 CONF_GATEWAY_BASE_URL = "gateway_base_url"
-CONF_GATEWAY_MESSAGE_CHANNEL = "gateway_message_channel"
-CONF_GATEWAY_MODEL_OVERRIDE = "gateway_backend_model_override"
-CONF_GATEWAY_PROVIDER = "gateway_provider"
 CONF_GATEWAY_SESSION = "gateway_session_key"
 CONF_GATEWAY_TOKEN = "gateway_token"
 CONF_ROOM_NAME = "room_name"
@@ -94,13 +90,9 @@ def _build_bootstrap_payload(data: dict) -> dict:
 
     payload = {
         "gateway": {
-            "gateway_provider": data.get(CONF_GATEWAY_PROVIDER, "openclaw"),
             "base_url": data[CONF_GATEWAY_BASE_URL],
             "gateway_token": data[CONF_GATEWAY_TOKEN],
             "session_key": data[CONF_GATEWAY_SESSION],
-            "agent_target": data.get(CONF_GATEWAY_AGENT_TARGET, "openclaw/default"),
-            "message_channel": data.get(CONF_GATEWAY_MESSAGE_CHANNEL, "telegram"),
-            "backend_model_override": data.get(CONF_GATEWAY_MODEL_OVERRIDE) or None,
         },
         "audio_understanding": au_section,
         "tts": tts_section,
@@ -184,11 +176,7 @@ def connection_reload_payload(data: dict) -> dict:
 
     payload = {
         "gateway": {
-            "gateway_provider": data.get(CONF_GATEWAY_PROVIDER, "openclaw"),
             "base_url": data.get(CONF_GATEWAY_BASE_URL, ""),
-            "agent_target": data.get(CONF_GATEWAY_AGENT_TARGET, "openclaw/default"),
-            "message_channel": data.get(CONF_GATEWAY_MESSAGE_CHANNEL, "telegram"),
-            "backend_model_override": data.get(CONF_GATEWAY_MODEL_OVERRIDE) or None,
         },
         "audio_understanding": {
             "backend": data.get(CONF_AU_BACKEND, "gemini")

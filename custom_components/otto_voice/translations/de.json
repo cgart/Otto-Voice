@@ -11,16 +11,6 @@
           "voice_server_base_url": "Basis-URL der Control-API des Otto-Voice-Servers."
         }
       },
-      "settings": {
-        "title": "Otto Voice — Agent-Gateway",
-        "description": "Agent-Gateway auswählen, das Sprachanfragen beantwortet.",
-        "data": {
-          "gateway_provider": "Agent-Gateway-Anbieter"
-        },
-        "data_description": {
-          "gateway_provider": "Welches Agent-Gateway Sprachanfragen beantwortet: OpenClaw oder Hermes."
-        }
-      },
       "details": {
         "title": "Otto Voice — Konfiguration",
         "description": "Backends, Zugangsdaten und Standardwerte werden an den Server übertragen. Zugangsdaten werden privat in HA gespeichert und nie als Entitäten offengelegt.",
@@ -35,9 +25,6 @@
           "gateway_base_url": "Gateway-Basis-URL",
           "gateway_token": "Gateway-Token",
           "gateway_session_key": "Gateway-Sitzungsschlüssel",
-          "gateway_agent_target": "Agent-Ziel",
-          "gateway_message_channel": "Nachrichtenkanal",
-          "gateway_backend_model_override": "Backend-Modell-Override (optional)",
           "audio_understanding_backend": "Audioverständnis-Backend",
           "speech_synthesis_backend": "Sprachsynthese-Backend",
           "gemini_api_key": "Gemini-API-Schlüssel",
@@ -57,10 +44,7 @@
           "esphome_satellite_id": "Logische Satelliten-ID für die Audiodaten dieses Geräts.",
           "gateway_base_url": "Basis-URL des Agent-Gateways, das Sprachanfragen beantwortet.",
           "gateway_token": "Bearer-Token zur Authentifizierung am Gateway.",
-          "gateway_session_key": "Kanalbezogener Schlüssel, der Sprachanfragen an eine Agent-Sitzung weiterleitet.",
-          "gateway_agent_target": "Agent- oder Modellkennung, die an OpenClaw gesendet wird.",
-          "gateway_message_channel": "Kanalkontext, der bei jeder OpenClaw-Anfrage mitgesendet wird.",
-          "gateway_backend_model_override": "Optionaler Override für das zugrunde liegende OpenClaw-Modell; leer lassen für den Sitzungsstandard.",
+          "gateway_session_key": "Kanalbezogener Schlüssel, der Sprachanfragen an eine Hermes-Sitzung weiterleitet.",
           "audio_understanding_backend": "Multimodale KI zur Analyse aufgenommener Audiodaten.",
           "speech_synthesis_backend": "TTS-Engine für die Ausgabe der Agentenantworten.",
           "gemini_api_key": "Wird für Audioverständnis und bei Auswahl für Gemini-TTS verwendet.",
@@ -90,16 +74,6 @@
           "wakeword": "Weckwort"
         }
       },
-      "connection": {
-        "title": "Otto Voice — Verbindung",
-        "description": "Anbieter des Agent-Gateways auswählen.",
-        "data": {
-          "gateway_provider": "Agent-Gateway-Anbieter"
-        },
-        "data_description": {
-          "gateway_provider": "Welches Agent-Gateway Sprachanfragen beantwortet: OpenClaw oder Hermes."
-        }
-      },
       "details": {
         "title": "Otto Voice — Verbindung und Zugangsdaten",
         "description": "Verbindungsdaten und HA-eigene Zugangsdaten speichern. Beim Speichern wird der Eintrag neu geladen und nur die Zugangsdaten zusammengeführt; andere Serverinstellungen bleiben erhalten.",
@@ -114,9 +88,6 @@
           "esphome_satellite_id": "ESPHome-Satelliten-ID",
           "gateway_base_url": "Gateway-Basis-URL",
           "gateway_token": "Gateway-Token",
-          "gateway_agent_target": "Agent-Ziel",
-          "gateway_message_channel": "Nachrichtenkanal",
-          "gateway_backend_model_override": "Backend-Modell-Override (optional)",
           "audio_understanding_backend": "Audioverständnis-Backend",
           "speech_synthesis_backend": "Sprachsynthese-Backend",
           "gemini_api_key": "Gemini-API-Schlüssel",
@@ -136,10 +107,7 @@
           "esphome_noise_psk": "HA-eigener Verschlüsselungsschlüssel; leer lassen, um den aktuellen Wert des Servers zu behalten. Leere Werte werden nicht übertragen.",
           "esphome_satellite_id": "Live-Wert vom Server; logische ID für die Audiodaten dieses Satelliten.",
           "gateway_base_url": "Basis-URL des Agent-Gateways, das Sprachanfragen beantwortet.",
-          "gateway_token": "Bearer-Token zur Authentifizierung am Gateway. Leere Werte werden nicht übertragen.",
-          "gateway_agent_target": "Agent- oder Modellkennung, die an OpenClaw gesendet wird.",
-          "gateway_message_channel": "Kanalkontext, der bei jeder OpenClaw-Anfrage mitgesendet wird.",
-          "gateway_backend_model_override": "Optionaler Override für das zugrunde liegende OpenClaw-Modell; leer lassen für den Sitzungsstandard.",
+          "gateway_token": "Bearer-Token zur Authentifizierung bei Hermes. Leere Werte werden nicht übertragen.",
           "audio_understanding_backend": "Multimodale KI zur Analyse aufgenommener Audiodaten.",
           "speech_synthesis_backend": "TTS-Engine für die Ausgabe der Agentenantworten.",
           "gemini_api_key": "Wird für Audioverständnis und bei Auswahl für Gemini-TTS verwendet. Leere Werte werden nicht übertragen.",

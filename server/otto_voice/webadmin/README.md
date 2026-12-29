@@ -129,15 +129,14 @@ Companion document: `docs/contracts/control-web-console.md`.
 - **WEB-R34** `describe_parameters` shall attach operator metadata from
   `PARAM_META` to each descriptor whose path is registered: a `help`
   string describing what the setting configures, a `provider`
-  (`"openclaw"` / `"hermes"`) **only** when the setting affects a single
-  gateway provider, and optionally a `widget` (custom control id) or
-  `hidden` flag. Settings used by both providers shall carry no
-  `provider` key. The console renders `help` as a hover `?` tooltip,
-  `provider` as a per-setting highlight, skips `hidden` descriptors, and
-  renders the matching custom control for a `widget`. The Hermes session
-  picker uses `widget: "hermes_session"` on `gateway.hermes_session_id`
-  (and `hidden: true` on `gateway.hermes_session_title`, set together by
-  the picker).
+  (`"hermes"`) only for Hermes-specific session controls, and optionally
+  a `widget` (custom control id) or `hidden` flag. Other settings shall
+  carry no `provider` key. The console renders `help` as a hover `?`
+  tooltip, `provider` as a per-setting highlight, skips `hidden`
+  descriptors, and renders the matching custom control for a `widget`.
+  The Hermes session picker uses `widget: "hermes_session"` on
+  `gateway.hermes_session_id` (and `hidden: true` on
+  `gateway.hermes_session_title`, set together by the picker).
 
 ### HTTP server (`server.py`)
 
@@ -149,10 +148,10 @@ Companion document: `docs/contracts/control-web-console.md`.
   `POST /api/control/*`, `GET /api/ws`, and `GET /api/mic`. `stop()`
   before `start()` shall be a no-op.
 - **WEB-R53** `GET /api/hermes/sessions` shall back the console session
-  picker (ORCH-R6B). It shall return `409` when unconfigured, `400
-  NOT_HERMES` when the selected provider is not `hermes`, `400
-  UNSUPPORTED` when no fetch handler is wired, `502 HERMES_UNREACHABLE`
-  when the handler reports failure, else `{"sessions": [...], "selected":
+  picker (ORCH-R6B). It shall return `409` when unconfigured,
+  `400 UNSUPPORTED` when no fetch handler is wired,
+  `502 HERMES_UNREACHABLE` when the handler reports failure, else
+  `{"sessions": [...], "selected":
   <hermes_session_id>}`. The gateway call is delegated to the injected
   `on_hermes_sessions` handler (wired by `main`) so this module imports
   no orchestration code (WEB-R1).

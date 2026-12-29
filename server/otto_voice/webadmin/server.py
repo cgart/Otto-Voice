@@ -208,15 +208,13 @@ class WebAdminServer:
         """Live Hermes session list for the console picker (ORCH-R6B).
 
         Returns dropdown options (`id` + human-readable `label`/`title`)
-        plus the currently-`selected` id. Only valid when the Hermes
-        provider is selected. The actual gateway call is delegated to the
-        wired handler so this module stays core-only (WEB-R1).
+        plus the currently-`selected` id. The actual gateway call is
+        delegated to the wired handler so this module stays core-only
+        (WEB-R1).
         """
         cfg = self._config_store.config or self._config_store.load()
         if cfg is None:
             return self._bad("server not yet configured", code="UNCONFIGURED", status=409)
-        if cfg.gateway.gateway_provider != "hermes":
-            return self._bad("hermes provider not selected", code="NOT_HERMES")
         if self._on_hermes_sessions is None:
             return self._bad("session lookup not wired", code="UNSUPPORTED")
         result = await self._on_hermes_sessions()

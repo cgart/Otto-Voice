@@ -35,10 +35,7 @@ from custom_components.otto_voice.const import (
     CONF_ELEVENLABS_KEY,
     CONF_ELEVENLABS_VOICE,
     CONF_GEMINI_KEY,
-    CONF_GATEWAY_AGENT_TARGET,
     CONF_GATEWAY_BASE_URL,
-    CONF_GATEWAY_MESSAGE_CHANNEL,
-    CONF_GATEWAY_MODEL_OVERRIDE,
     CONF_GATEWAY_SESSION,
     CONF_GATEWAY_TOKEN,
     CONF_ROOM_NAME,
@@ -54,12 +51,9 @@ from custom_components.otto_voice.const import (
 def _ha_entry_data(**over) -> dict:
     base = {
         CONF_BASE_URL: "http://otto-voice:8766",
-        CONF_GATEWAY_BASE_URL: "https://openclaw.example",
+        CONF_GATEWAY_BASE_URL: "https://hermes.example",
         CONF_GATEWAY_TOKEN: "tok-secret",
         CONF_GATEWAY_SESSION: "sess-secret",
-        CONF_GATEWAY_AGENT_TARGET: "openclaw/default",
-        CONF_GATEWAY_MESSAGE_CHANNEL: "telegram",
-        CONF_GATEWAY_MODEL_OVERRIDE: "",
         CONF_AU_BACKEND: "gemini",
         CONF_TTS_BACKEND: "elevenlabs",
         CONF_GEMINI_KEY: "gemini-secret",
@@ -81,13 +75,9 @@ def _ha_entry_data(**over) -> dict:
 def test_build_payload_carries_gateway_secrets_into_correct_keys():
     payload = _build_bootstrap_payload(_ha_entry_data())
     assert payload["gateway"] == {
-        "gateway_provider": "openclaw",
-        "base_url": "https://openclaw.example",
+        "base_url": "https://hermes.example",
         "gateway_token": "tok-secret",
         "session_key": "sess-secret",
-        "agent_target": "openclaw/default",
-        "message_channel": "telegram",
-        "backend_model_override": None,
     }
 
 
@@ -117,18 +107,6 @@ def test_build_payload_room_id_lowercased_and_underscored():
     payload = _build_bootstrap_payload(_ha_entry_data(room_name="Living Room"))
     assert payload["room"]["id"] == "living_room"
     assert payload["room"]["name"] == "Living Room"
-
-
-def test_build_payload_model_override_empty_string_becomes_none():
-    payload = _build_bootstrap_payload(_ha_entry_data(gateway_backend_model_override=""))
-    assert payload["gateway"]["backend_model_override"] is None
-
-
-def test_build_payload_model_override_nonempty_kept_verbatim():
-    payload = _build_bootstrap_payload(
-        _ha_entry_data(gateway_backend_model_override="anthropic/claude-sonnet-4-6")
-    )
-    assert payload["gateway"]["backend_model_override"] == "anthropic/claude-sonnet-4-6"
 
 
 # ---------------------------------------------------------------------------
@@ -224,7 +202,7 @@ async def test_persisted_config_is_loaded_back_by_no_body_reload(server):
 
     # Two bootstrap callbacks: one for /bootstrap, one for the disk-loaded reload.
     assert len(calls) == 2
-    # Both produced the same effective openclaw fields (incl. secrets).
+    # Both produced the same effective Hermes gateway fields (incl. secrets).
     assert calls[0].gateway.gateway_token == calls[1].gateway.gateway_token == "tok-secret"
     assert calls[0].gateway.session_key == calls[1].gateway.session_key == "sess-secret"
 
