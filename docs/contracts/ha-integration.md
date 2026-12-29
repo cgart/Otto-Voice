@@ -15,8 +15,8 @@ Spec reference: §15.
 1. User installs `custom_components/otto_voice` and runs *Add
    Integration → Otto Voice*.
 2. The config flow asks for the voice server base URL and checks
-   `GET /healthz`, then asks for the provider, backends, credentials and
-   connection defaults.
+   `GET /healthz`, then asks for the Hermes gateway, other backends,
+   credentials, and connection defaults.
 3. During entry setup HA calls `GET /state`. For a configured server it
    also calls `GET /config` to confirm that a config exists.
 4. If the server reports `configured == false`, or `GET /config` returns
@@ -31,6 +31,13 @@ Spec reference: §15.
    and all other server-side settings are not reset from entry data.
 6. HA logs the pushed dotted paths without values and opens `WS /events`.
    The coordinator mirrors server state into entities.
+
+## Config-entry upgrades
+
+Version-1 config entries are migrated automatically to version 2. The
+migration removes obsolete gateway provider fields from both `entry.data`
+and `entry.options`, preserves every other field (including the ESPHome UDP
+port and mDNS timeout), and requires no manual cleanup.
 
 If the user deletes the integration, HA does not wipe the server config or
 its secrets. Server-side removal is a separate administrative operation.
@@ -91,13 +98,9 @@ its secrets. Server-side removal is a separate administrative operation.
 ## Required config-flow fields (spec §15.5)
 
 - `voice_server_base_url` (string)
-- `gateway_provider` (select: `openclaw` / `hermes`, flow default `hermes`) — selects which agent gateway the connector talks to. The flow always sends the selection explicitly; the server-side `GatewayConfig` default stays `openclaw` for backward compatibility (CORE-R19). Wire-format details: [`gateway-openclaw.md`](gateway-openclaw.md), [`gateway-hermes.md`](gateway-hermes.md).
-- `gateway_base_url` (string)
-- `gateway_token` (password) — Bearer auth for either provider.
-- `gateway_session_key` (password) — sent as `x-openclaw-session-key` (OpenClaw) or `x-hermes-session-key` (Hermes); routes the turn to the named agent session on the gateway.
-- `gateway_agent_target` (string, default `openclaw/default`) — **OpenClaw provider only.** Sent as the OpenAI-compatible body `model` field; OpenClaw routes it to the agent. Ignored by Hermes (which uses `gateway_backend_model_override` for the body `model` instead).
-- `gateway_message_channel` (string, default `telegram`) — **OpenClaw provider only.** Sent as `x-openclaw-message-channel`; pins the synthetic channel context the target session expects. Ignored by Hermes.
-- `gateway_backend_model_override` (string) — **OpenClaw provider only, optional** (sent as `x-openclaw-model` when non-empty; forces a specific underlying LLM without changing the session). Not consumed by Hermes: its API server selects the actual LLM server-side and the connector always sends the cosmetic `"hermes-agent"` as the body `model`.
+- `gateway_base_url` (string) — root of the Hermes API server. Wire-format details: [`gateway-hermes.md`](gateway-hermes.md).
+- `gateway_token` (password) — Bearer auth for Hermes.
+- `gateway_session_key` (password) — sent as `x-hermes-session-key`; scopes the agent's memory and supplies the `chat_id:thread_id` suffix used to resolve read-only chat context.
 - `audio_understanding_backend` (select: `gemini`)
 - `speech_synthesis_backend` (select: `elevenlabs`/`gemini`/`piper`)
 - `gemini_api_key` (password, conditional)
@@ -118,7 +121,7 @@ its secrets. Server-side removal is a separate administrative operation.
 The options flow opens a menu with **Connection**, **Conversation**,
 **Audio understanding**, **Home routing**, **Playback**, and **Wake word**.
 
-- **Connection** retains the provider and details steps and stores its
+- **Connection** retains the Hermes gateway details step and stores its
   values in `entry.data`. It edits the Otto Voice server URL and the
   ESPHome satellite host, port, UDP port, mDNS timeout, password, Noise PSK
   and satellite ID.
@@ -138,7 +141,8 @@ The options flow opens a menu with **Connection**, **Conversation**,
   `cannot_connect` on the form.
 
 The conversation section edits `gateway.session_key`,
-`gateway.timeout_ms`, `gateway.hermes_context_messages`,
+`gateway.timeout_ms` (default 12000 ms), `gateway.hermes_context_messages`
+(default 40; `0` disables chat context; maximum 500),
 `conversation.enabled`, and `conversation.max_consecutive_turns`. Audio
 understanding edits the Gemini model, timeout and multiline prompt. Home
 routing edits all listed routing, session, history, persona and pass-token
@@ -146,8 +150,11 @@ fields. Playback edits clip/cooldown values, profile volumes and automatic
 volume; wake word edits confidence and cooldown. Number, boolean, text and
 multiline selectors mirror the server models' types and bounds.
 
-Both the initial flow and Connection present gateway settings in two steps:
-provider selection first, then a details form that only shows the fields
-relevant to the chosen provider (`gateway_agent_target`,
-`gateway_message_channel` and `gateway_backend_model_override` are
-OpenClaw-only and hidden for Hermes).
+The initial flow presents the Hermes gateway base URL, bearer token,
+and session key in one step. Connection presents the base URL and bearer
+token; the session key remains editable in Conversation. The Control
+Web Console also exposes `gateway.hermes_session_source` (default
+`telegram`) and a session picker that persists `gateway.hermes_session_id`
+and `gateway.hermes_session_title` as fallbacks for automatic context
+resolution. See [`gateway-hermes.md`](gateway-hermes.md) for the resolution
+order and read-only context behavior.

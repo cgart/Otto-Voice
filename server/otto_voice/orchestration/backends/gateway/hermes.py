@@ -1,9 +1,8 @@
 """Hermes provider — request shape for the Hermes Gateway.
 
-Implements ORCH-R67 / ORCH-R68. The Hermes Gateway is also
-OpenAI-compatible but has a simpler header surface and no
-`[VOICE_INTERCOM_API]` envelope: just bearer auth, the memory-scope
-header, and a body whose ``model`` is the cosmetic
+Implements ORCH-R67 / ORCH-R68. The Hermes Gateway uses an
+OpenAI-compatible request with bearer auth, the memory-scope header,
+and a body whose ``model`` is the cosmetic
 ``"hermes-agent"`` identifier (the actual LLM is configured
 server-side on the Hermes deployment).
 
@@ -306,8 +305,7 @@ def build_headers(
     `x-hermes-session-id` is deliberately NOT sent: the selected chat
     session is owned by its messaging surface, and Hermes refuses to bind
     it from the API server (HTTP 409 `permission_denied`). Its context is
-    supplied as body history instead (ORCH-R6C). No `x-openclaw-*`
-    headers are sent; `message_channel` is ignored by the Hermes Gateway.
+    supplied as body history instead (ORCH-R6C).
     """
     return {
         "Authorization": f"Bearer {token}",
@@ -324,15 +322,11 @@ def build_body(
 ) -> dict:
     """Return the Hermes-provider request body (ORCH-R68).
 
-    `model` is always the literal ``"hermes-agent"`` — the Hermes API
-    server selects the actual LLM server-side, so
-    `backend_model_override` is not consumed by this provider.
-    `messages` is the optional context `history` (ORCH-R6C) followed by
-    the voice turn: `voice_event.text` plus the shared
-    `[VOICE_INTERCOM_INSTRUCTION:]` block (ORCH-R6A); no
-    `[VOICE_INTERCOM_API]` prefix and no OpenClaw-specific
-    tool-restriction addendum. The voice turn is always the last
-    message and always ends with `voice_event.text` + instruction.
+    `model` is always the literal ``"hermes-agent"`` because the Hermes
+    API server selects the actual LLM server-side. `messages` is the
+    optional context `history` (ORCH-R6C) followed by the voice turn:
+    `voice_event.text` plus the `[VOICE_INTERCOM_INSTRUCTION:]` block
+    (ORCH-R6A). The voice turn is always the last message.
     """
     turns = merge_roles(history or [])
     # Strict alternation for every upstream LLM: the history starts with a

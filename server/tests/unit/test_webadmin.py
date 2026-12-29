@@ -829,26 +829,14 @@ async def test_hermes_sessions_unconfigured_returns_409(web):
 
 
 @pytest.mark.asyncio
-async def test_hermes_sessions_rejects_non_hermes_provider(web):
-    """@req ORCH-R6B: the picker only applies to the Hermes provider."""
-    server, *_ = web
-    async with aiohttp.ClientSession() as s:
-        await _configure(s, server)  # default provider = openclaw
-        async with s.get(f"{_url(server)}/api/hermes/sessions") as r:
-            assert r.status == 400
-            assert (await r.json())["error"]["code"] == "NOT_HERMES"
-
-
-@pytest.mark.asyncio
 async def test_hermes_sessions_unwired_handler_returns_unsupported(web):
-    """@req ORCH-R6B: hermes provider but no wired fetcher -> UNSUPPORTED."""
+    """@req ORCH-R6B: no wired session fetcher -> UNSUPPORTED."""
     server, *_ = web
     async with aiohttp.ClientSession() as s:
         async with s.post(
             f"{_url(server)}/api/control/reload",
             json=_bootstrap_payload(gateway={
                 "base_url": "http://x", "gateway_token": "T", "session_key": "S",
-                "gateway_provider": "hermes",
             }),
         ) as r:
             assert r.status == 200
@@ -889,7 +877,7 @@ async def test_hermes_sessions_ok_and_unreachable(tmp_path, free_tcp_port):
         async with aiohttp.ClientSession() as s:
             async with s.post(f"{base}/api/control/reload", json=_bootstrap_payload(gateway={
                 "base_url": "http://x", "gateway_token": "T", "session_key": "S",
-                "gateway_provider": "hermes", "hermes_session_id": "A",
+                "hermes_session_id": "A",
             })) as r:
                 assert r.status == 200
             async with s.get(f"{base}/api/hermes/sessions") as r:

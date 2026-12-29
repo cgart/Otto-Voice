@@ -35,7 +35,7 @@ backends — same Protocol, different composition.
 
 Constraints v2 must preserve:
 - HA integration contract unchanged.
-- Gateway connector contract unchanged (provider-agnostic agent backend interface).
+- Gateway connector contract unchanged (Hermes agent backend interface).
 - Output-routing contract unchanged.
 - State machine unchanged.
 

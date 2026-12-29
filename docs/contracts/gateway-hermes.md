@@ -1,18 +1,31 @@
-# Contract: Hermes provider wire format
-
-Provider name: `gateway_provider: "hermes"`.
+# Contract: Hermes gateway wire format
 
 Companion to [`gateway-connector.md`](gateway-connector.md), which
-documents the provider-agnostic interface (Python types, response
-parsing, conversation-continuation, errors). This file documents only
-what is Hermes-specific: the headers and body shape sent on the wire.
-It follows the upstream Hermes Agent API-server documentation
+documents the connector interface (Python types, response parsing,
+conversation continuation, and generic errors). This file documents the
+Hermes-specific headers, body shape, session resolution, and read-only
+chat context sent on the wire. It follows the upstream Hermes Agent
+API-server documentation
 (<https://hermes-agent.nousresearch.com/docs/user-guide/features/api-server>).
+
+## Configuration
+
+| Setting | Meaning |
+|---------|---------|
+| `gateway.base_url` | Root of the Hermes API server (default port 8642). |
+| `gateway.gateway_token` | Bearer token for the deployment's `API_SERVER_KEY`. |
+| `gateway.session_key` | Stable memory scope; its `chat_id:thread_id` suffix also helps resolve read-only chat context. |
+| `gateway.timeout_ms` | Per-call gateway budget, default `12000` ms. |
+| `gateway.hermes_session_id` | Optional console-picked live session id, used as a context-resolution fallback. |
+| `gateway.hermes_session_title` | Title saved with the picked id so context can follow session-id rotation. |
+| `gateway.hermes_session_source` | Session-list source filter, default `telegram`. |
+| `gateway.hermes_context_messages` | Number of newest chat messages read as context; default `40`, maximum `500`, and `0` disables chat context. |
 
 ## Request
 
-Three calls per voice turn, all on the Hermes **API server**
-(`base_url`, default port 8642) with the same bearer token:
+The connector uses the Hermes **API server** for session discovery,
+optional context reads, and the voice-turn completion, all with the same
+bearer token:
 
 ```
 GET  {base_url}/api/sessions?source={hermes_session_source}&limit=50      # resolve the chat session
@@ -51,10 +64,8 @@ Content-Type: application/json
 | `Authorization` | `gateway.gateway_token` | Bearer auth on the gateway (the deployment's `API_SERVER_KEY`). |
 | `x-hermes-session-key` | `gateway.session_key` (per request) | Scopes the agent's **memory** — a stable per-channel identifier (e.g. `telegram:<chat_id>:<thread_id>`) the deployment binds to a memory scope. Otto *also* uses its `chat_id:thread_id` suffix to resolve the chat session below; the header itself does not select the session. |
 
-`x-hermes-session-id` is **not sent**. No `x-openclaw-*` headers are
-sent. `gateway.message_channel` is ignored by the Hermes Gateway (the
-field is shared with the OpenClaw provider in the configuration model
-but is not consumed on this wire).
+The main voice-turn completion does **not** send `x-hermes-session-id`.
+The resolved session id is used only in the read-only context-history URL.
 
 ### Session binding (deployment intent)
 
@@ -136,8 +147,9 @@ the history:
 - rows are ordered oldest-first by `timestamp`, and consecutive rows of
   the same role are merged (newline-joined);
 - the last few **voice exchanges** (≤ 6, ≤ 30 minutes old, kept in
-  memory per `session_key`, lost on restart) are appended, so a
-  `[VOICE_CONTINUE]` follow-up knows what was just said;
+  memory per `session_key`) are appended, so a `[VOICE_CONTINUE]`
+  follow-up knows what was just said; they survive configuration reloads
+  but are lost when the server process restarts;
 - the history starts with a `user` turn, and a trailing `user` turn
   (chat lines nobody answered yet) is folded into the voice turn, so
   roles strictly alternate and the voice turn is always last.
@@ -172,28 +184,22 @@ Telegram channels.
 
 ### Body semantics
 
-- `model` field is the literal `"hermes-agent"`. The Hermes API
-  server treats the body `model` as a cosmetic identifier — the
-  actual LLM is configured server-side in the deployment's
-  `config.yaml`. The `backend_model_override` and `agent_target`
-  configuration fields are **not consumed** by this provider.
+- `model` is the literal `"hermes-agent"`. The Hermes API server treats
+  the body `model` as a cosmetic identifier — the actual LLM is
+  configured server-side in the deployment's `config.yaml`.
 - `messages` is the chat-context history (above, possibly empty)
   followed by the voice turn.
 - The voice turn's `content` is built from two pieces, in this order:
-  1. `voice_event.text` (no `[VOICE_INTERCOM_API]` prefix — that
-     envelope is OpenClaw-only).
+  1. `voice_event.text`.
   2. The shared `[VOICE_INTERCOM_INSTRUCTION:]` block (see
-     `gateway-connector.md §Shared instruction block`). This is the
-     same block the OpenClaw provider uses; its purpose is to
-     describe the `[VOICE_CONTINUE]` protocol so conversation mode
-     works regardless of which gateway is selected.
-- The OpenClaw-specific `[VOICE_INTERCOM_OPENCLAW_NOTES:]` addendum
-  is **not** added; the Hermes deployment may layer additional
-  system-level prompting on top via its own configuration.
+     `gateway-connector.md §Shared instruction block`). Its purpose is
+     to describe the `[VOICE_CONTINUE]` protocol so conversation mode
+     works with Hermes.
+- The Hermes deployment may layer additional system-level prompting on
+  top via its own configuration.
 
 ## Response
 
 Standard OpenAI-compatible JSON; see
 `gateway-connector.md §Response shape`. The shared response parser
-applies — including `[VOICE_CONTINUE]` detection and stripping —
-without provider-specific branches.
+applies — including `[VOICE_CONTINUE]` detection and stripping.

@@ -31,7 +31,7 @@ from otto_voice.orchestration.orchestrator import Orchestrator
 
 from tests.unit.test_orchestrator import (
     FakeAU,
-    FakeOpenClaw,
+    FakeGateway,
     FakeSignals,
     FakeTts,
     _make_config,
@@ -75,7 +75,7 @@ async def _make_orch(**overrides):
         config=cfg,
         wake_engine_factory=factory,
         au_backend=_directed_au(),
-        gateway=FakeOpenClaw(reply="hello there"),
+        gateway=FakeGateway(reply="hello there"),
         tts=FakeTts(),
         media=media,
         player=FakePlayer(devices=["Living Room speaker"]),

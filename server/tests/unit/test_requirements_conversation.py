@@ -113,7 +113,7 @@ class FakeAU:
         )
 
 
-class ScriptedOpenClaw:
+class ScriptedGateway:
     """Returns a sequence of replies, one per submit call."""
 
     def __init__(self, replies: list[GatewayReply]) -> None:
@@ -379,14 +379,14 @@ async def test_continue_suppressed_when_muted():
     media = MediaServer(MediaConfig(port=0))
     await media.start()
     try:
-        oc = ScriptedOpenClaw([GatewayReply(text="hi", conversation_continue=True)])
+        gateway = ScriptedGateway([GatewayReply(text="hi", conversation_continue=True)])
         engines: dict[str, FakeWakeEngine] = {}
         def factory(sat_id):
             engines[sat_id] = FakeWakeEngine(satellite_id=sat_id)
             return engines[sat_id]
         orch = Orchestrator(
             state=sm, config=cfg, wake_engine_factory=factory,
-            au_backend=FakeAU(), gateway=oc, tts=FakeTts(),
+            au_backend=FakeAU(), gateway=gateway, tts=FakeTts(),
             media=media, player=FakePlayer(devices=["Living Room speaker"]),
         )
         # Drive directly to RESPONDING via _respond.
@@ -423,7 +423,7 @@ async def test_followup_increments_conversation_depth():
         orch = Orchestrator(
             state=sm, config=cfg,
             wake_engine_factory=lambda sid: FakeWakeEngine(satellite_id=sid),
-            au_backend=FakeAU(), gateway=ScriptedOpenClaw([]),
+            au_backend=FakeAU(), gateway=ScriptedGateway([]),
             tts=FakeTts(), media=media,
             player=FakePlayer(devices=["Living Room speaker"]),
         )
@@ -458,7 +458,7 @@ async def test_after_cooldown_continue_calls_notify_capture_started_with_wake_tr
         orch = Orchestrator(
             state=sm, config=cfg,
             wake_engine_factory=lambda sid: FakeWakeEngine(satellite_id=sid),
-            au_backend=FakeAU(), gateway=ScriptedOpenClaw([]),
+            au_backend=FakeAU(), gateway=ScriptedGateway([]),
             tts=FakeTts(), media=media,
             player=FakePlayer(devices=["Living Room speaker"]),
             signal_sink=signals,
@@ -488,7 +488,7 @@ async def test_after_cooldown_no_continue_takes_idle_path():
         orch = Orchestrator(
             state=sm, config=cfg,
             wake_engine_factory=lambda sid: FakeWakeEngine(satellite_id=sid),
-            au_backend=FakeAU(), gateway=ScriptedOpenClaw([]),
+            au_backend=FakeAU(), gateway=ScriptedGateway([]),
             tts=FakeTts(), media=media,
             player=FakePlayer(devices=["Living Room speaker"]),
             signal_sink=signals,
@@ -525,7 +525,7 @@ async def test_chain_limit_breaks_follow_up():
         orch = Orchestrator(
             state=sm, config=cfg,
             wake_engine_factory=lambda sid: FakeWakeEngine(satellite_id=sid),
-            au_backend=FakeAU(), gateway=ScriptedOpenClaw([]),
+            au_backend=FakeAU(), gateway=ScriptedGateway([]),
             tts=FakeTts(), media=media,
             player=FakePlayer(devices=["Living Room speaker"]),
         )
@@ -562,7 +562,7 @@ async def test_followup_too_short_calls_finished_not_error():
         orch = Orchestrator(
             state=sm, config=cfg,
             wake_engine_factory=lambda sid: FakeWakeEngine(satellite_id=sid),
-            au_backend=FakeAU(), gateway=ScriptedOpenClaw([]),
+            au_backend=FakeAU(), gateway=ScriptedGateway([]),
             tts=FakeTts(), media=media,
             player=FakePlayer(devices=["Living Room speaker"]),
             signal_sink=signals,
@@ -593,7 +593,7 @@ async def test_followup_too_short_calls_finished_not_error():
 # ---------------------------------------------------------------------------
 
 
-def test_connector_returns_openclaw_reply():
+def test_connector_returns_hermes_reply():
     """@req CONV-R40: _parse_response returns GatewayReply, not str."""
     conn = _make_conn()
     payload = {"choices": [{"message": {"content": "hi"}}]}
@@ -725,7 +725,7 @@ async def test_continue_suppressed_when_satellite_disconnected():
         orch = Orchestrator(
             state=sm, config=cfg,
             wake_engine_factory=lambda sid: FakeWakeEngine(satellite_id=sid),
-            au_backend=FakeAU(), gateway=ScriptedOpenClaw([]),
+            au_backend=FakeAU(), gateway=ScriptedGateway([]),
             tts=FakeTts(), media=media,
             player=FakePlayer(devices=["Living Room speaker"]),
         )
@@ -763,7 +763,7 @@ async def test_satellite_disconnect_during_followup_broadcasts_end():
         orch = Orchestrator(
             state=sm, config=cfg,
             wake_engine_factory=lambda sid: FakeWakeEngine(satellite_id=sid),
-            au_backend=FakeAU(), gateway=ScriptedOpenClaw([]),
+            au_backend=FakeAU(), gateway=ScriptedGateway([]),
             tts=FakeTts(), media=media,
             player=FakePlayer(devices=["Living Room speaker"]),
             conversation_broadcaster=lambda phase, depth: broadcasts.append((phase, depth)),
@@ -804,7 +804,7 @@ async def test_e2e_first_turn_opens_followup_capture():
     sm.set_satellite_connected(True)
     sm.set_output_device("Living Room speaker")
 
-    oc = ScriptedOpenClaw([
+    gateway = ScriptedGateway([
         GatewayReply(text="ok, what next?", conversation_continue=True),
     ])
     engines: dict[str, FakeWakeEngine] = {}
@@ -824,7 +824,7 @@ async def test_e2e_first_turn_opens_followup_capture():
         signals = FakeSignals()
         orch = Orchestrator(
             state=sm, config=cfg, wake_engine_factory=factory,
-            au_backend=FakeAU(), gateway=oc, tts=FakeTts(),
+            au_backend=FakeAU(), gateway=gateway, tts=FakeTts(),
             media=media, player=FakePlayer(devices=["Living Room speaker"]),
             signal_sink=signals,
             conversation_broadcaster=lambda phase, depth: broadcasts.append((phase, depth)),

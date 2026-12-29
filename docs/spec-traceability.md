@@ -26,7 +26,7 @@ flagged at the bottom.
 | §2 | Scope (in/out) | `architecture.md §10` | (n/a) | inspection |
 | §3.1 | AU backend def | `contracts/audio-understanding-backend.md` | `backends/audio_understanding/*` | unit + contract |
 | §3.2 | TTS backend def | `contracts/tts-backend.md` | `backends/tts/*` | unit + contract |
-| §3.3 | Gateway connector def (OpenClaw / Hermes) | `contracts/gateway-connector.md` | `backends/gateway/*` | unit + contract |
+| §3.3 | Gateway connector def (Hermes) | `contracts/gateway-connector.md` | `backends/gateway/*` | unit + contract |
 | §3.4 | HA control plane | `contracts/ha-integration.md` | `custom_components/otto_voice/*` | manual + integration |
 | §4 | High-level architecture | `architecture.md §1–§3` | `orchestrator.py` | inspection |
 | §5 | Required end-to-end flow | `state-machine.md` | `orchestrator.py` | E2E test |
@@ -42,7 +42,7 @@ flagged at the bottom.
 | §9.1–9.3 | AU role + fields | `contracts/audio-understanding-backend.md` | `backends/audio_understanding/base.py` | contract |
 | §9.4 | Decision rule | `state-machine.md` guard `PROCESSING → RESPONDING` | `orchestrator.py` | unit |
 | §9.5 | Gemini recommended | `contracts/audio-understanding-backend.md` | `backends/audio_understanding/gemini.py` | manual |
-| §10.1–10.3 | Agent-backend responsibility + connector model + session | `contracts/gateway-connector.md` | `backends/gateway/connector.py` (+ `openclaw.py` / `hermes.py`) | unit + contract |
+| §10.1–10.3 | Agent-backend responsibility + connector model + session | `contracts/gateway-connector.md` | `backends/gateway/connector.py` + `hermes.py` | unit + contract |
 | §10.4 | Voice-event format | `contracts/gateway-connector.md` | `backends/gateway/event_builder.py` | unit |
 | §10.5 | Suggested API behavior | `contracts/gateway-connector.md` | (assumption documented) | inspection |
 | §11 | TTS backends | `contracts/tts-backend.md` | `backends/tts/*` | unit |
@@ -52,12 +52,12 @@ flagged at the bottom.
 | §12.4 | Cooldown (default 2 s) | `state-machine.md` | `orchestrator.py` | unit |
 | §13 | Volume profiles (+ automatic loudness-driven selection) | `architecture.md §2 #14`, `extensibility.md v3` | `profiles.py`, `capture/loudness.py` | unit |
 | §14 | Mute | `state-machine.md` Mute rule | `state.py`, `orchestrator.py` | unit |
-| §15.1–15.4 | HA control plane + secrets | `contracts/ha-integration.md` | `custom_components/otto_voice/config_flow.py` | manual |
+| §15.1–15.4 | HA control plane + secrets + entry migration | `contracts/ha-integration.md` | `custom_components/otto_voice/{__init__,config_flow}.py` | unit + integration |
 | §15.5 | HA fields | `contracts/ha-integration.md` config-flow fields | `config_flow.py` | manual |
 | §15.6 | HA entities (full list) | `contracts/ha-integration.md` Required entities | `*.py` per platform | manual |
 | §15.7 | HA transport REST + WS | `contracts/local-control-api.md` | `api.py`, `coordinator.py` | contract |
 | §16 | Secrets handling | `contracts/ha-integration.md`, `architecture.md §6` | `config.py` (mode 0600) | unit |
-| §17 | Runtime API endpoints | `contracts/local-control-api.md` | `api.py` | contract |
+| §17 | Runtime API endpoints + payload migration | `contracts/local-control-api.md` | `api.py`, `config.py` | contract + migration unit |
 | §18 | State machine | `state-machine.md` | `state.py` | unit (every transition) |
 | §19 | Privacy + data handling | `architecture.md §2 #2`, `deployment.md` Logs | `ringbuffer.py`, logging config | inspection |
 | §20 | Containerization | `deployment.md` | `docker-compose.yml`, `docker/Dockerfile` | smoke |
@@ -93,7 +93,6 @@ architecture. Findings:
 | Mic transport framing (§25) | open | binary frames, JSON `hello` once | matches §6.1 recommendation; minimal overhead. |
 | Gemini model (§25) | open | `gemini-2.5-pro` | strongest audio understanding; configurable via `/bootstrap`. |
 | Max post-wake capture (§25) | open | `10s` | lowers Gemini timeout pressure in the live Voice PE bridge while preserving enough room for short natural utterances. |
-| OpenClaw payload (§25) | open | `POST /v1/chat/completions` with `x-openclaw-session-key` | matches documented Gateway API and the already-working local voice-intercom integration style. |
 | Chromecast adapter (§25) | open | `pychromecast` | confirmed by user. |
 | Secret persistence (§25) | open | persist to `/config/runtime.json` mode 0600 | option B per clarifications. |
 | HA push semantics (§25) | open | synchronous-acked, no version vector in v1 | simpler; revisit if multi-HA in v2. |
@@ -103,10 +102,11 @@ architecture. Findings:
 1. **Spec §10.4 says "transcript, speaker, tone, background, action,
    scene, room/device id, local timestamp" must be in the voice
    event.** The architecture matches, but the message is intentionally
-   shaped as a voice-style user turn plus `[VOICE_INTERCOM_API]`
-   envelope because that is the known-good pattern for this OpenClaw
-   instance. Structured metadata is still retained in-process and can be
-   added to a future richer connector if needed.
+   shaped as a voice-style user turn followed by the shared
+   `[VOICE_INTERCOM_INSTRUCTION:]` block for Hermes. Optional read-only
+   chat history precedes the voice turn. Structured metadata is still
+   retained in-process and can be added to a future richer connector if
+   needed.
 
 2. **Spec §14: "active playback interruption is optional in v1".** I
    chose to **not** interrupt on mute toggle in v1 (turn-in-flight

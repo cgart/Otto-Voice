@@ -222,7 +222,7 @@ def test_param_metadata_help_and_provider():
     """@req WEB-R34."""
     params = {p["path"]: p for p in describe_parameters(RuntimeConfig)}
     assert all(p.get("help") for p in params.values())
-    assert params["gateway.message_channel"]["provider"] == "openclaw"
+    assert params["gateway.hermes_session_id"]["provider"] == "hermes"
     assert "provider" not in params["gateway.session_key"]
 
 

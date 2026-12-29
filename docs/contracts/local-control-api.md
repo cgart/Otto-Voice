@@ -44,13 +44,14 @@ Body: full effective configuration.
 ```json
 {
   "gateway": {
-    "gateway_provider": "openclaw",
-    "base_url": "https://openclaw.example",
+    "base_url": "https://hermes.example",
     "gateway_token": "...",
-    "session_key": "...",
-    "agent_target": "openclaw/default",
-    "message_channel": "telegram",
-    "backend_model_override": null
+    "session_key": "telegram:-1001234567890:1",
+    "timeout_ms": 12000,
+    "hermes_session_id": null,
+    "hermes_session_title": null,
+    "hermes_session_source": "telegram",
+    "hermes_context_messages": 40
   },
   "audio_understanding": {
     "backend": "gemini",
@@ -113,10 +114,17 @@ all other values replace — see CORE-R74). Example:
 `{"tts": {"backend": "piper"}}` switches the TTS backend while
 preserving everything else. Same response shape as `/bootstrap`.
 
+#### Upgrade compatibility
+Older full or partial payloads may contain removed gateway provider fields.
+`ConfigStore` drops those fields before validation and persistence. Loading a
+persisted file applies and saves the same cleanup. Each migrated payload emits
+one INFO entry listing only the dropped dotted key names; selecting the removed
+provider also emits a WARNING, and the Hermes connector is used.
+
 #### Accepted-change logging
-Each accepted `POST /bootstrap` and `POST /reload` emits exactly one INFO
-line containing only the dotted leaf paths whose values changed, for
-example `config reload from <peer>: changed=['gateway.timeout_ms']`.
+Each accepted `POST /bootstrap` and `POST /reload` emits exactly one
+accepted-change INFO line containing only the dotted leaf paths whose values
+changed, for example `config reload from <peer>: changed=['gateway.timeout_ms']`.
 The web console's `POST /api/config` emits the equivalent line. Added and
 removed objects are reported by their leaf paths; an accepted request that
 changes nothing reports `changed=[]`. Config values and secret values are

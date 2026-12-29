@@ -1,11 +1,9 @@
-"""Unit tests tracing the gateway-provider requirements (OpenClaw + Hermes).
+"""Unit tests for the Hermes gateway connector and its requirements.
 
-Each test covers exactly one normative "shall" from the connector
-contract section in
-``server/otto_voice/orchestration/README.md`` (ORCH-R60..R69),
-the OpenClaw-config requirements in
-``server/otto_voice/core/README.md`` (CORE-R14, CORE-R19), and the
-contract document at ``docs/contracts/gateway-connector.md``.
+Each test covers a normative requirement from the connector contract in
+``server/otto_voice/orchestration/README.md`` (ORCH-R60..R69), the
+runtime configuration requirements in ``server/otto_voice/core/README.md``,
+and the Hermes session/context behavior.
 
 Doxygen link format: ``@req ORCH-Rn`` or ``@req CORE-Rn``.
 """
@@ -16,9 +14,8 @@ from typing import Any
 import aiohttp
 import pytest
 from aiohttp import web
-from pydantic import ValidationError
 
-from otto_voice.core.config import GatewayConfig, RuntimeConfig
+from otto_voice.core.config import RuntimeConfig
 from otto_voice.orchestration.backends.gateway import (
     GatewayHttpConnector,
     VoiceEvent,
@@ -112,178 +109,30 @@ def _min_payload(**overrides):
 
 
 # ---------------------------------------------------------------------------
-# CORE-R19 — gateway_provider field & validation
+# CORE-R14 — required secrets
 # ---------------------------------------------------------------------------
 
 
-def test_gateway_provider_default_is_openclaw():
-    """@req CORE-R19: gateway_provider defaults to 'openclaw'."""
-    cfg = GatewayConfig(base_url="http://x", gateway_token="t", session_key="s")
-    assert cfg.gateway_provider == "openclaw"
-
-
-def test_gateway_provider_accepts_hermes():
-    """@req CORE-R19: gateway_provider accepts 'hermes'."""
-    cfg = GatewayConfig(
-        base_url="http://x", gateway_token="t", session_key="s",
-        gateway_provider="hermes",
-    )
-    assert cfg.gateway_provider == "hermes"
-
-
-def test_gateway_provider_unknown_value_fails_validation():
-    """@req CORE-R19: unknown gateway_provider values fail Pydantic validation."""
-    with pytest.raises(ValidationError):
-        GatewayConfig(
-            base_url="http://x", gateway_token="t", session_key="s",
-            gateway_provider="bogus_provider",
-        )
-
-
-def test_message_channel_accepts_null():
-    """@req CORE-R19: message_channel accepts null (Hermes use case)."""
-    cfg = GatewayConfig(
-        base_url="http://x", gateway_token="t", session_key="s",
-        gateway_provider="hermes", message_channel=None,
-    )
-    assert cfg.message_channel is None
+def test_valid_hermes_config_has_no_missing_secrets():
+    """@req CORE-R14: a complete Hermes config requires no extra secrets."""
+    cfg = RuntimeConfig.model_validate(_min_payload())
+    assert cfg.required_secrets() == []
 
 
 # ---------------------------------------------------------------------------
-# CORE-R14 — backend_model_override is never a required secret
-# ---------------------------------------------------------------------------
-
-
-def test_hermes_does_not_require_model_override():
-    """@req CORE-R14: Hermes does NOT require backend_model_override (the
-    Hermes API server selects the actual LLM server-side)."""
-    cfg = RuntimeConfig.model_validate(_min_payload(
-        gateway={
-            "gateway_provider": "hermes",
-            "base_url": "http://x", "gateway_token": "t", "session_key": "s",
-            # backend_model_override deliberately omitted.
-        }
-    ))
-    assert "gateway.backend_model_override" not in cfg.required_secrets()
-
-
-def test_openclaw_provider_does_not_require_model_override():
-    """@req CORE-R14: OpenClaw provider does NOT require backend_model_override."""
-    cfg = RuntimeConfig.model_validate(_min_payload(
-        gateway={
-            "gateway_provider": "openclaw",
-            "base_url": "http://x", "gateway_token": "t", "session_key": "s",
-            # backend_model_override omitted — fine for OpenClaw.
-        }
-    ))
-    assert "gateway.backend_model_override" not in cfg.required_secrets()
-
-
-# ---------------------------------------------------------------------------
-# ORCH-R62 — both providers POST to /v1/chat/completions
+# ORCH-R62 — Hermes POSTs to /v1/chat/completions
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_openclaw_provider_posts_to_chat_completions(gateway_capture):
-    """@req ORCH-R62: OpenClaw provider posts to /v1/chat/completions."""
-    port, state = gateway_capture
-    conn = GatewayHttpConnector(
-        f"http://127.0.0.1:{port}", "tok", gateway_provider="openclaw",
-    )
-    await conn.submit_voice_event("S", VoiceEvent(text="hi"))
-    # If we got here without exception the URL was reachable; the server
-    # only registered POST /v1/chat/completions, so the call landed there.
-    assert state["body"] is not None
-
-
-@pytest.mark.asyncio
-async def test_hermes_provider_posts_to_chat_completions(gateway_capture):
-    """@req ORCH-R62: Hermes provider posts to /v1/chat/completions."""
+async def test_hermes_posts_to_chat_completions(gateway_capture):
+    """@req ORCH-R62: Hermes posts to /v1/chat/completions."""
     port, state = gateway_capture
     conn = GatewayHttpConnector(
         f"http://127.0.0.1:{port}", "tok",
-        gateway_provider="hermes",
     )
     await conn.submit_voice_event("S", VoiceEvent(text="hi"))
     assert state["body"] is not None
-
-
-# ---------------------------------------------------------------------------
-# ORCH-R63 — OpenClaw headers & body
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_openclaw_provider_sends_x_openclaw_session_key(gateway_capture):
-    """@req ORCH-R63: OpenClaw provider sends x-openclaw-session-key header."""
-    port, state = gateway_capture
-    conn = GatewayHttpConnector(
-        f"http://127.0.0.1:{port}", "tok", gateway_provider="openclaw",
-    )
-    await conn.submit_voice_event("MY-SESSION", VoiceEvent(text="hi"))
-    assert state["headers"].get("x-openclaw-session-key") == "MY-SESSION"
-
-
-@pytest.mark.asyncio
-async def test_openclaw_provider_sends_message_channel_header(gateway_capture):
-    """@req ORCH-R63: OpenClaw provider sends x-openclaw-message-channel header."""
-    port, state = gateway_capture
-    conn = GatewayHttpConnector(
-        f"http://127.0.0.1:{port}", "tok",
-        gateway_provider="openclaw", message_channel="telegram",
-    )
-    await conn.submit_voice_event("S", VoiceEvent(text="hi"))
-    assert state["headers"].get("x-openclaw-message-channel") == "telegram"
-
-
-@pytest.mark.asyncio
-async def test_openclaw_provider_sends_model_override_header_when_configured(gateway_capture):
-    """@req ORCH-R63: OpenClaw provider sends x-openclaw-model when overridden."""
-    port, state = gateway_capture
-    conn = GatewayHttpConnector(
-        f"http://127.0.0.1:{port}", "tok",
-        gateway_provider="openclaw",
-        backend_model_override="anthropic/claude-sonnet-4-6",
-    )
-    await conn.submit_voice_event("S", VoiceEvent(text="hi"))
-    assert state["headers"].get("x-openclaw-model") == "anthropic/claude-sonnet-4-6"
-
-
-@pytest.mark.asyncio
-async def test_openclaw_provider_omits_model_header_when_not_configured(gateway_capture):
-    """@req ORCH-R63: OpenClaw provider omits x-openclaw-model when no override."""
-    port, state = gateway_capture
-    conn = GatewayHttpConnector(
-        f"http://127.0.0.1:{port}", "tok", gateway_provider="openclaw",
-    )
-    await conn.submit_voice_event("S", VoiceEvent(text="hi"))
-    assert "x-openclaw-model" not in state["headers"]
-
-
-@pytest.mark.asyncio
-async def test_openclaw_body_uses_agent_target_as_model(gateway_capture):
-    """@req ORCH-R63: OpenClaw body's `model` field is `agent_target`."""
-    port, state = gateway_capture
-    conn = GatewayHttpConnector(
-        f"http://127.0.0.1:{port}", "tok",
-        gateway_provider="openclaw", agent_target="openclaw/custom",
-    )
-    await conn.submit_voice_event("S", VoiceEvent(text="hi"))
-    assert state["body"]["model"] == "openclaw/custom"
-
-
-@pytest.mark.asyncio
-async def test_openclaw_body_wraps_text_in_voice_intercom_envelope(gateway_capture):
-    """@req ORCH-R63: OpenClaw body wraps text in [VOICE_INTERCOM_API] envelope."""
-    port, state = gateway_capture
-    conn = GatewayHttpConnector(
-        f"http://127.0.0.1:{port}", "tok", gateway_provider="openclaw",
-    )
-    await conn.submit_voice_event("S", VoiceEvent(text="dinner please"))
-    content = state["body"]["messages"][0]["content"]
-    assert content.startswith("[VOICE_INTERCOM_API] dinner please")
-    assert "[VOICE_INTERCOM_INSTRUCTION:" in content
 
 
 # ---------------------------------------------------------------------------
@@ -296,7 +145,7 @@ async def test_hermes_sends_x_hermes_session_key(gateway_capture):
     """@req ORCH-R67: Hermes provider sends x-hermes-session-key header."""
     port, state = gateway_capture
     conn = GatewayHttpConnector(
-        f"http://127.0.0.1:{port}", "tok", gateway_provider="hermes",
+        f"http://127.0.0.1:{port}", "tok",
     )
     await conn.submit_voice_event("HERMES-SESS", VoiceEvent(text="hi"))
     assert state["headers"].get("x-hermes-session-key") == "HERMES-SESS"
@@ -312,7 +161,7 @@ async def test_hermes_no_session_id_when_nothing_matches(gateway_capture):
     degrades to memory-only rather than injecting."""
     port, state = gateway_capture
     conn = GatewayHttpConnector(
-        f"http://127.0.0.1:{port}", "tok", gateway_provider="hermes",
+        f"http://127.0.0.1:{port}", "tok",
     )
     await conn.submit_voice_event("memory-only-key", VoiceEvent(text="hi"))
     assert "x-hermes-session-id" not in {k.lower() for k in state["headers"]}
@@ -324,7 +173,7 @@ async def test_hermes_no_lookup_when_nothing_to_match_on(gateway_capture):
     connector returns None without even listing sessions."""
     port, state = gateway_capture
     conn = GatewayHttpConnector(
-        f"http://127.0.0.1:{port}", "tok", gateway_provider="hermes",
+        f"http://127.0.0.1:{port}", "tok",
     )
     async with aiohttp.ClientSession() as session:
         assert await conn._resolve_hermes_session_id(session, None) is None  # noqa: SLF001
@@ -332,17 +181,12 @@ async def test_hermes_no_lookup_when_nothing_to_match_on(gateway_capture):
 
 
 @pytest.mark.asyncio
-async def test_hermes_does_not_send_x_openclaw_headers(gateway_capture):
-    """@req ORCH-R67: Hermes provider sends NO x-openclaw-* headers."""
+async def test_hermes_sends_json_content_type(gateway_capture):
+    """@req ORCH-R67: Hermes requests declare a JSON content type."""
     port, state = gateway_capture
-    conn = GatewayHttpConnector(
-        f"http://127.0.0.1:{port}", "tok",
-        gateway_provider="hermes",
-        message_channel="telegram",  # would set x-openclaw-message-channel for OpenClaw
-    )
+    conn = GatewayHttpConnector(f"http://127.0.0.1:{port}", "tok")
     await conn.submit_voice_event("S", VoiceEvent(text="hi"))
-    for key in state["headers"]:
-        assert not key.lower().startswith("x-openclaw-"), f"unexpected header {key}"
+    assert state["headers"].get("Content-Type") == "application/json"
 
 
 @pytest.mark.asyncio
@@ -351,7 +195,6 @@ async def test_hermes_sends_bearer_authorization(gateway_capture):
     port, state = gateway_capture
     conn = GatewayHttpConnector(
         f"http://127.0.0.1:{port}", "my-hermes-token",
-        gateway_provider="hermes",
     )
     await conn.submit_voice_event("S", VoiceEvent(text="hi"))
     assert state["headers"].get("Authorization") == "Bearer my-hermes-token"
@@ -365,13 +208,9 @@ async def test_hermes_sends_bearer_authorization(gateway_capture):
 @pytest.mark.asyncio
 async def test_hermes_body_model_is_hermes_agent_literal(gateway_capture):
     """@req ORCH-R68: Hermes body's `model` is the cosmetic literal
-    "hermes-agent"; backend_model_override is not consumed."""
+    "hermes-agent"; the deployment selects the actual LLM server-side."""
     port, state = gateway_capture
-    conn = GatewayHttpConnector(
-        f"http://127.0.0.1:{port}", "tok",
-        gateway_provider="hermes",
-        backend_model_override="google/gemini-2.5-pro",  # must be ignored
-    )
+    conn = GatewayHttpConnector(f"http://127.0.0.1:{port}", "tok")
     await conn.submit_voice_event("S", VoiceEvent(text="hi"))
     assert state["body"]["model"] == "hermes-agent"
 
@@ -382,15 +221,10 @@ async def test_hermes_body_starts_with_voice_event_text(gateway_capture):
     port, state = gateway_capture
     conn = GatewayHttpConnector(
         f"http://127.0.0.1:{port}", "tok",
-        gateway_provider="hermes",
     )
     await conn.submit_voice_event("S", VoiceEvent(text="dinner please"))
     content = state["body"]["messages"][0]["content"]
-    assert content.startswith("dinner please")
-    # Hermes specifically does NOT get the OpenClaw `[VOICE_INTERCOM_API]`
-    # prefix or the OpenClaw-specific tool-restriction addendum.
-    assert "[VOICE_INTERCOM_API]" not in content
-    assert "[VOICE_INTERCOM_OPENCLAW_NOTES:" not in content
+    assert content.startswith("dinner please\n\n[VOICE_INTERCOM_INSTRUCTION:")
 
 
 @pytest.mark.asyncio
@@ -400,32 +234,15 @@ async def test_hermes_body_includes_shared_instruction_block(gateway_capture):
     port, state = gateway_capture
     conn = GatewayHttpConnector(
         f"http://127.0.0.1:{port}", "tok",
-        gateway_provider="hermes",
     )
     await conn.submit_voice_event("S", VoiceEvent(text="hi"))
     content = state["body"]["messages"][0]["content"]
     assert "[VOICE_INTERCOM_INSTRUCTION:" in content
     assert "[VOICE_CONTINUE]" in content
-
-
-@pytest.mark.asyncio
-async def test_openclaw_body_includes_shared_instruction_block(gateway_capture):
-    """@req ORCH-R6A: OpenClaw body also goes through the shared
-    instruction-block helper (same [VOICE_CONTINUE] protocol)."""
-    port, state = gateway_capture
-    conn = GatewayHttpConnector(
-        f"http://127.0.0.1:{port}", "tok", gateway_provider="openclaw",
-    )
-    await conn.submit_voice_event("S", VoiceEvent(text="hi"))
-    content = state["body"]["messages"][0]["content"]
-    assert "[VOICE_INTERCOM_INSTRUCTION:" in content
-    assert "[VOICE_CONTINUE]" in content
-    # OpenClaw-only addendum still present.
-    assert "[VOICE_INTERCOM_OPENCLAW_NOTES:" in content
 
 
 # ---------------------------------------------------------------------------
-# ORCH-R69 — shared response parsing (marker detection works for Hermes too)
+# ORCH-R69 — response parsing and conversation-marker detection
 # ---------------------------------------------------------------------------
 
 
@@ -436,28 +253,14 @@ async def test_hermes_response_marker_detection_works(gateway_capture):
     state["reply_text"] = "sure thing [VOICE_CONTINUE]"
     conn = GatewayHttpConnector(
         f"http://127.0.0.1:{port}", "tok",
-        gateway_provider="hermes",
     )
     reply = await conn.submit_voice_event("S", VoiceEvent(text="hi"))
     assert reply.text == "sure thing"
     assert reply.conversation_continue is True
 
 
-@pytest.mark.asyncio
-async def test_openclaw_response_marker_detection_works(gateway_capture):
-    """@req ORCH-R69: [VOICE_CONTINUE] in OpenClaw reply also triggers it."""
-    port, state = gateway_capture
-    state["reply_text"] = "sure [VOICE_CONTINUE]"
-    conn = GatewayHttpConnector(
-        f"http://127.0.0.1:{port}", "tok", gateway_provider="openclaw",
-    )
-    reply = await conn.submit_voice_event("S", VoiceEvent(text="hi"))
-    assert reply.text == "sure"
-    assert reply.conversation_continue is True
-
-
 # ---------------------------------------------------------------------------
-# ORCH-R64 — error handling shared between providers
+# ORCH-R64 — Hermes error handling
 # ---------------------------------------------------------------------------
 
 
@@ -469,8 +272,12 @@ async def test_hermes_provider_auth_error(free_tcp_port):
     async def handler(request):
         return web.Response(status=401, text="nope")
 
+    async def sessions_handler(request):
+        return web.json_response({"sessions": []})
+
     app = web.Application()
     app.router.add_post("/v1/chat/completions", handler)
+    app.router.add_get("/api/sessions", sessions_handler)
     runner = web.AppRunner(app)
     await runner.setup()
     port = free_tcp_port()
@@ -479,29 +286,11 @@ async def test_hermes_provider_auth_error(free_tcp_port):
     try:
         conn = GatewayHttpConnector(
             f"http://127.0.0.1:{port}", "tok",
-            gateway_provider="hermes",
         )
         with pytest.raises(GatewayAuthError):
             await conn.submit_voice_event("S", VoiceEvent(text="hi"))
     finally:
         await runner.cleanup()
-
-
-# ---------------------------------------------------------------------------
-# Provider readback property
-# ---------------------------------------------------------------------------
-
-
-def test_connector_exposes_gateway_provider():
-    """@req ORCH-R61: connector exposes gateway_provider for inspection."""
-    conn = GatewayHttpConnector("http://x", "t", gateway_provider="hermes")
-    assert conn.gateway_provider == "hermes"
-
-
-def test_connector_default_provider_is_openclaw():
-    """@req ORCH-R61: connector default provider is 'openclaw'."""
-    conn = GatewayHttpConnector("http://x", "t")
-    assert conn.gateway_provider == "openclaw"
 
 
 # ---------------------------------------------------------------------------
@@ -669,7 +458,7 @@ async def test_hermes_injects_picked_session_by_id(gateway_capture):
         {"id": "sess-1", "title": "Familie + AI", "ended_at": None, "last_active": "t"},
     ]
     conn = GatewayHttpConnector(
-        f"http://127.0.0.1:{port}", "tok", gateway_provider="hermes",
+        f"http://127.0.0.1:{port}", "tok",
         hermes_session_id="sess-1", hermes_session_title="Familie + AI",
     )
     await conn.submit_voice_event("MEMORY-KEY", VoiceEvent(text="hi"))
@@ -689,7 +478,7 @@ async def test_hermes_injects_by_session_key_suffix(gateway_capture):
          "ended_at": None, "last_active": "t"},
     ]
     conn = GatewayHttpConnector(
-        f"http://127.0.0.1:{port}", "tok", gateway_provider="hermes",
+        f"http://127.0.0.1:{port}", "tok",
         # No id/title configured: resolution comes from the session_key alone.
     )
     await conn.submit_voice_event("telegram:-1001234567890:1", VoiceEvent(text="hi"))
@@ -707,7 +496,7 @@ async def test_hermes_refetches_by_title_when_id_rotated(gateway_capture):
         {"id": "sess-NEW", "title": "Familie + AI", "ended_at": None, "last_active": "t2"},
     ]
     conn = GatewayHttpConnector(
-        f"http://127.0.0.1:{port}", "tok", gateway_provider="hermes",
+        f"http://127.0.0.1:{port}", "tok",
         hermes_session_id="sess-OLD", hermes_session_title="Familie + AI",
     )
     await conn.submit_voice_event("K", VoiceEvent(text="hi"))
@@ -721,7 +510,7 @@ async def test_hermes_injects_by_title_only(gateway_capture):
     port, state = gateway_capture
     state["sessions"] = [{"id": "sess-T", "title": "Alex", "ended_at": None, "last_active": "t"}]
     conn = GatewayHttpConnector(
-        f"http://127.0.0.1:{port}", "tok", gateway_provider="hermes",
+        f"http://127.0.0.1:{port}", "tok",
         hermes_session_title="Alex",  # no id persisted
     )
     await conn.submit_voice_event("K", VoiceEvent(text="hi"))
@@ -736,7 +525,7 @@ async def test_hermes_no_session_id_when_no_match(gateway_capture):
     port, state = gateway_capture
     state["sessions"] = [{"id": "other", "title": "Other", "ended_at": None}]
     conn = GatewayHttpConnector(
-        f"http://127.0.0.1:{port}", "tok", gateway_provider="hermes",
+        f"http://127.0.0.1:{port}", "tok",
         hermes_session_id="sess-OLD", hermes_session_title="Familie + AI",
     )
     reply = await conn.submit_voice_event("K", VoiceEvent(text="hi"))
@@ -750,7 +539,7 @@ async def test_hermes_session_lookup_http_error_is_degraded(gateway_capture):
     port, state = gateway_capture
     state["sessions_status"] = 500
     conn = GatewayHttpConnector(
-        f"http://127.0.0.1:{port}", "tok", gateway_provider="hermes",
+        f"http://127.0.0.1:{port}", "tok",
         hermes_session_id="sess-1",
     )
     reply = await conn.submit_voice_event("K", VoiceEvent(text="hi"))
@@ -763,7 +552,7 @@ async def test_hermes_session_lookup_transport_error_returns_none(free_tcp_port)
     """@req ORCH-R6B: a transport error on the lookup yields no session id."""
     dead_port = free_tcp_port()  # nothing listening here
     conn = GatewayHttpConnector(
-        f"http://127.0.0.1:{dead_port}", "tok", gateway_provider="hermes",
+        f"http://127.0.0.1:{dead_port}", "tok",
         hermes_session_id="sess-1",
     )
     async with aiohttp.ClientSession() as session:
@@ -788,7 +577,7 @@ async def test_hermes_resolves_by_id_when_no_session_key(gateway_capture):
         {"id": "sess-1", "title": "T", "ended_at": None, "last_active": "t"},
     ]
     conn = GatewayHttpConnector(
-        f"http://127.0.0.1:{port}", "tok", gateway_provider="hermes",
+        f"http://127.0.0.1:{port}", "tok",
         hermes_session_id="sess-1",
     )
     async with aiohttp.ClientSession() as session:
@@ -807,7 +596,7 @@ _GROUP = [{"id": "grp", "session_key": "agent:main:telegram:group:-100:1",
 
 def _hermes_conn(port, **kw):
     return GatewayHttpConnector(
-        f"http://127.0.0.1:{port}", "tok", gateway_provider="hermes", **kw
+        f"http://127.0.0.1:{port}", "tok", **kw
     )
 
 
@@ -980,16 +769,6 @@ async def test_hermes_voice_turns_are_replayed_for_follow_ups(gateway_capture, m
     now[0] += connector_mod.VOICE_MEMORY_TTL_S + 1   # everything went stale
     await conn.submit_voice_event("K", VoiceEvent(text="later"))
     assert len(state["body"]["messages"]) == 1
-
-
-@pytest.mark.asyncio
-async def test_openclaw_does_not_keep_voice_memory(gateway_capture):
-    """@req ORCH-R6C: the voice-turn memory is Hermes-only."""
-    port, state = gateway_capture
-    conn = GatewayHttpConnector(
-        f"http://127.0.0.1:{port}", "tok", backend_model_override="m")
-    await conn.submit_voice_event("K", VoiceEvent(text="hi"))
-    assert len(conn._voice_memory) == 0  # noqa: SLF001
 
 
 @pytest.mark.asyncio

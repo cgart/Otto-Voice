@@ -139,8 +139,8 @@ RX, RW = 1020, 330
 box(RX, 545, RW, 64, "Gemini multimodal",
     ["audio understanding"], "#ffffff", "#c9606a")
 
-box(RX, 648, RW, 80, "Agent Gateway",
-    ["OpenClaw / Hermes", "selected by gateway_provider"], "#ffffff", "#c9606a")
+box(RX, 648, RW, 80, "Hermes Gateway",
+    ["Hermes API server", "memory + read-only context"], "#ffffff", "#c9606a")
 
 box(RX, 762, RW, 76, "TTS backend",
     ["ElevenLabs / Gemini / Piper", "(Piper runs locally)"], "#ffffff", "#c9606a")

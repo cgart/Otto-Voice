@@ -139,7 +139,7 @@ async def test_bootstrap_rejects_invalid_json(api_server):
 async def test_bootstrap_rejects_invalid_schema(api_server):
     api, *_ = api_server
     async with aiohttp.ClientSession() as s:
-        # Missing openclaw fields
+        # Missing required Hermes gateway fields
         async with s.post(f"{_base_url(api)}/bootstrap", json={"gateway": {}}) as r:
             assert r.status == 400
             data = await r.json()

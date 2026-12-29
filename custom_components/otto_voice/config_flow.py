@@ -35,18 +35,14 @@ from .const import (
     CONF_ESPHOME_PORT,
     CONF_ESPHOME_SATELLITE_ID,
     CONF_ESPHOME_UDP_PORT,
-    CONF_GATEWAY_AGENT_TARGET,
     CONF_GATEWAY_BASE_URL,
-    CONF_GATEWAY_MESSAGE_CHANNEL,
-    CONF_GATEWAY_MODEL_OVERRIDE,
-    CONF_GATEWAY_PROVIDER,
     CONF_GATEWAY_SESSION,
     CONF_GATEWAY_TOKEN,
     CONF_GEMINI_KEY,
     CONF_ROOM_NAME,
     CONF_TTS_BACKEND,
+    CONFIG_ENTRY_VERSION,
     DOMAIN,
-    GATEWAY_PROVIDERS,
     TTS_BACKENDS,
     VOLUME_PROFILES,
 )
@@ -140,18 +136,7 @@ async def _fetch_devices(hass, base_url: str) -> list[str]:
         return []
 
 
-def _provider_schema(default: str = "hermes") -> vol.Schema:
-    return vol.Schema(
-        {
-            vol.Required(CONF_GATEWAY_PROVIDER, default=default): SelectSelector(
-                SelectSelectorConfig(options=GATEWAY_PROVIDERS, mode=SelectSelectorMode.DROPDOWN)
-            ),
-        }
-    )
-
-
 def _details_schema(
-    provider: str,
     devices: list[str] | None = None,
     *,
     include_session: bool = True,
@@ -169,12 +154,6 @@ def _details_schema(
     )
     if include_session:
         fields[vol.Required(CONF_GATEWAY_SESSION)] = _password()
-    if provider == "openclaw":
-        fields[vol.Required(CONF_GATEWAY_AGENT_TARGET, default="openclaw/default")] = str
-        fields[vol.Required(CONF_GATEWAY_MESSAGE_CHANNEL, default="telegram")] = str
-        # Optional x-openclaw-model override. Hermes has no model
-        # field at all: its API server selects the LLM server-side.
-        fields[vol.Optional(CONF_GATEWAY_MODEL_OVERRIDE, default="")] = str
     fields.update(
         {
             vol.Required(CONF_AU_BACKEND, default="gemini"): SelectSelector(
@@ -223,9 +202,6 @@ def _connection_defaults(data: dict) -> dict:
         CONF_GATEWAY_BASE_URL: data.get(CONF_GATEWAY_BASE_URL, ""),
         CONF_GATEWAY_TOKEN: data.get(CONF_GATEWAY_TOKEN, ""),
         CONF_GATEWAY_SESSION: data.get(CONF_GATEWAY_SESSION, ""),
-        CONF_GATEWAY_AGENT_TARGET: data.get(CONF_GATEWAY_AGENT_TARGET, "openclaw/default"),
-        CONF_GATEWAY_MESSAGE_CHANNEL: data.get(CONF_GATEWAY_MESSAGE_CHANNEL, "telegram"),
-        CONF_GATEWAY_MODEL_OVERRIDE: data.get(CONF_GATEWAY_MODEL_OVERRIDE, ""),
         CONF_AU_BACKEND: data.get(CONF_AU_BACKEND, "gemini"),
         CONF_TTS_BACKEND: data.get(CONF_TTS_BACKEND, "elevenlabs"),
         CONF_GEMINI_KEY: data.get(CONF_GEMINI_KEY, ""),
@@ -247,11 +223,10 @@ def _connection_defaults(data: dict) -> dict:
 
 
 class OttoVoiceConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
-    VERSION = 1
+    VERSION = CONFIG_ENTRY_VERSION
 
     def __init__(self) -> None:
         self._server_url: str | None = None
-        self._provider: str = "hermes"
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -264,18 +239,10 @@ class OttoVoiceConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 errors["base"] = "cannot_connect"
             else:
                 self._server_url = user_input[CONF_BASE_URL]
-                return await self.async_step_settings()
+                return await self.async_step_details()
         return self.async_show_form(
             step_id="user", data_schema=SERVER_SCHEMA, errors=errors
         )
-
-    async def async_step_settings(
-        self, user_input: dict[str, Any] | None = None
-    ) -> config_entries.ConfigFlowResult:
-        if user_input is not None:
-            self._provider = user_input[CONF_GATEWAY_PROVIDER]
-            return await self.async_step_details()
-        return self.async_show_form(step_id="settings", data_schema=_provider_schema())
 
     async def async_step_details(
         self, user_input: dict[str, Any] | None = None
@@ -283,14 +250,13 @@ class OttoVoiceConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             data = {
                 CONF_BASE_URL: self._server_url,
-                CONF_GATEWAY_PROVIDER: self._provider,
                 **user_input,
             }
             return self.async_create_entry(title="Otto Voice", data=data)
         devices = await _fetch_devices(self.hass, self._server_url) if self._server_url else []
         return self.async_show_form(
             step_id="details",
-            data_schema=_details_schema(self._provider, devices),
+            data_schema=_details_schema(devices),
         )
 
     @staticmethod
@@ -301,7 +267,6 @@ class OttoVoiceConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 class OttoVoiceOptionsFlow(config_entries.OptionsFlow):
     def __init__(self, entry: config_entries.ConfigEntry) -> None:
         self._entry = entry
-        self._provider: str = entry.data.get(CONF_GATEWAY_PROVIDER, "openclaw")
 
     def _client(self, base_url: str | None = None) -> OttoVoiceClient:
         return OttoVoiceClient(
@@ -317,13 +282,7 @@ class OttoVoiceOptionsFlow(config_entries.OptionsFlow):
     async def async_step_connection(
         self, user_input: dict[str, Any] | None = None
     ) -> config_entries.ConfigFlowResult:
-        if user_input is not None:
-            self._provider = user_input[CONF_GATEWAY_PROVIDER]
-            return await self.async_step_details()
-        return self.async_show_form(
-            step_id="connection",
-            data_schema=_provider_schema(self._provider),
-        )
+        return await self.async_step_details()
 
     async def _show_connection_details(
         self, defaults: dict, errors: dict[str, str] | None = None
@@ -331,7 +290,6 @@ class OttoVoiceOptionsFlow(config_entries.OptionsFlow):
         base_url = defaults.get(CONF_BASE_URL, "")
         devices = await _fetch_devices(self.hass, base_url) if base_url else []
         schema = _details_schema(
-            self._provider,
             devices,
             include_session=False,
             include_server_url=True,
@@ -358,7 +316,6 @@ class OttoVoiceOptionsFlow(config_entries.OptionsFlow):
 
         new_data = {
             **self._entry.data,
-            CONF_GATEWAY_PROVIDER: self._provider,
             **user_input,
         }
         client = self._client(new_data[CONF_BASE_URL])

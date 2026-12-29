@@ -39,13 +39,9 @@ _SPEC.loader.exec_module(payloads)
 def _entry_data(**overrides) -> dict:
     data = {
         "voice_server_base_url": "",
-        "gateway_provider": "openclaw",
         "gateway_base_url": "",
         "gateway_token": "gateway-secret",
         "gateway_session_key": "entry-session",
-        "gateway_agent_target": "openclaw/default",
-        "gateway_message_channel": "telegram",
-        "gateway_backend_model_override": "",
         "audio_understanding_backend": "gemini",
         "speech_synthesis_backend": "elevenlabs",
         "gemini_api_key": "gemini-secret",
@@ -425,8 +421,7 @@ def test_options_payload_and_form_defaults_round_trip(step: str):
 
 def test_connection_payload_omits_empty_credentials_and_session_key():
     payload = payloads.connection_reload_payload(_entry_data())
-    assert payload["gateway"]["base_url"] == ""
-    assert payload["gateway"]["gateway_provider"] == "openclaw"
+    assert payload["gateway"] == {"base_url": ""}
     assert payload["tts"]["elevenlabs"]["voice_id"] == "voice"
     assert payload["playback"]["default_profile"] == "normal"
     assert payload["room"] == {"id": "room", "name": "Room"}

@@ -29,7 +29,7 @@ Log records are classified into these stable labels (see
 | `ingest`              | `otto_voice.core.ingest`                                 |
 | `orchestration`       | `otto_voice.orchestration.*` (minus the backends below)  |
 | `audio_understanding` | `otto_voice.orchestration.backends.audio_understanding.*`|
-| `gateway`             | `otto_voice.orchestration.backends.gateway.*` (Hermes / OpenClaw) |
+| `gateway`             | `otto_voice.orchestration.backends.gateway.*` (Hermes)           |
 | `media_server`        | `otto_voice.media_server.*`                              |
 | `core`                | `otto_voice.core.*` (config, state, api, …)              |
 | `webadmin`            | `otto_voice.webadmin.*`                                  |
@@ -86,9 +86,9 @@ parameter, derived from the Pydantic model:
      "options": ["elevenlabs", "gemini", "piper"], "default": "elevenlabs",
      "optional": false, "secret": false,
      "help": "Text-to-speech backend for the spoken reply: …"},
-    {"path": "gateway.message_channel", "type": "str", "optional": true,
-     "secret": false, "default": "telegram", "provider": "openclaw",
-     "help": "Channel-context label sent to OpenClaw … Hermes ignores it."},
+    {"path": "gateway.hermes_session_id", "type": "str", "optional": true,
+     "secret": false, "default": null, "widget": "hermes_session",
+     "help": "Console-picked Hermes session used as read-only context fallback."},
     {"path": "gateway.gateway_token", "type": "str",
      "optional": false, "secret": true,
      "help": "Bearer token authenticating the voice server … Secret."}
@@ -98,12 +98,13 @@ parameter, derived from the Pydantic model:
 `type` is one of `enum` / `int` / `float` / `str` / `bool`. Numeric
 bounds appear as `minimum` / `maximum` / `exclusive_minimum` /
 `exclusive_maximum` when the field defines them. Every parameter carries
-a `help` string (shown as a `?` hover tooltip in the console). A
-`provider` field (`"openclaw"` / `"hermes"`) appears **only** on
-settings specific to one gateway provider — the console highlights these
-so an operator can tell, at a glance, which apply to their selected
-`gateway.gateway_provider`; settings used by both carry no `provider`
-key.
+a `help` string (shown as a `?` hover tooltip in the console). Custom
+`widget` and `hidden` metadata control specialized editing: the Hermes
+session picker writes `gateway.hermes_session_id` and
+`gateway.hermes_session_title` together, while
+`gateway.hermes_session_source` filters the available sessions and
+`gateway.hermes_context_messages` controls how much read-only history is
+sent.
 
 ### `GET /api/config`
 Returns the persisted effective config with secrets masked:
@@ -115,6 +116,24 @@ Returns `{"config": null, "configured": false}` when nothing is
 persisted yet. Secret slots (`api_key`, `gateway_token`) are masked to
 `"***"` when set, left empty when unset. `session_key` is a routing key,
 not a credential, so it is shown normally.
+
+### `GET /api/hermes/sessions`
+Returns live Hermes sessions for the console picker, most-recently-active
+first, plus the currently selected id:
+```json
+{
+  "sessions": [
+    {"id": "session-123", "title": "Family chat", "label": "Family chat",
+     "last_active": "2026-06-13T10:00:00+00:00"}
+  ],
+  "selected": "session-123"
+}
+```
+The lookup uses `gateway.hermes_session_source` as its source filter.
+Selecting a row persists both `gateway.hermes_session_id` and
+`gateway.hermes_session_title`. Returns `409 UNCONFIGURED` when no config
+exists, `400 UNSUPPORTED` when session lookup is not wired, or
+`502 HERMES_UNREACHABLE` when the gateway lookup fails.
 
 ### `GET /api/secret`
 Reveals one secret value on demand (the console's per-field "eye"

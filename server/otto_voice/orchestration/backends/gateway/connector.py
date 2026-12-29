@@ -1,20 +1,9 @@
-"""Gateway connector — agent-backend HTTP client.
+"""HTTP connector for the Hermes agent gateway.
 
-Drives the conversation between the voice server and an *agent
-backend* (the LLM-powered system that interprets the user's voice
-turn and produces a spoken reply). Two upstream gateway providers are
-supported, selected at runtime via `gateway.gateway_provider`:
-
-- ``"openclaw"`` (default) — OpenClaw Gateway
-  OpenAI-compatible API. Provider-specific request shape lives in
-  `gateway/openclaw.py`.
-- ``"hermes"`` — Hermes Gateway. Provider-specific request shape lives
-  in `gateway/hermes.py`.
-
-Response parsing, error handling, and the shared
-`[VOICE_INTERCOM_INSTRUCTION:]` block (which describes the
-``[VOICE_CONTINUE]`` conversation-mode protocol) are provider-agnostic
-and live here.
+Drives the conversation between the voice server and Hermes, including
+chat context, recent voice memory, response parsing, error handling,
+and the ``[VOICE_CONTINUE]`` conversation-mode protocol. The Hermes
+request shape lives in `gateway/hermes.py`.
 """
 from __future__ import annotations
 
@@ -157,14 +146,11 @@ class GatewayConnector(Protocol):
 
 
 def voice_intercom_instruction() -> str:
-    """Provider-agnostic instruction block (ORCH-R6A).
+    """Instruction block sent to Hermes (ORCH-R6A).
 
     Tells the receiving agent how to behave on the voice channel:
     plain-text reply, no agent-side TTS, and how to opt into
-    conversation mode via the ``[VOICE_CONTINUE]`` marker. Shared
-    between the OpenClaw and Hermes provider builders so the
-    ``[VOICE_CONTINUE]`` protocol works identically regardless of
-    which gateway is selected.
+    conversation mode via the ``[VOICE_CONTINUE]`` marker.
     """
     return (
         "[VOICE_INTERCOM_INSTRUCTION: This message arrived via the "
@@ -181,18 +167,14 @@ def voice_intercom_instruction() -> str:
 
 
 class GatewayHttpConnector:
-    """Default HTTP implementation. Dispatches on `gateway_provider`."""
+    """HTTP implementation for the Hermes agent gateway."""
 
     def __init__(
         self,
         base_url: str,
         gateway_token: str,
         *,
-        agent_target: str = "openclaw/default",
-        message_channel: str | None = "telegram",
-        backend_model_override: str | None = None,
         conversation_enabled: bool = True,
-        gateway_provider: str = "openclaw",
         timeout_ms: int = 12000,
         hermes_session_id: str | None = None,
         hermes_session_title: str | None = None,
@@ -202,11 +184,7 @@ class GatewayHttpConnector:
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._token = gateway_token
-        self._agent_target = agent_target
-        self._message_channel = message_channel
-        self._backend_model_override = backend_model_override
         self._conversation_enabled = conversation_enabled
-        self._gateway_provider = gateway_provider
         self._timeout_ms = timeout_ms
         self._hermes_session_id = hermes_session_id
         self._hermes_session_title = hermes_session_title
@@ -214,10 +192,6 @@ class GatewayHttpConnector:
         self._hermes_context_messages = hermes_context_messages
         # Shared across reloads when the App passes its own (ORCH-R6D).
         self._voice_memory = voice_memory if voice_memory is not None else VoiceMemory()
-
-    @property
-    def gateway_provider(self) -> str:
-        return self._gateway_provider
 
     async def submit_voice_event(
         self,
@@ -229,68 +203,34 @@ class GatewayHttpConnector:
         # Per-call budget defaults to the connector's configured
         # `timeout_ms` (gateway.timeout_ms) unless a caller overrides it.
         budget = self._timeout_ms if budget_ms is None else budget_ms
-        # Imports are local to avoid circular references with the
-        # provider-specific helper modules.
+        # Import locally to avoid a circular reference with VoiceEvent.
         from . import hermes as hermes_provider
-        from . import openclaw as openclaw_provider
 
         # Subsystem-level visibility (Control Web Console "gateway" lane).
-        # Logs the prompt text and (below) the reply text so an operator
-        # can audit what was said to and returned by the agent. Never
-        # logs the session key or bearer token.
-        log.info(
-            "gateway: prompt -> %s provider: %s",
-            self._gateway_provider,
-            voice_event.text,
-        )
+        # Never logs the session key or bearer token.
+        log.info("gateway: prompt -> %s", voice_event.text)
         url = f"{self._base_url}/v1/chat/completions"
         timeout = aiohttp.ClientTimeout(total=budget / 1000.0)
         try:
             async with aiohttp.ClientSession(timeout=timeout) as session:
-                # Pydantic Literal["openclaw", "hermes"] on
-                # GatewayConfig.gateway_provider guarantees one of these
-                # two branches is taken; no else fallthrough exists.
-                if self._gateway_provider == "openclaw":
-                    headers = openclaw_provider.build_headers(
-                        token=self._token,
-                        session_key=session_key,
-                        message_channel=self._message_channel,
-                        backend_model_override=self._backend_model_override,
-                    )
-                    body = openclaw_provider.build_body(
-                        voice_event=voice_event,
-                        agent_target=self._agent_target,
-                        instruction=voice_intercom_instruction(),
-                    )
-                elif self._gateway_provider == "hermes":  # pragma: no branch
-                    session_id = await self._resolve_hermes_session_id(
-                        session, session_key
-                    )
-                    history = await self._hermes_context_history(session, session_id)
-                    history += self._voice_memory.recent(session_key)
-                    headers = hermes_provider.build_headers(
-                        token=self._token,
-                        session_key=session_key,
-                    )
-                    body = hermes_provider.build_body(
-                        voice_event=voice_event,
-                        instruction=voice_intercom_instruction(),
-                        history=history,
-                    )
-                async with session.post(
-                    url,
-                    headers=headers,
-                    json=body,
-                ) as resp:
+                session_id = await self._resolve_hermes_session_id(session, session_key)
+                history = await self._hermes_context_history(session, session_id)
+                history += self._voice_memory.recent(session_key)
+                headers = hermes_provider.build_headers(
+                    token=self._token,
+                    session_key=session_key,
+                )
+                body = hermes_provider.build_body(
+                    voice_event=voice_event,
+                    instruction=voice_intercom_instruction(),
+                    history=history,
+                )
+                async with session.post(url, headers=headers, json=body) as resp:
                     if resp.status >= 400:
                         # Never discard the error body: status, error code
                         # and message are what make a refusal diagnosable.
                         detail = http_error_detail(resp.status, await resp.text())
-                        log.warning(
-                            "gateway: %s provider refused the turn: %s",
-                            self._gateway_provider,
-                            detail,
-                        )
+                        log.warning("gateway: Hermes refused the turn: %s", detail)
                         if resp.status in (401, 403):
                             raise GatewayAuthError(detail)
                         if resp.status in (404, 409):
@@ -298,13 +238,8 @@ class GatewayHttpConnector:
                         raise GatewayError(f"HTTP_{resp.status}", detail)
                     payload = await resp.json()
                     reply = self._parse_response(payload)
-                    if self._gateway_provider == "hermes":
-                        self._voice_memory.remember(session_key, voice_event.text, reply.text)
-                    log.info(
-                        "gateway: reply <- %s provider: %s",
-                        self._gateway_provider,
-                        reply.text,
-                    )
+                    self._voice_memory.remember(session_key, voice_event.text, reply.text)
+                    log.info("gateway: reply <- %s", reply.text)
                     return reply
         except asyncio.TimeoutError as e:
             raise GatewayTimeout() from e

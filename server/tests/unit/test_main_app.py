@@ -868,7 +868,7 @@ async def test_hermes_sessions_success(monkeypatch, tmp_path, cfg_dict, free_tcp
         app = App()
         cfg_dict["gateway"] = {
             "base_url": f"http://127.0.0.1:{port}", "gateway_token": "T",
-            "session_key": "S", "gateway_provider": "hermes",
+            "session_key": "S",
         }
         app.config_store.apply(cfg_dict)
         res = await app._hermes_sessions()  # type: ignore[attr-defined]
@@ -889,7 +889,7 @@ async def test_hermes_sessions_unreachable(monkeypatch, tmp_path, cfg_dict, free
     dead_port = free_tcp_port()  # nothing listening
     cfg_dict["gateway"] = {
         "base_url": f"http://127.0.0.1:{dead_port}", "gateway_token": "T",
-        "session_key": "S", "gateway_provider": "hermes",
+        "session_key": "S",
     }
     app.config_store.apply(cfg_dict)
     res = await app._hermes_sessions()  # type: ignore[attr-defined]

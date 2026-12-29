@@ -282,11 +282,7 @@ class App:
         gateway = GatewayHttpConnector(
             base_url=cfg.gateway.base_url,
             gateway_token=cfg.gateway.gateway_token,
-            agent_target=cfg.gateway.agent_target,
-            message_channel=cfg.gateway.message_channel,
-            backend_model_override=cfg.gateway.backend_model_override,
             conversation_enabled=cfg.conversation.enabled,
-            gateway_provider=cfg.gateway.gateway_provider,
             timeout_ms=cfg.gateway.timeout_ms,
             hermes_session_id=cfg.gateway.hermes_session_id,
             hermes_session_title=cfg.gateway.hermes_session_title,

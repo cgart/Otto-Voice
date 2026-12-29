@@ -12,7 +12,7 @@ tests in test_orchestrator.py:
 - _handle_wake fast-exits when state was un-armed before run() saw it
 - _finalize_capture short-circuits when called with no capture
 - AU BackendError path
-- OpenClaw error path
+- Hermes gateway error path
 - playback failure path
 - no output device available path
 - signal_sink=None branches across the lifecycle
@@ -98,7 +98,7 @@ class _AU:
         return self.output
 
 
-class _OC:
+class _Gateway:
     def __init__(self, reply: str | Exception = "ok") -> None:
         self.reply = reply
         self.events: list[VoiceEvent] = []
@@ -144,7 +144,7 @@ def _au_directed(text="hi") -> AudioUnderstanding:
 async def _orch_factory(
     *,
     au=None,
-    oc=None,
+    gateway=None,
     tts=None,
     player=None,
     state=None,
@@ -165,7 +165,7 @@ async def _orch_factory(
             config=cfg,
             wake_engine_factory=wake_factory or (lambda s: FakeWakeEngine(satellite_id=s)),
             au_backend=au or _AU(_au_directed()),
-            gateway=oc or _OC(),
+            gateway=gateway or _Gateway(),
             tts=tts or _TTS(),
             media=media,
             player=player or FakePlayer(devices=["Living Room speaker"]),
@@ -486,14 +486,14 @@ async def test_au_backend_error_with_no_signal_sink():
 
 
 # ---------------------------------------------------------------------------
-# OpenClaw error path
+# Hermes gateway error path
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_openclaw_error_with_no_signal_sink():
-    oc = _OC(GatewayError("X", "boom"))
-    orch, media, state = await _orch_factory(oc=oc)
+async def test_gateway_error_with_no_signal_sink():
+    gateway = _Gateway(GatewayError("X", "boom"))
+    orch, media, state = await _orch_factory(gateway=gateway)
     try:
         await orch.on_satellite_connection("sat1", True)
         runner = asyncio.create_task(orch.run())

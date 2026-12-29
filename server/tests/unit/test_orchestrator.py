@@ -75,7 +75,7 @@ class FakeAU:
         return self.output
 
 
-class FakeOpenClaw:
+class FakeGateway:
     def __init__(self, reply: str = "Sure thing.", conversation_continue: bool = False) -> None:
         self.reply = reply
         self.conversation_continue = conversation_continue
@@ -168,7 +168,7 @@ async def test_full_flow_happy_path():
             is_directed_at_assistant=True,
         )
     )
-    oc = FakeOpenClaw(reply="hello there")
+    gateway = FakeGateway(reply="hello there")
     tts = FakeTts()
     signals = FakeSignals()
     media = MediaServer(MediaConfig(port=0))
@@ -186,7 +186,7 @@ async def test_full_flow_happy_path():
             config=cfg,
             wake_engine_factory=factory,
             au_backend=au,
-            gateway=oc,
+            gateway=gateway,
             tts=tts,
             media=media,
             player=player,
@@ -218,7 +218,7 @@ async def test_full_flow_happy_path():
         snap = sm.snapshot()
         assert snap.last_transcript == "hi otto"
         assert snap.last_speaker == "Alex"
-        assert oc.events, "OpenClaw should have been called"
+        assert gateway.events, "Hermes gateway should have been called"
         assert tts.calls, "TTS should have been invoked"
         assert player.calls, "Player should have been called"
         assert signals.processing_started == 1
@@ -250,7 +250,7 @@ async def test_drops_when_not_directed():
             is_directed_at_assistant=False,
         )
     )
-    oc = FakeOpenClaw()
+    gateway = FakeGateway()
     tts = FakeTts()
     signals = FakeSignals()
     media = MediaServer(MediaConfig(port=0))
@@ -266,7 +266,7 @@ async def test_drops_when_not_directed():
             config=cfg,
             wake_engine_factory=factory,
             au_backend=au,
-            gateway=oc,
+            gateway=gateway,
             tts=tts,
             media=media,
             player=player,
@@ -291,8 +291,8 @@ async def test_drops_when_not_directed():
             if sm.state == RuntimeState.IDLE and sm.snapshot().last_transcript:
                 break
             await asyncio.sleep(0.05)
-        # OpenClaw should NOT have been called
-        assert not oc.events
+        # The Hermes gateway should NOT have been called
+        assert not gateway.events
         # TTS not called either
         assert not tts.calls
         assert signals.processing_started == 1
@@ -333,7 +333,7 @@ async def test_mute_blocks_wake():
             config=cfg,
             wake_engine_factory=lambda s: FakeWakeEngine(satellite_id=s),
             au_backend=au,
-            gateway=FakeOpenClaw(),
+            gateway=FakeGateway(),
             tts=FakeTts(),
             media=media,
             player=FakePlayer(devices=["Living Room speaker"]),
@@ -435,7 +435,7 @@ async def test_manual_start_capture_works_without_wake_engine():
             is_directed_at_assistant=True,
         )
     )
-    oc = FakeOpenClaw(reply="done")
+    gateway = FakeGateway(reply="done")
     tts = FakeTts()
     signals = FakeSignals()
     media = MediaServer(MediaConfig(port=0))
@@ -446,7 +446,7 @@ async def test_manual_start_capture_works_without_wake_engine():
             config=cfg,
             wake_engine_factory=lambda _sat_id: (_ for _ in ()).throw(RuntimeError("no model")),
             au_backend=au,
-            gateway=oc,
+            gateway=gateway,
             tts=tts,
             media=media,
             player=FakePlayer(devices=["Living Room speaker"]),
@@ -464,7 +464,7 @@ async def test_manual_start_capture_works_without_wake_engine():
                 break
             await asyncio.sleep(0.05)
         assert sm.snapshot().last_transcript == "start now"
-        assert oc.events
+        assert gateway.events
         assert signals.processing_started == 1
         assert signals.tts_texts == ["done"]
         assert signals.finished == 1
@@ -476,7 +476,7 @@ async def test_manual_start_capture_works_without_wake_engine():
 
 # ------------------------------------------------------------------------
 # Reply-handling edge cases. These exercise the orchestrator's contract
-# with the OpenClaw connector: empty/NO_REPLY replies must NOT trigger
+# with the Hermes connector: empty/NO_REPLY replies must NOT trigger
 # TTS/playback but must still finish the turn cleanly so the bridge
 # returns to ambient mode.
 # ------------------------------------------------------------------------
@@ -530,7 +530,7 @@ async def test_empty_or_no_reply_skips_tts_and_finishes_turn(reply: str):
     sm.set_output_device(cfg.playback.default_device)
 
     au = FakeAU(_au_directed("hi"))
-    oc = FakeOpenClaw(reply=reply)
+    gateway = FakeGateway(reply=reply)
     tts = FakeTts()
     signals = FakeSignals()
     media = MediaServer(MediaConfig(port=0))
@@ -542,7 +542,7 @@ async def test_empty_or_no_reply_skips_tts_and_finishes_turn(reply: str):
             config=cfg,
             wake_engine_factory=lambda s: FakeWakeEngine(satellite_id=s),
             au_backend=au,
-            gateway=oc,
+            gateway=gateway,
             tts=tts,
             media=media,
             player=player,
@@ -553,7 +553,7 @@ async def test_empty_or_no_reply_skips_tts_and_finishes_turn(reply: str):
         await _drive_turn_to_idle(orch, sm)
 
         assert sm.state == RuntimeState.IDLE
-        assert oc.events, "OpenClaw should have been called"
+        assert gateway.events, "Hermes gateway should have been called"
         # No TTS / no playback for empty / NO_REPLY responses.
         assert tts.calls == []
         assert player.calls == []
@@ -585,7 +585,7 @@ async def test_tts_error_emits_turn_error_and_idle_reset():
             raise TtsError("BOOM", "synthesizer crashed")
 
     au = FakeAU(_au_directed("hi"))
-    oc = FakeOpenClaw(reply="hello")
+    gateway = FakeGateway(reply="hello")
     signals = FakeSignals()
     media = MediaServer(MediaConfig(port=0))
     await media.start()
@@ -596,7 +596,7 @@ async def test_tts_error_emits_turn_error_and_idle_reset():
             config=cfg,
             wake_engine_factory=lambda s: FakeWakeEngine(satellite_id=s),
             au_backend=au,
-            gateway=oc,
+            gateway=gateway,
             tts=FailingTts(),
             media=media,
             player=player,
@@ -627,7 +627,7 @@ async def test_capture_started_signal_includes_wake_triggered_flag():
     sm.set_output_device(cfg.playback.default_device)
 
     au = FakeAU(_au_directed("hello"))
-    oc = FakeOpenClaw(reply="ok")
+    gateway = FakeGateway(reply="ok")
     tts = FakeTts()
     signals = FakeSignals()
     media = MediaServer(MediaConfig(port=0))
@@ -639,7 +639,7 @@ async def test_capture_started_signal_includes_wake_triggered_flag():
             config=cfg,
             wake_engine_factory=lambda _: (_ for _ in ()).throw(RuntimeError("no model")),
             au_backend=au,
-            gateway=oc,
+            gateway=gateway,
             tts=tts,
             media=media,
             player=FakePlayer(devices=["Living Room speaker"]),
@@ -697,7 +697,7 @@ async def test_inject_understanding_rejected_when_not_idle():
     media = MediaServer(MediaConfig(port=0))
     await media.start()
     try:
-        orch = _make_inject_orch(sm, cfg, gateway=FakeOpenClaw(), media=media)
+        orch = _make_inject_orch(sm, cfg, gateway=FakeGateway(), media=media)
         assert await orch.inject_understanding(_au_directed("hi")) is False
         assert sm.state == RuntimeState.UNCONFIGURED
     finally:
@@ -710,17 +710,17 @@ async def test_inject_understanding_drives_state_machine_and_plays():
     TTS → playback → cooldown path and returns to IDLE."""
     cfg = _make_config()
     sm = _idle_sm(cfg)
-    oc = FakeOpenClaw(reply="hello there")
+    gateway = FakeGateway(reply="hello there")
     signals = FakeSignals()
     media = MediaServer(MediaConfig(port=0))
     await media.start()
     try:
-        orch = _make_inject_orch(sm, cfg, gateway=oc, signals=signals, media=media)
+        orch = _make_inject_orch(sm, cfg, gateway=gateway, signals=signals, media=media)
         assert await orch.inject_understanding(_au_directed("hi otto")) is True
         await orch._turn_task  # type: ignore[attr-defined]
         assert sm.state == RuntimeState.IDLE
         # The simulated transcript reached the gateway and was spoken.
-        assert oc.events and "hi otto" in oc.events[0].text
+        assert gateway.events and "hi otto" in gateway.events[0].text
         assert orch._tts.calls and orch._player.calls  # type: ignore[attr-defined]
         assert sm.snapshot().last_transcript == "hi otto"
         assert signals.processing_started == 1 and signals.finished == 1
@@ -734,17 +734,17 @@ async def test_inject_understanding_drops_non_directed_through_state_machine():
     PROCESSING → ERROR → IDLE (no gateway call)."""
     cfg = _make_config()
     sm = _idle_sm(cfg)
-    oc = FakeOpenClaw()
+    gateway = FakeGateway()
     media = MediaServer(MediaConfig(port=0))
     await media.start()
     try:
-        orch = _make_inject_orch(sm, cfg, gateway=oc, media=media)
+        orch = _make_inject_orch(sm, cfg, gateway=gateway, media=media)
         au = _au_directed("overheard")
         au.is_directed_at_assistant = False
         assert await orch.inject_understanding(au) is True
         await orch._turn_task  # type: ignore[attr-defined]
         assert sm.state == RuntimeState.IDLE
-        assert oc.events == []  # never reached the gateway
+        assert gateway.events == []  # never reached the gateway
     finally:
         await media.stop()
 
@@ -756,11 +756,11 @@ async def test_inject_understanding_never_opens_conversation_followup():
     cfg = _make_config()
     sm = _idle_sm(cfg)
     sm.set_satellite_connected(True)
-    oc = FakeOpenClaw(reply="sure", conversation_continue=True)
+    gateway = FakeGateway(reply="sure", conversation_continue=True)
     media = MediaServer(MediaConfig(port=0))
     await media.start()
     try:
-        orch = _make_inject_orch(sm, cfg, gateway=oc, media=media)
+        orch = _make_inject_orch(sm, cfg, gateway=gateway, media=media)
         assert await orch.inject_understanding(_au_directed("hi")) is True
         await orch._turn_task  # type: ignore[attr-defined]
         assert sm.state == RuntimeState.IDLE  # IDLE, not CAPTURING
@@ -822,7 +822,7 @@ async def _run_inject_and_get_volume(cfg, sm, *, selector=None, monitor=None) ->
             config=cfg,
             wake_engine_factory=lambda s: FakeWakeEngine(satellite_id=s),
             au_backend=FakeAU(_au_directed()),
-            gateway=FakeOpenClaw(reply="hello"),
+            gateway=FakeGateway(reply="hello"),
             tts=FakeTts(),
             media=media,
             player=player,
@@ -914,7 +914,7 @@ async def test_idle_frames_sample_loudness_and_broadcast():
         config=cfg,
         wake_engine_factory=lambda s: FakeWakeEngine(satellite_id=s),
         au_backend=FakeAU(_au_directed()),
-        gateway=FakeOpenClaw(),
+        gateway=FakeGateway(),
         tts=FakeTts(),
         media=MediaServer(MediaConfig(port=0)),
         player=FakePlayer(devices=["Living Room speaker"]),
@@ -941,11 +941,11 @@ async def test_start_then_end_capture_runs_turn():
     end runs the full capture → AU → gateway → TTS → playback turn."""
     cfg = _make_config()
     sm = _idle_sm(cfg)
-    oc = FakeOpenClaw(reply="ok")
+    gateway = FakeGateway(reply="ok")
     media = MediaServer(MediaConfig(port=0))
     await media.start()
     try:
-        orch = _make_inject_orch(sm, cfg, gateway=oc, media=media)
+        orch = _make_inject_orch(sm, cfg, gateway=gateway, media=media)
         assert await orch.start_capture("console-mic") is True
         assert sm.state == RuntimeState.CAPTURING
         for _ in range(3):
@@ -957,7 +957,7 @@ async def test_start_then_end_capture_runs_turn():
                 break
             await asyncio.sleep(0.01)
         assert sm.state == RuntimeState.IDLE
-        assert oc.events  # AU + gateway ran on the streamed audio
+        assert gateway.events  # AU + gateway ran on the streamed audio
     finally:
         await media.stop()
 
@@ -969,7 +969,7 @@ async def test_end_capture_without_active_capture_returns_false():
     media = MediaServer(MediaConfig(port=0))
     await media.start()
     try:
-        orch = _make_inject_orch(sm, cfg, gateway=FakeOpenClaw(), media=media)
+        orch = _make_inject_orch(sm, cfg, gateway=FakeGateway(), media=media)
         assert await orch.end_capture("console-mic") is False
     finally:
         await media.stop()
@@ -983,7 +983,7 @@ async def test_force_capture_replies_even_when_not_directed():
     sm = _idle_sm(cfg)
     au = _au_directed("test test 1 2 3")
     au.is_directed_at_assistant = False  # would normally drop the turn
-    oc = FakeOpenClaw(reply="hi")
+    gateway = FakeGateway(reply="hi")
     media = MediaServer(MediaConfig(port=0))
     await media.start()
     try:
@@ -992,7 +992,7 @@ async def test_force_capture_replies_even_when_not_directed():
             config=cfg,
             wake_engine_factory=lambda s: FakeWakeEngine(satellite_id=s),
             au_backend=FakeAU(au),
-            gateway=oc,
+            gateway=gateway,
             tts=FakeTts(),
             media=media,
             player=FakePlayer(devices=["Living Room speaker"]),
@@ -1007,7 +1007,7 @@ async def test_force_capture_replies_even_when_not_directed():
                 break
             await asyncio.sleep(0.01)
         assert sm.state == RuntimeState.IDLE
-        assert oc.events  # forced through despite is_directed_at_assistant=False
+        assert gateway.events  # forced through despite is_directed_at_assistant=False
     finally:
         await media.stop()
 
@@ -1023,7 +1023,7 @@ async def test_drop_satellite_clears_stale_prebuffer_between_sessions():
     media = MediaServer(MediaConfig(port=0))
     await media.start()
     try:
-        orch = _make_inject_orch(sm, cfg, gateway=FakeOpenClaw(), media=media)
+        orch = _make_inject_orch(sm, cfg, gateway=FakeGateway(), media=media)
         # First session streams audio into the ring.
         assert await orch.start_capture("console-mic") is True
         for _ in range(3):

@@ -11,10 +11,10 @@ Target gaps surfaced by `pytest --cov-branch --cov-report=term-missing`:
 - profiles: SelectionContext default fields.
 - AU base: BackendError repr / parser empty input.
 - TTS base: TtsTimeout default detail.
-- OpenClaw connector: timeout, transport error, empty body, generic
+- Hermes connector: timeout, transport error, empty body, generic
   4xx/5xx, payload missing 'choices', payload string-typecheck.
 - config: every required_secrets branch (Gemini AU missing, Gemini TTS
-  missing, Piper backend (no secret), missing OpenClaw token AND
+  missing, Piper backend (no secret), missing gateway token AND
   session_key), corrupt JSON load returning None, ConfigStore.config
   property after apply.
 """
@@ -393,12 +393,12 @@ def test_tts_error_codes():
 
 
 # ---------------------------------------------------------------------------
-# OpenClaw connector — error edges
+# Hermes connector — error edges
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_openclaw_transport_error_raises_openclaw_error(free_tcp_port):
+async def test_gateway_transport_error_raises_gateway_error(free_tcp_port):
     """Connect to a port nobody's listening on -> aiohttp.ClientError -> TRANSPORT."""
     port = free_tcp_port()
     conn = GatewayHttpConnector(f"http://127.0.0.1:{port}", "tok")
@@ -408,7 +408,7 @@ async def test_openclaw_transport_error_raises_openclaw_error(free_tcp_port):
 
 
 @pytest.mark.asyncio
-async def test_openclaw_asyncio_timeout_path(monkeypatch):
+async def test_gateway_asyncio_timeout_path(monkeypatch):
     """Force asyncio.TimeoutError to surface as GatewayTimeout."""
     import asyncio
     import aiohttp
@@ -435,12 +435,17 @@ async def test_openclaw_asyncio_timeout_path(monkeypatch):
 
     monkeypatch.setattr(aiohttp, "ClientSession", _Sess)
     conn = GatewayHttpConnector("http://127.0.0.1:1", "tok")
+
+    async def no_context_session(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(conn, "_resolve_hermes_session_id", no_context_session)
     with pytest.raises(GatewayTimeout):
         await conn.submit_voice_event("S", VoiceEvent(text="x"))
 
 
 @pytest.mark.asyncio
-async def test_openclaw_5xx_generic_error_path(aiohttp_test_server):
+async def test_gateway_5xx_generic_error_path(aiohttp_test_server):
     """Server returns 503 -> generic GatewayError(HTTP_503)."""
     from aiohttp import web
 
@@ -457,7 +462,7 @@ async def test_openclaw_5xx_generic_error_path(aiohttp_test_server):
 
 
 @pytest.mark.asyncio
-async def test_openclaw_parse_response_choices_missing(aiohttp_test_server):
+async def test_gateway_parse_response_choices_missing(aiohttp_test_server):
     from aiohttp import web
 
     async def h(request):
@@ -473,7 +478,7 @@ async def test_openclaw_parse_response_choices_missing(aiohttp_test_server):
 
 
 @pytest.mark.asyncio
-async def test_openclaw_parse_response_content_not_string(aiohttp_test_server):
+async def test_gateway_parse_response_content_not_string(aiohttp_test_server):
     from aiohttp import web
 
     async def h(request):
@@ -520,12 +525,12 @@ async def aiohttp_test_server():
         await r.cleanup()
 
 
-def test_openclaw_voice_event_default_metadata():
+def test_voice_event_default_metadata():
     ev = VoiceEvent(text="hi")
     assert ev.metadata == {}
 
 
-def test_openclaw_error_subclass_default_details():
+def test_gateway_error_subclass_default_details():
     assert "AUTH" in str(GatewayAuthError())
     assert "SESSION" in str(GatewaySessionError())
     assert "TIMEOUT" in str(GatewayTimeout())
@@ -550,14 +555,14 @@ def _base_payload(**over):
     return p
 
 
-def test_config_missing_openclaw_token(tmp_path: Path):
+def test_config_missing_gateway_token(tmp_path: Path):
     p = _base_payload()
     p["gateway"]["gateway_token"] = ""
     cfg = ConfigStore(tmp_path / "r.json").apply(p)
     assert "gateway.gateway_token" in cfg.required_secrets()
 
 
-def test_config_missing_openclaw_session(tmp_path: Path):
+def test_config_missing_gateway_session(tmp_path: Path):
     p = _base_payload()
     p["gateway"]["session_key"] = ""
     cfg = ConfigStore(tmp_path / "r.json").apply(p)
@@ -579,7 +584,7 @@ def test_config_missing_gemini_tts_when_selected(tmp_path: Path):
 def test_config_piper_tts_no_required_secret(tmp_path: Path):
     p = _base_payload(tts={"backend": "piper"})
     cfg = ConfigStore(tmp_path / "r.json").apply(p)
-    # Piper has no API key requirement; only openclaw + AU secrets remain.
+    # Piper has no API key requirement; only gateway + AU secrets remain.
     missing = cfg.required_secrets()
     assert all("piper" not in m for m in missing)
 

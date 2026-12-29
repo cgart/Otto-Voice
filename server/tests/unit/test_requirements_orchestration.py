@@ -122,7 +122,7 @@ class FakeAU:
         return self.output
 
 
-class FakeOpenClaw:
+class FakeGateway:
     def __init__(self, reply: str = "Sure.", conversation_continue: bool = False) -> None:
         self.reply = reply
         self.conversation_continue = conversation_continue
@@ -223,7 +223,7 @@ async def test_per_satellite_resources_created_on_connect():
     try:
         orch = Orchestrator(
             state=sm, config=cfg, wake_engine_factory=factory,
-            au_backend=FakeAU(), gateway=FakeOpenClaw(),
+            au_backend=FakeAU(), gateway=FakeGateway(),
             tts=FakeTts(), media=media, player=FakePlayer(),
         )
         await orch.on_satellite_connection("sat1", True)
@@ -249,7 +249,7 @@ async def test_per_satellite_resources_dropped_on_disconnect():
     try:
         orch = Orchestrator(
             state=sm, config=cfg, wake_engine_factory=factory,
-            au_backend=FakeAU(), gateway=FakeOpenClaw(),
+            au_backend=FakeAU(), gateway=FakeGateway(),
             tts=FakeTts(), media=media, player=FakePlayer(),
         )
         await orch.on_satellite_connection("sat1", True)
@@ -275,7 +275,7 @@ async def test_start_wake_stream_primes_satellite_without_capture():
         orch = Orchestrator(
             state=sm, config=cfg,
             wake_engine_factory=lambda s: FakeWakeEngine(satellite_id=s),
-            au_backend=FakeAU(), gateway=FakeOpenClaw(),
+            au_backend=FakeAU(), gateway=FakeGateway(),
             tts=FakeTts(), media=media, player=FakePlayer(),
         )
         assert await orch.start_wake_stream("console-mic") is True
@@ -299,7 +299,7 @@ async def test_start_wake_stream_returns_false_when_busy():
         orch = Orchestrator(
             state=sm, config=cfg,
             wake_engine_factory=lambda s: FakeWakeEngine(satellite_id=s),
-            au_backend=FakeAU(), gateway=FakeOpenClaw(),
+            au_backend=FakeAU(), gateway=FakeGateway(),
             tts=FakeTts(), media=media, player=FakePlayer(),
         )
         assert await orch.start_wake_stream("console-mic") is False
@@ -333,7 +333,7 @@ async def test_at_most_one_capture_session():
     try:
         orch = Orchestrator(
             state=sm, config=cfg, wake_engine_factory=factory,
-            au_backend=FakeAU(), gateway=FakeOpenClaw(),
+            au_backend=FakeAU(), gateway=FakeGateway(),
             tts=FakeTts(), media=media, player=FakePlayer(devices=["Living Room speaker"]),
         )
         runner = asyncio.create_task(orch.run())
@@ -387,7 +387,7 @@ async def test_wake_not_admitted_below_confidence():
         orch = Orchestrator(
             state=sm, config=cfg,
             wake_engine_factory=lambda sid: LowConfidenceEngine(),
-            au_backend=FakeAU(), gateway=FakeOpenClaw(),
+            au_backend=FakeAU(), gateway=FakeGateway(),
             tts=FakeTts(), media=media, player=FakePlayer(),
         )
         runner = asyncio.create_task(orch.run())
@@ -430,7 +430,7 @@ async def test_wake_hit_records_timestamp():
     try:
         orch = Orchestrator(
             state=sm, config=cfg, wake_engine_factory=factory,
-            au_backend=FakeAU(), gateway=FakeOpenClaw(),
+            au_backend=FakeAU(), gateway=FakeGateway(),
             tts=FakeTts(), media=media, player=FakePlayer(devices=["Living Room speaker"]),
         )
         runner = asyncio.create_task(orch.run())
@@ -481,7 +481,7 @@ async def test_capture_started_signal_fired():
     try:
         orch = Orchestrator(
             state=sm, config=cfg, wake_engine_factory=factory,
-            au_backend=FakeAU(), gateway=FakeOpenClaw(),
+            au_backend=FakeAU(), gateway=FakeGateway(),
             tts=FakeTts(), media=media, player=FakePlayer(devices=["Living Room speaker"]),
             signal_sink=signals,
         )
@@ -534,7 +534,7 @@ async def test_au_error_calls_notify_turn_error():
     try:
         orch = Orchestrator(
             state=sm, config=cfg, wake_engine_factory=factory,
-            au_backend=ErrorAU(), gateway=FakeOpenClaw(),
+            au_backend=ErrorAU(), gateway=FakeGateway(),
             tts=FakeTts(), media=media, player=FakePlayer(devices=["Living Room speaker"]),
             signal_sink=signals,
         )
@@ -596,7 +596,7 @@ async def test_profile_selector_called_once_per_turn():
     try:
         orch = Orchestrator(
             state=sm, config=cfg, wake_engine_factory=factory,
-            au_backend=FakeAU(), gateway=FakeOpenClaw(),
+            au_backend=FakeAU(), gateway=FakeGateway(),
             tts=FakeTts(), media=media,
             player=FakePlayer(devices=["Living Room speaker"]),
             profile_selector=TrackingSelector(),
@@ -654,7 +654,7 @@ async def test_volume_from_profile_not_snapshot():
         player = FakePlayer(devices=["Living Room speaker"])
         orch = Orchestrator(
             state=sm, config=cfg, wake_engine_factory=factory,
-            au_backend=FakeAU(), gateway=FakeOpenClaw(),
+            au_backend=FakeAU(), gateway=FakeGateway(),
             tts=FakeTts(), media=media, player=player,
         )
         runner = asyncio.create_task(orch.run())
@@ -785,9 +785,9 @@ def test_voice_event_metadata_defaults_empty():
 # ---------------------------------------------------------------------------
 
 
-def test_openclaw_connector_protocol_satisfied_by_fake():
-    """@req ORCH-R61: FakeOpenClaw satisfies GatewayConnector protocol."""
-    fake: GatewayConnector = FakeOpenClaw()
+def test_gateway_connector_protocol_satisfied_by_fake():
+    """@req ORCH-R61: FakeGateway satisfies GatewayConnector protocol."""
+    fake: GatewayConnector = FakeGateway()
     assert hasattr(fake, "submit_voice_event")
 
 
@@ -796,19 +796,19 @@ def test_openclaw_connector_protocol_satisfied_by_fake():
 # ---------------------------------------------------------------------------
 
 
-def test_openclaw_auth_error_is_openclaw_error():
+def test_gateway_auth_error_is_gateway_error():
     """@req ORCH-R64: GatewayAuthError is a subclass of GatewayError."""
     err = GatewayAuthError("detail")
     assert isinstance(err, GatewayError)
 
 
-def test_openclaw_session_error_is_openclaw_error():
+def test_gateway_session_error_is_gateway_error():
     """@req ORCH-R64: GatewaySessionError is a subclass of GatewayError."""
     err = GatewaySessionError("detail")
     assert isinstance(err, GatewayError)
 
 
-def test_openclaw_timeout_is_openclaw_error():
+def test_gateway_timeout_is_gateway_error():
     """@req ORCH-R64: GatewayTimeout is a subclass of GatewayError."""
     err = GatewayTimeout("detail")
     assert isinstance(err, GatewayError)
@@ -922,7 +922,7 @@ async def test_no_signal_sink_orchestrator_runs():
     try:
         orch = Orchestrator(
             state=sm, config=cfg, wake_engine_factory=factory,
-            au_backend=FakeAU(), gateway=FakeOpenClaw(),
+            au_backend=FakeAU(), gateway=FakeGateway(),
             tts=FakeTts(), media=media,
             player=FakePlayer(devices=["Living Room speaker"]),
             signal_sink=None,  # explicitly no sink
