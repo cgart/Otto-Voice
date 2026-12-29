@@ -98,9 +98,9 @@ PARAM_META: dict[str, dict[str, Any]] = {
         "Gemini model used to analyse the audio clip (e.g. 'gemini-2.5-pro').")},
     "audio_understanding.gemini.prompt": {"provider": None, "widget": "textarea", "help": (
         "Prompt sent to Gemini for each captured clip. It MUST keep returning the same "
-        "JSON schema (the orchestrator parses is_intelligible_speech / "
-        "is_directed_at_assistant to decide whether to run the turn). Edit to tune "
-        "directedness/transcription behaviour; leave blank to use the built-in default.")},
+        "JSON schema including the optional 'route' field. Use the literal token {history} "
+        "to insert the recent voice-turn list; if it is absent, the prompt is sent "
+        "unchanged. JSON braces elsewhere are literal text, never format fields.")},
     "audio_understanding.gemini.timeout_ms": {"provider": None, "help": (
         "Per-call budget (ms) for the Gemini audio-understanding request before "
         "the turn is aborted.")},
@@ -205,11 +205,16 @@ PARAM_META: dict[str, dict[str, Any]] = {
         "is required.")},
     "esphome.host": {"provider": None, "help": (
         "IP/hostname of the Home Assistant Voice PE device. Otto connects to it over "
-        "the ESPHome native API and drives its mic + LED ring. EMPTY = bridge "
-        "disabled. Setting this takes over from the legacy OTTO_ESPHOME_* env vars on "
+        "the ESPHome native API and drives its mic + LED ring. EMPTY keeps "
+        "the environment/default bridge settings. Setting this takes over from the "
+        "legacy OTTO_ESPHOME_* env vars on "
         "the next reload.")},
     "esphome.port": {"provider": None, "help": (
         "ESPHome native API port on the device (default 6053).")},
+    "esphome.mdns_timeout_s": {"provider": None, "help": (
+        "Seconds to wait for an mDNS-only answer for .local satellite names "
+        "before falling back to normal DNS (default 3). Refreshed on every "
+        "connection attempt.")},
     "esphome.udp_port": {"provider": None, "help": (
         "Local UDP port the bridge listens on for audio from the ESPHome device. "
         "0 (default) lets the OS pick an ephemeral port. Set a fixed port (e.g. 6055, "
@@ -223,6 +228,35 @@ PARAM_META: dict[str, dict[str, Any]] = {
     "esphome.satellite_id": {"provider": None, "help": (
         "Logical satellite id Otto uses for this device's audio stream "
         "(default 'otto_ai_assistant').")},
+    "home_routing.enabled": {"provider": None, "help": (
+        "Route pure home-control requests to a separate home agent endpoint "
+        "instead of the main gateway backend. Off by default.")},
+    "home_routing.base_url": {"provider": None, "help": (
+        "Base URL of the home agent endpoint. Requests go to "
+        "{base_url}/v1/chat/completions and {base_url}/api/sessions. The bearer "
+        "key comes from the OTTO_HOME_AGENT_KEY environment variable, not runtime.json.")},
+    "home_routing.model": {"provider": None, "help": (
+        "Value sent as the request body 'model' field to the home agent endpoint.")},
+    "home_routing.timeout_ms": {"provider": None, "help": (
+        "Per-call budget (ms) for the home agent reply before the turn falls back "
+        "to the main gateway backend.")},
+    "home_routing.session_prefix": {"provider": None, "help": (
+        "Prefix used when Otto creates a fresh home-agent session id.")},
+    "home_routing.session_idle_s": {"provider": None, "help": (
+        "A listed existing session must have been active within this many seconds "
+        "to be reused.")},
+    "home_routing.history_turns": {"provider": None, "help": (
+        "How many previous voice turns are given to the audio-understanding step "
+        "as routing context.")},
+    "home_routing.followup_window_s": {"provider": None, "help": (
+        "Previous turns older than this (seconds) are ignored when deciding "
+        "whether a follow-up keeps the previous route.")},
+    "home_routing.persona": {"provider": None, "widget": "textarea", "help": (
+        "System persona sent to the home agent. Plain text, no markdown. Edit to "
+        "tune the spoken style and language behaviour.")},
+    "home_routing.pass_token": {"provider": None, "help": (
+        "If the home agent replies with exactly this token (case-insensitive, ignoring "
+        "trailing punctuation), Otto falls back to the main gateway backend.")},
 }
 
 

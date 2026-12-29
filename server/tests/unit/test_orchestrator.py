@@ -64,7 +64,13 @@ class FakeAU:
         self.output = output
         self.calls: list[AudioClip] = []
 
-    async def understand(self, clip: AudioClip, *, budget_ms: int = 8000) -> AudioUnderstanding:
+    async def understand(
+        self,
+        clip: AudioClip,
+        *,
+        budget_ms: int = 8000,
+        effective_prompt: str | None = None,
+    ) -> AudioUnderstanding:
         self.calls.append(clip)
         return self.output
 

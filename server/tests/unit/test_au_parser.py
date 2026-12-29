@@ -55,3 +55,31 @@ def test_defaults_for_optional_fields():
     assert au.heard == ""
     assert au.background.type == "unknown"
     assert au.actions == []
+    assert au.route == "main"
+
+
+def test_route_home_preserved():
+    d = dict(VALID)
+    d["route"] = "home"
+    au = parse_understanding_json(d)
+    assert au.route == "home"
+
+
+def test_route_main_preserved():
+    d = dict(VALID)
+    d["route"] = "main"
+    au = parse_understanding_json(d)
+    assert au.route == "main"
+
+
+def test_missing_route_defaults_to_main():
+    au = parse_understanding_json(dict(VALID))
+    assert au.route == "main"
+
+
+@pytest.mark.parametrize("bad", [123, " unknown ", ["home"], {"route": "home"}])
+def test_invalid_route_defaults_to_main(bad):
+    d = dict(VALID)
+    d["route"] = bad
+    au = parse_understanding_json(d)
+    assert au.route == "main"

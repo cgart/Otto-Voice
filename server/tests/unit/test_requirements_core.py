@@ -127,6 +127,9 @@ def test_esphome_bridge_config_defaults_and_bounds():
     assert ec.host == "" and ec.port == 6053
     assert ec.satellite_id == "otto_ai_assistant"
     assert ec.password == "" and ec.noise_psk == ""
+    assert ec.mdns_timeout_s == 3.0
+    with pytest.raises(ValidationError):
+        EsphomeBridgeConfig(mdns_timeout_s=0)
     with pytest.raises(ValidationError):
         EsphomeBridgeConfig(port=0)
     with pytest.raises(ValidationError):

@@ -188,6 +188,34 @@ async def test_get_config_redacts_secrets_after_configure(web):
 
 
 @pytest.mark.asyncio
+async def test_effective_prompt_preview_unconfigured_409(web):
+    server, *_ = web
+    async with aiohttp.ClientSession() as s:
+        async with s.get(f"{_url(server)}/api/effective_prompt_preview") as r:
+            assert r.status == 409
+
+
+@pytest.mark.asyncio
+async def test_effective_prompt_preview_with_example_history(web):
+    server, *_ = web
+    async with aiohttp.ClientSession() as s:
+        await _configure(s, server)
+        # Enable home routing so the routing section is rendered.
+        async with s.post(
+            f"{_url(server)}/api/control/reload",
+            json=_bootstrap_payload(home_routing={"enabled": True}),
+        ) as r:
+            assert r.status == 200
+        async with s.get(f"{_url(server)}/api/effective_prompt_preview") as r:
+            assert r.status == 200
+            data = await r.json()
+            assert "effective_prompt" in data
+            prompt = data["effective_prompt"]
+            assert "Recent voice turns" in prompt
+            assert "Soll ich die beiden abschliessen?" in prompt
+
+
+@pytest.mark.asyncio
 async def test_get_config_loads_from_disk_when_store_not_yet_applied(web, tmp_path):
     """`config or load()` second branch: a runtime.json exists on disk
     but the store instance has not applied it in-process yet."""

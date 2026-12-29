@@ -19,8 +19,9 @@ stay on the server.
 The bridge can be configured two ways, with config taking precedence
 (CORE-R87):
 
-- **Control Web Console / config** — the `esphome` section of
-  `RuntimeConfig` (a tab next to *gateway* in the console). Setting
+- **Control Web Console / Home Assistant / config** — the `esphome`
+  section of `RuntimeConfig` (a console tab next to *gateway* and the
+  HA connection options). Setting
   `esphome.host` activates the bridge and **takes over** from the env
   vars on the next reload; `main.App._apply_esphome_bridge` rebuilds the
   bridge only when the effective settings change.
@@ -30,8 +31,9 @@ The bridge can be configured two ways, with config taking precedence
 
 | Config field | Env var | Default | Purpose |
 |--------------|---------|---------|---------|
-| `esphome.host` | `OTTO_ESPHOME_HOST` | `""` = bridge disabled | ESPHome device host/IP. |
+| `esphome.host` | `OTTO_ESPHOME_HOST` | `""` = no config override | ESPHome device host/IP; empty preserves environment/default bridge settings. |
 | `esphome.port` | `OTTO_ESPHOME_PORT` | `6053` | ESPHome native API port. |
+| `esphome.mdns_timeout_s` | `OTTO_ESPHOME_MDNS_TIMEOUT_S` | `3.0` | Seconds to wait for mDNS-only resolution of `.local` names before normal-DNS fallback. |
 | `esphome.udp_port` | `OTTO_ESPHOME_UDP_PORT` | `0` = OS picks a random ephemeral port | Local UDP port the bridge listens on for device audio. Set a fixed port (e.g. `6055`, outside the OS ephemeral range) when the satellite is behind a firewall rule. |
 | `esphome.password` | `OTTO_ESPHOME_PASSWORD` | `""` | ESPHome API password, if any. |
 | `esphome.noise_psk` | `OTTO_ESPHOME_NOISE_PSK` | `""` | ESPHome noise-encryption PSK (must equal the device `api.encryption.key`). |
@@ -46,6 +48,25 @@ The bridge can be configured two ways, with config taking precedence
   streams PCM16-LE / 16 kHz / mono datagrams to that port. Every
   datagram is forwarded as a frame to the same orchestrator entry
   point the WebSocket ingest uses (`on_frame(satellite_id, bytes)`).
+
+### Address resolution and reconnects
+
+- Literal IP addresses are passed through unchanged and logged as
+  `literal`. Hostnames not ending in `.local` retain aioesphomeapi's
+  existing resolution behaviour and are logged as `dns`.
+- For a `.local` name, the bridge uses the client's zeroconf manager and
+  aioesphomeapi's mDNS-only resolver. It passes the returned literal
+  address list to `APIClient`, so the library's IP fast path is used and
+  the system DNS result is never raced or dialled. Resolution waits at
+  most `esphome.mdns_timeout_s` (default 3 seconds).
+- If mDNS returns no addresses or fails, the bridge logs a WARNING and
+  falls back to normal DNS. A successful connection logs the actual
+  address at INFO with its source: `mdns`, `dns`, or `literal`.
+- Address resolution runs immediately before every
+  `start_resolve_host()` attempt. Reconnections therefore re-resolve
+  instead of reusing an earlier address. Changing `esphome.host` through
+  `/reload` stops the old bridge and starts a new one when the effective
+  settings change; identical settings remain a no-op.
 
 ## Behavioral rules
 

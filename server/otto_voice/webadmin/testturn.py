@@ -34,7 +34,8 @@ DEFAULT_TEST_TEMPLATE = """{
   "actions": [],
   "scene": "home",
   "is_intelligible_speech": true,
-  "is_directed_at_assistant": true
+  "is_directed_at_assistant": true,
+  "route": "main"
 }"""
 
 

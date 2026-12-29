@@ -1,12 +1,12 @@
 {
   "domain": "otto_voice",
   "name": "Otto Voice",
-  "version": "0.1.0",
-  "documentation": "https://github.com/cgart/otto-voice",
-  "issue_tracker": "https://github.com/cgart/otto-voice/issues",
   "codeowners": ["@cgart"],
   "config_flow": true,
-  "iot_class": "local_push",
+  "documentation": "https://github.com/cgart/Otto-Voice",
   "integration_type": "service",
-  "requirements": ["aiohttp>=3.9"]
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/cgart/Otto-Voice/issues",
+  "requirements": ["aiohttp>=3.9"],
+  "version": "0.1.0"
 }

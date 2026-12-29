@@ -3,17 +3,17 @@
     "step": {
       "user": {
         "title": "Otto Voice — server",
-        "description": "Enter the base URL of your Otto Voice server (e.g. http://otto-voice:8766).",
+        "description": "Enter the base URL of your Otto Voice server.",
         "data": {
           "voice_server_base_url": "Voice server URL"
         },
         "data_description": {
-          "voice_server_base_url": "Base URL of the Otto Voice server's control API (port 8766 by default)."
+          "voice_server_base_url": "Base URL of the Otto Voice server's control API."
         }
       },
       "settings": {
         "title": "Otto Voice — agent gateway",
-        "description": "Select the agent gateway that answers voice turns. The next step only shows the fields relevant to your choice.",
+        "description": "Select the agent gateway that answers voice turns.",
         "data": {
           "gateway_provider": "Agent gateway provider"
         },
@@ -25,6 +25,11 @@
         "title": "Otto Voice — configuration",
         "description": "Backends, secrets and defaults are pushed to the server. Secrets are stored privately in HA and never exposed as entities.",
         "data": {
+          "esphome_host": "ESPHome satellite host",
+          "esphome_port": "ESPHome port",
+          "esphome_password": "ESPHome password",
+          "esphome_noise_psk": "ESPHome Noise PSK",
+          "esphome_satellite_id": "ESPHome satellite ID",
           "gateway_base_url": "Gateway base URL",
           "gateway_token": "Gateway token",
           "gateway_session_key": "Gateway session key",
@@ -35,26 +40,31 @@
           "speech_synthesis_backend": "Speech synthesis backend",
           "gemini_api_key": "Gemini API key",
           "elevenlabs_api_key": "ElevenLabs API key",
-          "elevenlabs_voice_id": "ElevenLabs voice id",
+          "elevenlabs_voice_id": "ElevenLabs voice ID",
           "default_output_device": "Default output device",
           "default_volume_profile": "Default volume profile",
           "room_name": "Room name"
         },
         "data_description": {
-          "gateway_base_url": "Base URL of the agent gateway that hosts the AI agent answering voice turns. The Hermes API server listens on port 8642 by default, e.g. http://192.168.1.50:8642. Otto Voice POSTs to /v1/chat/completions under this URL.",
-          "gateway_token": "Token for authenticating with the gateway, sent as 'Authorization: Bearer …'. For Hermes this is the deployment's API_SERVER_KEY.",
-          "gateway_session_key": "Routes each voice turn to a named agent session on the gateway, so spoken questions share that session's full context. Sent as the X-Hermes-Session-Key header (OpenClaw: x-openclaw-session-key). For Hermes use the channel-scoped key of the existing session, e.g. telegram:123456789.",
-          "gateway_agent_target": "Sent as the request body's 'model' field; OpenClaw routes it to the agent. Default: openclaw/default.",
-          "gateway_message_channel": "Sent as the x-openclaw-message-channel header; pins the synthetic channel context the target session expects. Default: telegram.",
-          "gateway_backend_model_override": "Optional: forces a specific underlying LLM on the OpenClaw session (sent as x-openclaw-model). Leave empty to use the session's default.",
-          "audio_understanding_backend": "Multimodal AI that analyzes captured audio (transcript, speaker, tone, whether speech was directed at Otto).",
-          "speech_synthesis_backend": "TTS engine used to speak agent replies on the cast device.",
+          "esphome_host": "Optional satellite hostname or IP. Empty host keeps the server's environment/default bridge settings.",
+          "esphome_port": "ESPHome native API port (1-65535, default 6053).",
+          "esphome_password": "Optional ESPHome API password; used when a host is configured.",
+          "esphome_noise_psk": "Optional Base64 Noise pre-shared key; used when a host is configured.",
+          "esphome_satellite_id": "Logical satellite ID attributed to this device's audio.",
+          "gateway_base_url": "Base URL of the agent gateway that answers voice turns.",
+          "gateway_token": "Bearer token used to authenticate with the gateway.",
+          "gateway_session_key": "Channel-scoped key that routes voice turns to an agent session.",
+          "gateway_agent_target": "Agent or model identifier sent to OpenClaw.",
+          "gateway_message_channel": "Channel context sent to OpenClaw with each request.",
+          "gateway_backend_model_override": "Optional underlying model override for OpenClaw; leave empty to use the session default.",
+          "audio_understanding_backend": "Multimodal AI that analyzes captured audio.",
+          "speech_synthesis_backend": "TTS engine used to speak agent replies.",
           "gemini_api_key": "Used for audio understanding and, if selected, Gemini TTS.",
           "elevenlabs_api_key": "Only needed when ElevenLabs is the speech synthesis backend.",
-          "elevenlabs_voice_id": "ElevenLabs voice to synthesize replies with.",
-          "default_output_device": "Chromecast / Google Nest device that plays Otto's replies.",
+          "elevenlabs_voice_id": "ElevenLabs voice used to synthesize replies.",
+          "default_output_device": "Cast device that plays Otto's replies.",
           "default_volume_profile": "Volume profile applied when a reply starts playing.",
-          "room_name": "Human-readable room label included in voice events sent to the agent."
+          "room_name": "Human-readable room label included in voice events."
         }
       }
     },
@@ -65,8 +75,20 @@
   "options": {
     "step": {
       "init": {
-        "title": "Otto Voice — agent gateway",
-        "description": "Select the agent gateway that answers voice turns. The next step only shows the fields relevant to your choice.",
+        "title": "Otto Voice — settings",
+        "description": "Choose a settings section. Sections other than Connection edit the live server configuration.",
+        "menu_options": {
+          "connection": "Connection and credentials",
+          "conversation": "Conversation",
+          "audio_understanding": "Audio understanding",
+          "home_routing": "Home routing",
+          "playback": "Playback",
+          "wakeword": "Wake word"
+        }
+      },
+      "connection": {
+        "title": "Otto Voice — connection",
+        "description": "Select the agent gateway provider.",
         "data": {
           "gateway_provider": "Agent gateway provider"
         },
@@ -75,11 +97,17 @@
         }
       },
       "details": {
-        "title": "Otto Voice — reconfigure",
+        "title": "Otto Voice — connection and credentials",
+        "description": "Save connection details and HA-owned credentials. Saving reloads the entry and merges credentials without replacing other server settings.",
         "data": {
+          "voice_server_base_url": "Voice server URL",
+          "esphome_host": "ESPHome satellite host",
+          "esphome_port": "ESPHome port",
+          "esphome_password": "ESPHome password",
+          "esphome_noise_psk": "ESPHome Noise PSK",
+          "esphome_satellite_id": "ESPHome satellite ID",
           "gateway_base_url": "Gateway base URL",
           "gateway_token": "Gateway token",
-          "gateway_session_key": "Gateway session key",
           "gateway_agent_target": "Agent target",
           "gateway_message_channel": "Message channel",
           "gateway_backend_model_override": "Backend model override (optional)",
@@ -87,28 +115,130 @@
           "speech_synthesis_backend": "Speech synthesis backend",
           "gemini_api_key": "Gemini API key",
           "elevenlabs_api_key": "ElevenLabs API key",
-          "elevenlabs_voice_id": "ElevenLabs voice id",
+          "elevenlabs_voice_id": "ElevenLabs voice ID",
           "default_output_device": "Default output device",
           "default_volume_profile": "Default volume profile",
           "room_name": "Room name"
         },
         "data_description": {
-          "gateway_base_url": "Base URL of the agent gateway that hosts the AI agent answering voice turns. The Hermes API server listens on port 8642 by default, e.g. http://192.168.1.50:8642. Otto Voice POSTs to /v1/chat/completions under this URL.",
-          "gateway_token": "Token for authenticating with the gateway, sent as 'Authorization: Bearer …'. For Hermes this is the deployment's API_SERVER_KEY.",
-          "gateway_session_key": "Routes each voice turn to a named agent session on the gateway, so spoken questions share that session's full context. Sent as the X-Hermes-Session-Key header (OpenClaw: x-openclaw-session-key). For Hermes use the channel-scoped key of the existing session, e.g. telegram:123456789.",
-          "gateway_agent_target": "Sent as the request body's 'model' field; OpenClaw routes it to the agent. Default: openclaw/default.",
-          "gateway_message_channel": "Sent as the x-openclaw-message-channel header; pins the synthetic channel context the target session expects. Default: telegram.",
-          "gateway_backend_model_override": "Optional: forces a specific underlying LLM on the OpenClaw session (sent as x-openclaw-model). Leave empty to use the session's default.",
-          "audio_understanding_backend": "Multimodal AI that analyzes captured audio (transcript, speaker, tone, whether speech was directed at Otto).",
-          "speech_synthesis_backend": "TTS engine used to speak agent replies on the cast device.",
-          "gemini_api_key": "Used for audio understanding and, if selected, Gemini TTS.",
-          "elevenlabs_api_key": "Only needed when ElevenLabs is the speech synthesis backend.",
-          "elevenlabs_voice_id": "ElevenLabs voice to synthesize replies with.",
-          "default_output_device": "Chromecast / Google Nest device that plays Otto's replies.",
+          "voice_server_base_url": "Base URL of the Otto Voice server's control API.",
+          "esphome_host": "Live server value. .local names are resolved via mDNS on every connection attempt.",
+          "esphome_port": "Live server value; ESPHome native API port (1-65535).",
+          "esphome_password": "HA-owned credential. Leave empty to keep the existing server secret.",
+          "esphome_noise_psk": "HA-owned credential. Leave empty to keep the existing server secret.",
+          "esphome_satellite_id": "Live server value; logical ID attributed to this satellite's audio.",
+          "gateway_base_url": "Base URL of the agent gateway that answers voice turns.",
+          "gateway_token": "Bearer token used to authenticate with the gateway. Empty values are not pushed.",
+          "gateway_agent_target": "Agent or model identifier sent to OpenClaw.",
+          "gateway_message_channel": "Channel context sent to OpenClaw with each request.",
+          "gateway_backend_model_override": "Optional underlying model override for OpenClaw; leave empty to use the session default.",
+          "audio_understanding_backend": "Multimodal AI that analyzes captured audio.",
+          "speech_synthesis_backend": "TTS engine used to speak agent replies.",
+          "gemini_api_key": "Used for audio understanding and, if selected, Gemini TTS. Empty values are not pushed.",
+          "elevenlabs_api_key": "Used for ElevenLabs TTS. Empty values are not pushed.",
+          "elevenlabs_voice_id": "ElevenLabs voice used to synthesize replies.",
+          "default_output_device": "Cast device that plays Otto's replies.",
           "default_volume_profile": "Volume profile applied when a reply starts playing.",
-          "room_name": "Human-readable room label included in voice events sent to the agent."
+          "room_name": "Human-readable room label included in voice events."
+        }
+      },
+      "conversation": {
+        "title": "Otto Voice — conversation",
+        "description": "Edit live gateway session and conversation settings on the server.",
+        "data": {
+          "session_key": "Gateway session key",
+          "timeout_ms": "Gateway timeout (ms)",
+          "hermes_context_messages": "Hermes context messages",
+          "enabled": "Conversation mode enabled",
+          "max_consecutive_turns": "Maximum consecutive turns"
+        },
+        "data_description": {
+          "session_key": "Channel-scoped key that routes voice turns to an agent session.",
+          "timeout_ms": "Time allowed for each gateway reply, from 1000 to 120000 ms.",
+          "hermes_context_messages": "Number of recent Hermes messages read as context, from 0 to 500; 0 disables chat context.",
+          "enabled": "Allow a reply to reopen the microphone without a new wake word.",
+          "max_consecutive_turns": "Maximum back-to-back turns, from 1 to 50, before a new wake word is required."
+        }
+      },
+      "audio_understanding": {
+        "title": "Otto Voice — audio understanding",
+        "description": "Edit the live Gemini audio-understanding model, timeout and prompt.",
+        "data": {
+          "model": "Gemini model",
+          "timeout_ms": "Gemini timeout (ms)",
+          "prompt": "Audio-understanding prompt"
+        },
+        "data_description": {
+          "model": "Gemini model used to analyze captured audio.",
+          "timeout_ms": "Time allowed for each analysis request, from 1000 to 120000 ms.",
+          "prompt": "Multiline prompt sent to Gemini. Preserve the expected JSON schema and the literal {history} placeholder."
+        }
+      },
+      "home_routing": {
+        "title": "Otto Voice — home routing",
+        "description": "Edit live routing to the separate home agent.",
+        "data": {
+          "enabled": "Home routing enabled",
+          "base_url": "Home agent base URL",
+          "model": "Home agent model",
+          "timeout_ms": "Home agent timeout (ms)",
+          "session_prefix": "Session prefix",
+          "session_idle_s": "Session idle lifetime (s)",
+          "history_turns": "History turns",
+          "followup_window_s": "Follow-up window (s)",
+          "persona": "Home agent persona",
+          "pass_token": "Pass token"
+        },
+        "data_description": {
+          "enabled": "Route pure home-control requests to the home agent instead of the main gateway.",
+          "base_url": "Base URL of the OpenAI-compatible home agent endpoint.",
+          "model": "Model identifier sent to the home agent.",
+          "timeout_ms": "Time allowed for a home agent reply, from 1000 to 60000 ms.",
+          "session_prefix": "Prefix used when creating a home agent session ID.",
+          "session_idle_s": "How long a home agent session remains reusable, from 0 to 86400 seconds.",
+          "history_turns": "Recent turns supplied as routing context, from 0 to 10.",
+          "followup_window_s": "Age limit for follow-up routing context, from 0 to 86400 seconds.",
+          "persona": "Multiline system persona that controls the home agent's spoken style.",
+          "pass_token": "Reply token that passes a home-routed turn back to the main gateway."
+        }
+      },
+      "playback": {
+        "title": "Otto Voice — playback",
+        "description": "Edit live clip, cooldown, profile-volume and automatic-volume settings.",
+        "data": {
+          "min_clip_ms": "Minimum clip duration (ms)",
+          "cooldown_seconds": "Playback cooldown (s)",
+          "silent": "Silent profile volume",
+          "quiet": "Quiet profile volume",
+          "normal": "Normal profile volume",
+          "loud": "Loud profile volume",
+          "enabled": "Automatic volume enabled"
+        },
+        "data_description": {
+          "min_clip_ms": "Pad shorter clips to this duration, from 0 to 30000 ms; 0 disables padding.",
+          "cooldown_seconds": "Quiet period after playback, from 0 to 3600 seconds.",
+          "silent": "Volume for the silent profile, from 0 to 100.",
+          "quiet": "Volume for the quiet profile, from 0 to 100.",
+          "normal": "Volume for the normal profile, from 0 to 100.",
+          "loud": "Volume for the loud profile, from 0 to 100.",
+          "enabled": "Choose a volume profile automatically from measured room loudness."
+        }
+      },
+      "wakeword": {
+        "title": "Otto Voice — wake word",
+        "description": "Edit live wake-word detection sensitivity and cooldown.",
+        "data": {
+          "confidence_threshold": "Confidence threshold",
+          "cooldown_seconds": "Wake-word cooldown (s)"
+        },
+        "data_description": {
+          "confidence_threshold": "Minimum detection confidence, from 0 to 1.",
+          "cooldown_seconds": "Minimum gap between accepted wake-word triggers, from 0 to 3600 seconds."
         }
       }
+    },
+    "error": {
+      "cannot_connect": "Cannot connect to the Otto Voice server. Check the connection and try again."
     }
   }
 }

@@ -50,8 +50,12 @@ class GeminiAudioUnderstandingBackend:
         clip: AudioClip,
         *,
         budget_ms: int | None = None,
+        effective_prompt: str | None = None,
     ) -> AudioUnderstanding:
         timeout_ms = budget_ms if budget_ms is not None else self._timeout_ms
+        prompt = effective_prompt if effective_prompt is not None else self._prompt
+        if effective_prompt is not None:
+            log.debug("Gemini AU using assembled effective prompt")
         log.info(
             "Gemini AU request start model=%s duration_ms=%s timeout_ms=%s bytes=%s",
             self._model,
@@ -60,14 +64,22 @@ class GeminiAudioUnderstandingBackend:
             len(clip.pcm16),
         )
         try:
-            result = await asyncio.wait_for(self._understand(clip), timeout=timeout_ms / 1000.0)
+            result = await asyncio.wait_for(
+                self._understand(clip, prompt),
+                timeout=timeout_ms / 1000.0,
+            )
             log.info("Gemini AU request ok model=%s duration_ms=%s", self._model, clip.duration_ms)
             return result
-        except asyncio.TimeoutError as e:
-            log.warning("Gemini AU timeout model=%s duration_ms=%s timeout_ms=%s", self._model, clip.duration_ms, timeout_ms)
+        except TimeoutError as e:
+            log.warning(
+                "Gemini AU timeout model=%s duration_ms=%s timeout_ms=%s",
+                self._model,
+                clip.duration_ms,
+                timeout_ms,
+            )
             raise BackendTimeout("gemini timeout") from e
 
-    async def _understand(self, clip: AudioClip) -> AudioUnderstanding:
+    async def _understand(self, clip: AudioClip, prompt: str) -> AudioUnderstanding:
         try:
             from google import genai  # type: ignore
             from google.genai import types as gtypes  # type: ignore
@@ -84,7 +96,7 @@ class GeminiAudioUnderstandingBackend:
                 model=self._model,
                 contents=[
                     gtypes.Part.from_bytes(data=wav, mime_type="audio/wav"),
-                    self._prompt,
+                    prompt,
                 ],
                 config=gtypes.GenerateContentConfig(
                     response_mime_type="application/json",

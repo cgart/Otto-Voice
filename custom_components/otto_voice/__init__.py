@@ -8,27 +8,14 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .api_client import OttoVoiceClient
-from .const import (
-    CONF_AU_BACKEND,
-    CONF_BASE_URL,
-    CONF_DEFAULT_OUTPUT_DEVICE,
-    CONF_DEFAULT_VOLUME_PROFILE,
-    CONF_ELEVENLABS_KEY,
-    CONF_ELEVENLABS_VOICE,
-    CONF_GATEWAY_AGENT_TARGET,
-    CONF_GATEWAY_BASE_URL,
-    CONF_GATEWAY_MESSAGE_CHANNEL,
-    CONF_GATEWAY_MODEL_OVERRIDE,
-    CONF_GATEWAY_PROVIDER,
-    CONF_GATEWAY_SESSION,
-    CONF_GATEWAY_TOKEN,
-    CONF_GEMINI_KEY,
-    CONF_ROOM_NAME,
-    CONF_TTS_BACKEND,
-    DOMAIN,
-)
+from .api_client import OttoVoiceApiError, OttoVoiceClient
+from .const import CONF_BASE_URL, DOMAIN
 from .coordinator import OttoVoiceCoordinator
+from .payloads import _build_bootstrap_payload as _build_bootstrap_payload
+from .payloads import (
+    build_startup_payload,
+    payload_leaf_paths,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -43,72 +30,56 @@ PLATFORMS: list[Platform] = [
 ]
 
 
-def _build_bootstrap_payload(data: dict) -> dict:
-    """Translate HA config-entry data into the server bootstrap shape."""
-    au_backend = data[CONF_AU_BACKEND]
-    tts_backend = data[CONF_TTS_BACKEND]
+async def _async_push_startup_config(client: OttoVoiceClient, data: dict) -> None:
+    """Bootstrap a new server or merge only HA-owned credentials."""
+    try:
+        state = await client.get_state()
+        server_configured = bool(state.get("configured", False))
+        if server_configured:
+            try:
+                await client.get_config()
+            except OttoVoiceApiError as err:
+                if err.status != 404:
+                    raise
+                server_configured = False
+    except Exception as err:
+        # An unknown state must never trigger a replacing bootstrap: the
+        # server may already hold the only copy of newer settings.
+        _LOGGER.warning("Otto Voice startup config check failed; push skipped: %s", err)
+        return
 
-    au_section = {"backend": au_backend}
-    if au_backend == "gemini":
-        au_section["gemini"] = {"api_key": data.get(CONF_GEMINI_KEY, "")}
+    action, payload = build_startup_payload(data, server_configured)
+    if action == "reload" and not payload:
+        _LOGGER.info("Otto Voice startup reload skipped; no credentials to push")
+        return
 
-    tts_section = {"backend": tts_backend}
-    if tts_backend == "elevenlabs":
-        tts_section["elevenlabs"] = {
-            "api_key": data.get(CONF_ELEVENLABS_KEY, ""),
-            "voice_id": data.get(CONF_ELEVENLABS_VOICE, ""),
-        }
-    elif tts_backend == "gemini":
-        tts_section["gemini"] = {"api_key": data.get(CONF_GEMINI_KEY, "")}
-
-    return {
-        "gateway": {
-            "gateway_provider": data.get(CONF_GATEWAY_PROVIDER, "openclaw"),
-            "base_url": data[CONF_GATEWAY_BASE_URL],
-            "gateway_token": data[CONF_GATEWAY_TOKEN],
-            "session_key": data[CONF_GATEWAY_SESSION],
-            "agent_target": data.get(CONF_GATEWAY_AGENT_TARGET, "openclaw/default"),
-            "message_channel": data.get(CONF_GATEWAY_MESSAGE_CHANNEL, "telegram"),
-            "backend_model_override": data.get(CONF_GATEWAY_MODEL_OVERRIDE) or None,
-        },
-        "audio_understanding": au_section,
-        "tts": tts_section,
-        "playback": {
-            "default_device": data.get(CONF_DEFAULT_OUTPUT_DEVICE, ""),
-            "default_profile": data.get(CONF_DEFAULT_VOLUME_PROFILE, "normal"),
-        },
-        "room": {
-            "id": (data.get(CONF_ROOM_NAME) or "default").lower().replace(" ", "_"),
-            "name": data.get(CONF_ROOM_NAME, "Default Room"),
-        },
-    }
-
-
-async def _async_entry_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Reconfigure (options flow) saved: reload so the new settings are
-    pushed to the server via a fresh `/bootstrap` immediately."""
-    await hass.config_entries.async_reload(entry.entry_id)
+    try:
+        if action == "bootstrap":
+            await client.bootstrap(payload)
+        else:
+            await client.reload(payload)
+    except Exception:
+        # Validation errors can contain submitted values; do not copy them
+        # into the HA log. The server logs accepted dotted paths instead.
+        _LOGGER.warning("Otto Voice startup %s push failed", action)
+        return
+    _LOGGER.info(
+        "Otto Voice startup %s pushed paths=%s",
+        action,
+        payload_leaf_paths(payload),
+    )
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     session = async_get_clientsession(hass)
     client = OttoVoiceClient(entry.data[CONF_BASE_URL], session)
-
-    if not await client.healthz():
-        _LOGGER.warning("Otto Voice server not reachable at %s", client.base_url)
-
-    payload = _build_bootstrap_payload(dict(entry.data))
-    try:
-        await client.bootstrap(payload)
-    except Exception as e:
-        _LOGGER.warning("bootstrap push failed: %s", e)
+    await _async_push_startup_config(client, dict(entry.data))
 
     coord = OttoVoiceCoordinator(hass, client)
     await coord.async_config_entry_first_refresh()
     await coord.start_event_stream()
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coord
-    entry.async_on_unload(entry.add_update_listener(_async_entry_updated))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 

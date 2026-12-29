@@ -1,8 +1,9 @@
 """Effective runtime configuration model + persistence.
 
 The voice server starts in UNCONFIGURED. HA pushes the full config via
-POST /bootstrap. We persist it to /config/runtime.json (mode 0600) so
-restarts survive without HA being reachable.
+POST /bootstrap on first install; later starts merge only HA-owned
+credentials. We persist the effective config to /config/runtime.json
+(mode 0600) so restarts survive without HA being reachable.
 """
 from __future__ import annotations
 
@@ -56,13 +57,10 @@ class GatewayConfig(BaseModel):
     hermes_context_messages: int = Field(40, ge=0, le=500)
 
 
-# Default audio-understanding prompt for the Gemini backend. Editable at
-# runtime via `audio_understanding.gemini.prompt` (Control Web Console).
-# It must keep returning the exact JSON schema below — the orchestrator
-# parses `is_intelligible_speech` / `is_directed_at_assistant` to decide
-# whether to run the turn. Lives here (core) so it is the single source for
-# both the config default and the console editor.
-DEFAULT_GEMINI_AU_PROMPT = """You will receive a short audio clip captured by a home voice
+# Original legacy default (no ``route`` field). Captured separately so
+# existing installs that have not customised their prompt can be migrated
+# forward automatically.
+LEGACY_GEMINI_AU_PROMPT_V1 = """You will receive a short audio clip captured by a home voice
 assistant named "Otto". The clip was recorded immediately AFTER Otto's
 wake phrase was detected (e.g. "OK Otto" / "Okay Otto" / "Hey Otto" /
 "Otto"), so by default the foreground speaker has just chosen to address
@@ -101,12 +99,123 @@ Rules:
 - Output the JSON object and nothing else.
 """
 
+# Legacy dev4 default (``route`` field present, but routing instructions were
+# appended separately via ``home_routing.routing_prompt``).
+LEGACY_GEMINI_AU_PROMPT_V2 = """You will receive a short audio clip captured by a home voice
+assistant named "Otto". The clip was recorded immediately AFTER Otto's
+wake phrase was detected (e.g. "OK Otto" / "Okay Otto" / "Hey Otto" /
+"Otto"), so by default the foreground speaker has just chosen to address
+Otto.
+
+Analyze the clip and return ONLY a JSON object with this exact schema:
+
+{
+  "speaker": "<guessed identity or 'unknown'>",
+  "heard": "<verbatim transcript>",
+  "tone": "<short emotional/delivery description>",
+  "background": {"type": "<broad category>", "detail": "<short detail>"},
+  "actions": ["<non-verbal action>", ...],
+  "scene": "<short acoustic situation>",
+  "is_intelligible_speech": <true|false>,
+  "is_directed_at_assistant": <true|false>,
+  "route": "<home|main, only when routing instructions are given below>"
+}
+
+Rules:
+- "is_intelligible_speech" is false ONLY for clear non-speech or unusable speech.
+- "is_directed_at_assistant":
+  * Set TRUE if the transcript contains Otto's name or wake phrase in any
+    form (e.g. "Otto", "OK Otto", "Okay Otto", "Hey Otto"), even if the
+    rest of the sentence sounds casual or conversational. Addressing Otto
+    by name — including small talk like "Otto, how are you?" — IS directed.
+  * Otherwise set TRUE if the FOREGROUND speech is a question, command,
+    request, or remark a person could plausibly be making to a voice
+    assistant.
+  * Because the wake phrase already fired, PREFER true when uncertain.
+  * Set FALSE only when the foreground audio is clearly NOT addressed to
+    Otto — e.g. it is background TV/radio/music, or a separate
+    human-to-human conversation — AND Otto's name/wake phrase is absent.
+- Judge directedness from the FOREGROUND speaker, never from background media.
+- "route" is optional and only required when routing instructions are
+  included below; missing or invalid values are treated as "main".
+- Do NOT include fields other than the ones listed above.
+- Do NOT wrap the JSON in markdown.
+- Output the JSON object and nothing else.
+"""
+
+# Default audio-understanding prompt for the Gemini backend. Editable at
+# runtime via `audio_understanding.gemini.prompt` (Control Web Console).
+#
+# The routing history and rules are merged into the prompt itself. The
+# only placeholder is the literal ``{history}`` token, which is replaced by
+# the formatted recent-turns list before submission to Gemini.
+#
+# The orchestrator parses ``is_intelligible_speech`` /
+# ``is_directed_at_assistant`` to decide whether to run the turn, and uses
+# the ``route`` field only when home routing is enabled. Lives here (core)
+# so it is the single source for both the config default and the console
+# editor.
+DEFAULT_GEMINI_AU_PROMPT = """You will receive a short audio clip captured by a home voice
+assistant named "Otto". The clip was recorded immediately AFTER Otto's
+wake phrase was detected (e.g. "OK Otto" / "Okay Otto" / "Hey Otto" /
+"Otto"), so by default the foreground speaker has just chosen to address
+Otto.
+
+Analyze the clip and return ONLY a JSON object with this exact schema:
+
+{
+  "speaker": "<guessed identity or 'unknown'>",
+  "heard": "<verbatim transcript>",
+  "tone": "<short emotional/delivery description>",
+  "background": {"type": "<broad category>", "detail": "<short detail>"},
+  "actions": ["<non-verbal action>", ...],
+  "scene": "<short acoustic situation>",
+  "is_intelligible_speech": <true|false>,
+  "is_directed_at_assistant": <true|false>,
+  "route": "<home|main>"
+}
+
+Rules:
+- "is_intelligible_speech" is false ONLY for clear non-speech or unusable speech.
+- "is_directed_at_assistant":
+  * Set TRUE if the transcript contains Otto's name or wake phrase in any
+    form (e.g. "Otto", "OK Otto", "Okay Otto", "Hey Otto"), even if the
+    rest of the sentence sounds casual or conversational. Addressing Otto
+    by name — including small talk like "Otto, how are you?" — IS directed.
+  * Otherwise set TRUE if the FOREGROUND speech is a question, command,
+    request, or remark a person could plausibly be making to a voice
+    assistant.
+  * Because the wake phrase already fired, PREFER true when uncertain.
+  * Set FALSE only when the foreground audio is clearly NOT addressed to
+    Otto — e.g. it is background TV/radio/music, or a separate
+    human-to-human conversation — AND Otto's name/wake phrase is absent.
+- Judge directedness from the FOREGROUND speaker, never from background media.
+- Do NOT include fields other than the ones listed above.
+- Do NOT wrap the JSON in markdown.
+- Output the JSON object and nothing else.
+
+Recent voice turns (newest last):
+{history}
+
+In addition to the analysis above, decide whether the current request is a
+pure home-control command or question about the house (lights,
+climate/temperature, doors/windows/locks, appliances like vacuum or sauna,
+sensors, media devices in the house, scenes). Use `"route": "home"` only for
+such pure home requests. For anything else, mixed requests, general knowledge,
+chat, jokes, or if uncertain, use `"route": "main"`. A follow-up without its
+own topic (e.g. "und im Wohnzimmer?", "die andere auch", "mach es wieder
+aus") keeps the route of the most recent turn shown above; with no listed turn
+decide fresh, defaulting to `"main"`. Missing or invalid `route` values are
+treated as `"main"`."""
+
 
 class GeminiAuConfig(BaseModel):
     api_key: str
     model: str = "gemini-2.5-pro"
     # Audio-understanding prompt (editable in the console). Must preserve
     # the JSON schema the orchestrator parses; see DEFAULT_GEMINI_AU_PROMPT.
+    # The only placeholder is the literal {history} token, replaced with the
+    # formatted recent-turns list before submission to Gemini.
     prompt: str = DEFAULT_GEMINI_AU_PROMPT
     # Per-call budget for the AU request. The default is generous to
     # absorb Gemini latency on long clips in the live Voice PE setup.
@@ -235,13 +344,52 @@ class ConversationConfig(BaseModel):
     max_consecutive_turns: int = Field(8, ge=1, le=50)
 
 
+DEFAULT_HOME_ROUTING_PERSONA = (
+    "You are the household's friendly voice assistant. Answer in the language of the request. "
+    "Keep replies to one or two short spoken sentences. Use plain text only — no markdown, "
+    "lists, or emojis. Be simple and kind when the speaker is a child. If your answer ends "
+    "with a question for the listener, append the literal token [VOICE_CONTINUE]. Never read "
+    "out entity IDs."
+)
+
+class HomeRoutingConfig(BaseModel):
+    """Optional "home routing" for voice turns.
+
+    When enabled, Otto parses the ``route`` field returned by audio
+    understanding and routes pure home-control turns to a separate
+    OpenAI-compatible "home agent" endpoint instead of the main gateway
+    backend. Off by default; disabled behaviour is byte-for-byte
+    identical to a build without this section.
+
+    The ``history_turns`` and ``followup_window_s`` settings still limit the
+    recent-turn list inserted at the ``{history}`` placeholder in the
+    audio-understanding prompt, so operators can use that context even when
+    home routing itself is off.
+
+    The bearer key for the home agent comes ONLY from the OTTO_HOME_AGENT_KEY
+    environment variable and is never stored in runtime.json or logged.
+    """
+
+    enabled: bool = False
+    base_url: str | None = None
+    model: str = "hermes-agent"
+    timeout_ms: int = Field(15000, ge=1000, le=60000)
+    session_prefix: str = "voice-home-"
+    session_idle_s: int = Field(7000, ge=0)
+    history_turns: int = Field(4, ge=0, le=10)
+    followup_window_s: int = Field(600, ge=0)
+    persona: str = DEFAULT_HOME_ROUTING_PERSONA
+    pass_token: str = "PASS"
+
+
 class EsphomeBridgeConfig(BaseModel):
     """ESPHome Voice PE bridge connection.
 
     When `host` is set, Otto connects to a Home Assistant Voice PE device
     over the ESPHome native API: the device streams microphone audio to
     Otto (server-side wake detection) and Otto drives its LED ring. See
-    `docs/contracts/esphome-bridge.md`. Empty `host` = bridge disabled.
+    `docs/contracts/esphome-bridge.md`. Empty `host` leaves any
+    environment/default bridge settings unchanged.
 
     These mirror the legacy `OTTO_ESPHOME_*` env vars; a non-empty `host`
     here takes over from the env-configured bridge on (re)load.
@@ -250,6 +398,7 @@ class EsphomeBridgeConfig(BaseModel):
     host: str = ""
     port: int = Field(6053, ge=1, le=65535)
     udp_port: int = Field(0, ge=0, le=65535)
+    mdns_timeout_s: float = Field(3.0, gt=0.0, le=60.0)
     password: str = ""
     noise_psk: str = ""
     satellite_id: str = "otto_ai_assistant"
@@ -266,6 +415,7 @@ class RuntimeConfig(BaseModel):
     wakeword: WakeWordConfig = Field(default_factory=WakeWordConfig)
     room: RoomConfig = Field(default_factory=RoomConfig)
     conversation: ConversationConfig = Field(default_factory=ConversationConfig)
+    home_routing: HomeRoutingConfig = Field(default_factory=HomeRoutingConfig)
 
     def required_secrets(self) -> list[str]:
         """Return the list of REQUIRED secret slot names for the
@@ -288,6 +438,73 @@ class RuntimeConfig(BaseModel):
         if not self.gateway.session_key:
             missing.append("gateway.session_key")
         return missing
+
+
+SECRET_LEAF_NAMES = frozenset({"api_key", "gateway_token", "password", "noise_psk"})
+
+
+def changed_paths(old: dict | None, new: dict) -> list[str]:
+    """Return sorted dotted leaf paths that differ between two config dicts.
+
+    Added and removed objects are reported as their leaf paths. Empty objects
+    and scalar/object type changes are reported at the object path itself.
+    Values are deliberately never included in the returned strings.
+    """
+    before = old or {}
+    changed: list[str] = []
+
+    def added_or_removed(path: str, value) -> list[str]:
+        if isinstance(value, dict) and value:
+            paths: list[str] = []
+            for key in sorted(value):
+                paths.extend(added_or_removed(f"{path}.{key}", value[key]))
+            return paths
+        return [path]
+
+    for key in sorted(set(before) | set(new)):
+        path = key
+        if key not in before:
+            changed.extend(added_or_removed(path, new[key]))
+        elif key not in new:
+            changed.extend(added_or_removed(path, before[key]))
+        else:
+            old_value = before[key]
+            new_value = new[key]
+            if isinstance(old_value, dict) and isinstance(new_value, dict):
+                nested_old = old_value
+                nested_new = new_value
+                # Prefix recursive results without losing the leaf-only
+                # behaviour for nested objects.
+                for nested in changed_paths(nested_old, nested_new):
+                    changed.append(f"{path}.{nested}")
+            elif old_value != new_value:
+                changed.append(path)
+    return changed
+
+
+def redacted_config(config: RuntimeConfig) -> tuple[dict, dict[str, bool]]:
+    """Return a model dump with secret leaves nulled and their set state.
+
+    The second return value maps each secret's dotted path to whether its
+    original value was non-empty. Only the leaf names in
+    ``SECRET_LEAF_NAMES`` are treated as secrets.
+    """
+    secrets_set: dict[str, bool] = {}
+
+    def redact(value, prefix: str = ""):
+        if not isinstance(value, dict):
+            return value
+        result = {}
+        for key, item in value.items():
+            path = f"{prefix}.{key}" if prefix else key
+            if key in SECRET_LEAF_NAMES:
+                secrets_set[path] = bool(item)
+                result[key] = None
+            else:
+                result[key] = redact(item, path)
+        return result
+
+    return redact(config.model_dump()), secrets_set
 
 
 def deep_merge(base: dict, override: dict) -> dict:
@@ -322,7 +539,17 @@ class ConfigStore:
             return None
         try:
             data = json.loads(self.path.read_text())
-            self._config = RuntimeConfig.model_validate(data)
+            config = RuntimeConfig.model_validate(data)
+            # Migration: existing installs that have not customised their
+            # AU prompt get the new merged default automatically.
+            gemini = config.audio_understanding.gemini
+            if gemini and gemini.prompt in (
+                LEGACY_GEMINI_AU_PROMPT_V1,
+                LEGACY_GEMINI_AU_PROMPT_V2,
+            ):
+                gemini.prompt = DEFAULT_GEMINI_AU_PROMPT
+                self.save(config)
+            self._config = config
             return self._config
         except (json.JSONDecodeError, ValidationError):
             return None

@@ -12,7 +12,7 @@ from typing import Any, Awaitable, Callable
 from aiohttp import WSMsgType, web
 
 from .accesslog import DebugAccessLogger
-from .config import ConfigStore, RuntimeConfig
+from .config import ConfigStore, RuntimeConfig, changed_paths, redacted_config
 from .profiles import PROFILES
 from .state import RuntimeState, StateMachine
 
@@ -59,6 +59,7 @@ class ControlApi:
         app = web.Application()
         app.router.add_get("/healthz", self._healthz)
         app.router.add_get("/state", self._state_endpoint)
+        app.router.add_get("/config", self._config)
         app.router.add_post("/bootstrap", self._bootstrap)
         app.router.add_post("/reload", self._reload)
         app.router.add_post("/control/mute", self._control_mute)
@@ -108,22 +109,50 @@ class ControlApi:
 
     # ---- handlers -------------------------------------------------------
 
+    def _config_dict(self) -> dict | None:
+        cfg = self._config_store.config or self._config_store.load()
+        return cfg.model_dump() if cfg is not None else None
+
+    @staticmethod
+    def _log_accepted_change(
+        action: str, request: web.Request, old: dict | None, cfg: RuntimeConfig
+    ) -> None:
+        peer = request.remote or "unknown"
+        log.info(
+            "config %s from %s: changed=%s",
+            action,
+            peer,
+            changed_paths(old, cfg.model_dump()),
+        )
+
     async def _healthz(self, _: web.Request) -> web.Response:
         return web.json_response({"status": "ok"})
 
     async def _state_endpoint(self, _: web.Request) -> web.Response:
         return web.json_response(self._state.snapshot().as_json())
 
+    async def _config(self, _: web.Request) -> web.Response:
+        cfg = self._config_store.config or self._config_store.load()
+        if cfg is None:
+            return web.json_response(
+                {"error": {"code": "NO_CONFIG", "detail": "no persisted config"}},
+                status=404,
+            )
+        config, secrets_set = redacted_config(cfg)
+        return web.json_response({**config, "secrets_set": secrets_set})
+
     async def _bootstrap(self, request: web.Request) -> web.Response:
         try:
             payload = await request.json()
         except Exception as e:
             return self._bad(f"invalid json: {e}")
+        old = self._config_dict()
         try:
             cfg = self._config_store.apply(payload)
         except Exception as e:
             return self._bad(str(e), code="INVALID_CONFIG")
         await self._on_bootstrap(cfg)
+        self._log_accepted_change("bootstrap", request, old, cfg)
         snap = self._state.snapshot()
         return web.json_response(
             {
@@ -134,6 +163,7 @@ class ControlApi:
         )
 
     async def _reload(self, request: web.Request) -> web.Response:
+        old = self._config_dict()
         try:
             payload = await request.json() if request.can_read_body else {}
         except Exception as e:
@@ -150,6 +180,7 @@ class ControlApi:
             if cfg is None:
                 return self._bad("no persisted config", code="NO_CONFIG")
         await self._on_bootstrap(cfg)
+        self._log_accepted_change("reload", request, old, cfg)
         snap = self._state.snapshot()
         return web.json_response(
             {

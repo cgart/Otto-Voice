@@ -50,6 +50,16 @@ def test_describe_numeric_constraints_and_default():
     assert mu["minimum"] == 5 and mu["maximum"] == 60 and mu["default"] == 10
 
 
+def test_esphome_mdns_timeout_constraints_and_default():
+    params = _by_path(describe_parameters(RuntimeConfig))
+    timeout = params["esphome.mdns_timeout_s"]
+    assert timeout["type"] == "float"
+    assert timeout["exclusive_minimum"] == 0.0
+    assert timeout["maximum"] == 60.0
+    assert timeout["default"] == 3.0
+    assert "mDNS" in timeout["help"]
+
+
 def test_describe_bool_and_float_types():
     params = _by_path(describe_parameters(RuntimeConfig))
     assert params["conversation.enabled"]["type"] == "bool"

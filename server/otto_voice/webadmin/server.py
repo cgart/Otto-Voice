@@ -25,7 +25,8 @@ from typing import Any, Awaitable, Callable
 from aiohttp import web
 
 from ..core.accesslog import DebugAccessLogger
-from ..core.config import ConfigStore, RuntimeConfig
+from ..core.config import ConfigStore, RuntimeConfig, changed_paths
+from ..core.prompt import HistoryEntry, assemble_au_prompt
 from ..core.profiles import PROFILES
 from ..core.state import RuntimeState, StateMachine
 from .console import CONSOLE_HTML
@@ -51,6 +52,7 @@ MicStopHandler = Callable[[], Awaitable[None]]
 # {"ok": False, "detail": "…"}. Wired by main (which owns the
 # orchestration layer) so webadmin stays core-only (WEB-R1).
 HermesSessionsHandler = Callable[[], Awaitable[dict]]
+EffectivePromptHandler = Callable[[], Awaitable[str]]
 
 
 class WebAdminServer:
@@ -71,6 +73,7 @@ class WebAdminServer:
         on_mic_frame: MicFrameHandler | None = None,
         on_mic_stop: MicStopHandler | None = None,
         on_hermes_sessions: HermesSessionsHandler | None = None,
+        on_effective_prompt: EffectivePromptHandler | None = None,
         ssl_context: "ssl.SSLContext | None" = None,
         poll_interval: float = 1.0,
     ) -> None:
@@ -88,6 +91,7 @@ class WebAdminServer:
         self._on_mic_frame = on_mic_frame
         self._on_mic_stop = on_mic_stop
         self._on_hermes_sessions = on_hermes_sessions
+        self._on_effective_prompt = on_effective_prompt
         self._ssl_context = ssl_context
         self._poll_interval = poll_interval
         self._app = self._build_app()
@@ -108,6 +112,7 @@ class WebAdminServer:
         r.add_post("/api/config", self._set_config)
         r.add_get("/api/logs", self._get_logs)
         r.add_get("/api/test_template", self._get_test_template)
+        r.add_get("/api/effective_prompt_preview", self._get_effective_prompt_preview)
         r.add_post("/api/control/mute", self._ctl_mute)
         r.add_post("/api/control/volume", self._ctl_volume)
         r.add_post("/api/control/profile", self._ctl_profile)
@@ -145,15 +150,24 @@ class WebAdminServer:
             return self._bad("server not yet configured", code="UNCONFIGURED", status=409)
         return None
 
-    async def _apply_partial(self, payload: dict[str, Any]) -> web.Response:
+    async def _apply_partial(
+        self, payload: dict[str, Any], request: web.Request
+    ) -> web.Response:
         """Deep-merge `payload` onto the persisted config, persist, and
         re-apply via the shared reload handler. Shared by `POST
         /api/config` and `POST /api/control/reload`."""
+        old_cfg = self._config_store.config or self._config_store.load()
+        old = old_cfg.model_dump() if old_cfg is not None else None
         try:
             cfg = self._config_store.apply_partial(payload)
         except Exception as e:  # validation / merge failure
             return self._bad(str(e), code="INVALID_CONFIG")
         await self._on_reload(cfg)
+        log.info(
+            "config web console from %s: changed=%s",
+            request.remote or "unknown",
+            changed_paths(old, cfg.model_dump()),
+        )
         snap = self._state.snapshot()
         return web.json_response(
             {"accepted": True, "configured": snap.configured, "degraded": snap.degraded}
@@ -253,7 +267,7 @@ class WebAdminServer:
             merged = nest_path(path, payload["value"])
         else:
             merged = payload
-        return await self._apply_partial(merged)
+        return await self._apply_partial(merged, request)
 
     # ---- logs -----------------------------------------------------------
 
@@ -345,6 +359,31 @@ class WebAdminServer:
             {"template": DEFAULT_TEST_TEMPLATE, "placeholder": TEST_TEXT_PLACEHOLDER}
         )
 
+    async def _get_effective_prompt_preview(self, _: web.Request) -> web.Response:
+        """Read-only preview of the exact prompt sent to the AU model.
+
+        Uses an example history when no orchestrator is available so the
+        routing section is visible even before the first turn.
+        """
+        if self._on_effective_prompt is not None:
+            prompt = await self._on_effective_prompt()
+        else:
+            cfg = self._config_store.config or self._config_store.load()
+            if cfg is None:
+                return self._bad(
+                    "server not yet configured", code="UNCONFIGURED", status=409
+                )
+            example_history = [
+                HistoryEntry(
+                    age_seconds=25,
+                    transcript="Und die Schlösser?",
+                    route="home",
+                    assistant_reply="Soll ich die beiden abschliessen?",
+                )
+            ]
+            prompt = assemble_au_prompt(cfg, example_history)
+        return web.json_response({"effective_prompt": prompt})
+
     async def _ctl_test_turn(self, request: web.Request) -> web.Response:
         if (resp := self._require_configured()) is not None:
             return resp
@@ -373,7 +412,7 @@ class WebAdminServer:
         except Exception as e:
             return self._bad(f"invalid json: {e}")
         if payload:
-            return await self._apply_partial(payload)
+            return await self._apply_partial(payload, request)
         cfg = self._config_store.load()
         if cfg is None:
             return self._bad("no persisted config", code="NO_CONFIG")

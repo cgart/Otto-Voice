@@ -99,7 +99,7 @@ class FakeAU:
     def __init__(self) -> None:
         self.calls: list[AudioClip] = []
 
-    async def understand(self, clip, *, budget_ms=8000):
+    async def understand(self, clip, *, budget_ms=8000, effective_prompt: str | None = None):
         self.calls.append(clip)
         return AudioUnderstanding(
             speaker="Alex",
