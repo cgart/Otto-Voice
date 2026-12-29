@@ -205,21 +205,46 @@ class App:
 
         Called on every bootstrap/reload. An empty `host` leaves any
         existing (e.g. env-configured) bridge untouched. A non-empty `host`
-        takes over: when the effective settings change it stops the current
-        bridge and starts a new one; identical settings are a no-op, so
-        reloads that don't touch the esphome section never bounce the
+        activates runtime configuration, with unset fields falling back to
+        the environment: when the effective settings change it stops the
+        current bridge and starts a new one; identical settings are a no-op,
+        so reloads that don't touch the esphome section never bounce the
         connection.
         """
         if not ec.host.strip():
             return
+        # Resolve each field independently.  In particular, an HA form that
+        # supplies only a host must not erase secrets or the fixed UDP port
+        # configured through the environment.  model_fields_set distinguishes
+        # an explicitly supplied numeric value from a model default; empty
+        # strings and udp_port=0 are explicit "use the environment" sentinels.
+        fields_set = ec.model_fields_set
+        port = (
+            ec.port
+            if "port" in fields_set
+            else int(os.environ.get("OTTO_ESPHOME_PORT") or "6053")
+        )
+        udp_port = ec.udp_port or int(os.environ.get("OTTO_ESPHOME_UDP_PORT") or "0")
+        password = ec.password or os.environ.get("OTTO_ESPHOME_PASSWORD", "")
+        noise_psk = ec.noise_psk or os.environ.get("OTTO_ESPHOME_NOISE_PSK", "")
+        satellite_id = (
+            ec.satellite_id
+            if "satellite_id" in fields_set and ec.satellite_id
+            else os.environ.get("OTTO_ESPHOME_SATELLITE_ID") or "otto_ai_assistant"
+        )
+        mdns_timeout_s = (
+            ec.mdns_timeout_s
+            if "mdns_timeout_s" in fields_set
+            else float(os.environ.get("OTTO_ESPHOME_MDNS_TIMEOUT_S") or "3")
+        )
         desired = (
             ec.host.strip(),
-            ec.port,
-            ec.udp_port,
-            ec.password,
-            ec.noise_psk,
-            ec.satellite_id,
-            ec.mdns_timeout_s,
+            port,
+            udp_port,
+            password,
+            noise_psk,
+            satellite_id,
+            mdns_timeout_s,
         )
         if desired == self._bridge_settings:
             return

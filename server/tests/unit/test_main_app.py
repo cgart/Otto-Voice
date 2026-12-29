@@ -940,6 +940,87 @@ async def test_apply_esphome_bridge_creates_idempotent_replaces(monkeypatch, tmp
 
 
 @pytest.mark.asyncio
+async def test_apply_esphome_bridge_empty_fields_use_environment(monkeypatch, tmp_path):
+    _set_env(monkeypatch, tmp_path)
+    monkeypatch.setenv("OTTO_ESPHOME_PORT", "6054")
+    monkeypatch.setenv("OTTO_ESPHOME_UDP_PORT", "6055")
+    monkeypatch.setenv("OTTO_ESPHOME_PASSWORD", "env-password")
+    monkeypatch.setenv("OTTO_ESPHOME_NOISE_PSK", "env-psk")
+    monkeypatch.setenv("OTTO_ESPHOME_SATELLITE_ID", "env-satellite")
+    monkeypatch.setenv("OTTO_ESPHOME_MDNS_TIMEOUT_S", "1.5")
+    import otto_voice.main as main_mod
+    from otto_voice.core.config import EsphomeBridgeConfig
+
+    bridge = MagicMock()
+    bridge.start = AsyncMock()
+    bridge.stop = AsyncMock()
+    factory = MagicMock(return_value=bridge)
+    monkeypatch.setattr(main_mod, "ESPHomeVoiceBridge", factory)
+    app = main_mod.App()
+
+    await app._apply_esphome_bridge(  # type: ignore[attr-defined]
+        EsphomeBridgeConfig(
+            host="voice-satellite.local",
+            udp_port=0,
+            password="",
+            noise_psk="",
+            satellite_id="",
+        )
+    )
+
+    kwargs = factory.call_args.kwargs
+    assert kwargs["host"] == "voice-satellite.local"
+    assert kwargs["port"] == 6054
+    assert kwargs["udp_port"] == 6055
+    assert kwargs["password"] == "env-password"
+    assert kwargs["noise_psk"] == "env-psk"
+    assert kwargs["satellite_id"] == "env-satellite"
+    assert kwargs["mdns_timeout_s"] == 1.5
+
+
+@pytest.mark.asyncio
+async def test_apply_esphome_bridge_runtime_values_win_over_environment(
+    monkeypatch, tmp_path
+):
+    _set_env(monkeypatch, tmp_path)
+    monkeypatch.setenv("OTTO_ESPHOME_PORT", "6054")
+    monkeypatch.setenv("OTTO_ESPHOME_UDP_PORT", "6055")
+    monkeypatch.setenv("OTTO_ESPHOME_PASSWORD", "env-password")
+    monkeypatch.setenv("OTTO_ESPHOME_NOISE_PSK", "env-psk")
+    monkeypatch.setenv("OTTO_ESPHOME_SATELLITE_ID", "env-satellite")
+    monkeypatch.setenv("OTTO_ESPHOME_MDNS_TIMEOUT_S", "1.5")
+    import otto_voice.main as main_mod
+    from otto_voice.core.config import EsphomeBridgeConfig
+
+    bridge = MagicMock()
+    bridge.start = AsyncMock()
+    bridge.stop = AsyncMock()
+    factory = MagicMock(return_value=bridge)
+    monkeypatch.setattr(main_mod, "ESPHomeVoiceBridge", factory)
+    app = main_mod.App()
+
+    await app._apply_esphome_bridge(  # type: ignore[attr-defined]
+        EsphomeBridgeConfig(
+            host="voice-satellite.local",
+            port=6056,
+            udp_port=6057,
+            password="runtime-password",
+            noise_psk="runtime-psk",
+            satellite_id="runtime-satellite",
+            mdns_timeout_s=4.5,
+        )
+    )
+
+    kwargs = factory.call_args.kwargs
+    assert kwargs["port"] == 6056
+    assert kwargs["udp_port"] == 6057
+    assert kwargs["password"] == "runtime-password"
+    assert kwargs["noise_psk"] == "runtime-psk"
+    assert kwargs["satellite_id"] == "runtime-satellite"
+    assert kwargs["mdns_timeout_s"] == 4.5
+
+
+@pytest.mark.asyncio
 async def test_reload_host_change_restarts_running_bridge(
     monkeypatch, tmp_path, cfg_dict
 ):

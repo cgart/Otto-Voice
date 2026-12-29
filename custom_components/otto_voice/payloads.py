@@ -14,6 +14,8 @@ CONF_ELEVENLABS_KEY = "elevenlabs_api_key"
 CONF_ELEVENLABS_VOICE = "elevenlabs_voice_id"
 CONF_ESPHOME_HOST = "esphome_host"
 CONF_ESPHOME_PORT = "esphome_port"
+CONF_ESPHOME_UDP_PORT = "esphome_udp_port"
+CONF_ESPHOME_MDNS_TIMEOUT_S = "esphome_mdns_timeout_s"
 CONF_ESPHOME_PASSWORD = "esphome_password"
 CONF_ESPHOME_NOISE_PSK = "esphome_noise_psk"
 CONF_ESPHOME_SATELLITE_ID = "esphome_satellite_id"
@@ -113,15 +115,22 @@ def _build_bootstrap_payload(data: dict) -> dict:
     }
     esphome_host = (data.get(CONF_ESPHOME_HOST) or "").strip()
     if esphome_host:
-        payload["esphome"] = {
+        esphome: dict[str, Any] = {
             "host": esphome_host,
             "port": data.get(CONF_ESPHOME_PORT, 6053),
-            "password": data.get(CONF_ESPHOME_PASSWORD, ""),
-            "noise_psk": data.get(CONF_ESPHOME_NOISE_PSK, ""),
+            "udp_port": data.get(CONF_ESPHOME_UDP_PORT, 0),
+            "mdns_timeout_s": data.get(CONF_ESPHOME_MDNS_TIMEOUT_S, 3.0),
             "satellite_id": data.get(
                 CONF_ESPHOME_SATELLITE_ID, "otto_ai_assistant"
             ),
         }
+        # Empty secrets are sentinels for the server's current/environment
+        # value, not instructions to erase that value.
+        if data.get(CONF_ESPHOME_PASSWORD):
+            esphome["password"] = data[CONF_ESPHOME_PASSWORD]
+        if data.get(CONF_ESPHOME_NOISE_PSK):
+            esphome["noise_psk"] = data[CONF_ESPHOME_NOISE_PSK]
+        payload["esphome"] = esphome
     return payload
 
 
@@ -197,6 +206,8 @@ def connection_reload_payload(data: dict) -> dict:
     esphome: dict[str, Any] = {
         "host": (data.get(CONF_ESPHOME_HOST) or "").strip(),
         "port": data.get(CONF_ESPHOME_PORT, 6053),
+        "udp_port": data.get(CONF_ESPHOME_UDP_PORT, 0),
+        "mdns_timeout_s": data.get(CONF_ESPHOME_MDNS_TIMEOUT_S, 3.0),
         "satellite_id": data.get(
             CONF_ESPHOME_SATELLITE_ID, "otto_ai_assistant"
         ),
@@ -253,10 +264,16 @@ def esphome_form_defaults(server_config: dict) -> dict:
     """Read non-secret satellite defaults from the live server config."""
     host = _get_path(server_config, "esphome.host")
     port = _get_path(server_config, "esphome.port")
+    udp_port = _get_path(server_config, "esphome.udp_port")
+    mdns_timeout_s = _get_path(server_config, "esphome.mdns_timeout_s")
     satellite_id = _get_path(server_config, "esphome.satellite_id")
     return {
         CONF_ESPHOME_HOST: "" if host is None else host,
         CONF_ESPHOME_PORT: 6053 if port is None else port,
+        CONF_ESPHOME_UDP_PORT: 0 if udp_port is None else udp_port,
+        CONF_ESPHOME_MDNS_TIMEOUT_S: (
+            3.0 if mdns_timeout_s is None else mdns_timeout_s
+        ),
         CONF_ESPHOME_SATELLITE_ID: (
             "otto_ai_assistant" if satellite_id is None else satellite_id
         ),

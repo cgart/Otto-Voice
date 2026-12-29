@@ -107,7 +107,9 @@ its secrets. Server-side removal is a separate administrative operation.
 - `esphome_host` (optional string; empty preserves the server
   environment/default bridge settings)
 - `esphome_port` (optional number, 1–65535, default 6053)
-- `esphome_password` (optional password)
+- `esphome_udp_port` (optional number, 0–65535, default 0 = server/env default)
+- `esphome_mdns_timeout_s` (optional number, default 3.0 seconds)
+- `esphome_password` (optional password; empty keeps the server's current value)
 - `esphome_noise_psk` (optional password)
 - `esphome_satellite_id` (optional string)
 
@@ -118,15 +120,17 @@ The options flow opens a menu with **Connection**, **Conversation**,
 
 - **Connection** retains the provider and details steps and stores its
   values in `entry.data`. It edits the Otto Voice server URL and the
-  ESPHome satellite host, port, password, Noise PSK and satellite ID.
+  ESPHome satellite host, port, UDP port, mDNS timeout, password, Noise PSK
+  and satellite ID.
   Saving first validates the target server URL with `GET /healthz` (a
   failure shows `cannot_connect` and does not save), then reloads the
   entry, which merges only the non-empty credentials as described above.
   A following partial `POST /reload` applies the connection values and
   the `esphome` section. Empty ESPHome secret fields are omitted so the
-  existing server secrets are kept. Host, port and satellite ID are
-  pre-filled from live `GET /config` values and are not pushed on later
-  startups; only the two ESPHome secrets are HA-owned startup credentials.
+  existing server secrets are kept. Host, port, UDP port, mDNS timeout and
+  satellite ID are pre-filled from live `GET /config` values and are not
+  pushed on later startups; only the two ESPHome secrets are HA-owned
+  startup credentials.
 - Every other section pre-fills exclusively from live `GET /config` values,
   never from `entry.data`. Submit sends only that section's partial
   `POST /reload` payload. These values are not written to `entry.data` and

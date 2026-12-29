@@ -16,18 +16,35 @@ stay on the server.
 
 ## Activation (config or environment variables)
 
-The bridge can be configured two ways, with config taking precedence
-(CORE-R87):
+The bridge can be configured through runtime config, environment variables,
+or both (CORE-R87):
 
 - **Control Web Console / Home Assistant / config** — the `esphome`
   section of `RuntimeConfig` (a console tab next to *gateway* and the
-  HA connection options). Setting
-  `esphome.host` activates the bridge and **takes over** from the env
-  vars on the next reload; `main.App._apply_esphome_bridge` rebuilds the
-  bridge only when the effective settings change.
+  HA connection options). Setting `esphome.host` activates the bridge on
+  the next reload; `main.App._apply_esphome_bridge` rebuilds the bridge
+  only when the effective settings change.
 - **Environment variables** (legacy / bootstrap default) — used when
-  `esphome.host` is empty. The bridge is activated when
+  `esphome.host` is empty, and as fallbacks for unset runtime fields when
+  it is set. The environment-only bridge is activated when
   `OTTO_ESPHOME_HOST` is set (read in `main.py`).
+
+### Field precedence
+
+A non-empty runtime `esphome.host` does **not** replace the other bridge
+settings wholesale. Each field is resolved independently in this order:
+
+1. the runtime value, if supplied and non-empty (non-zero `udp_port`, or an
+   explicitly supplied numeric field; model defaults are fallbacks);
+2. the corresponding `OTTO_ESPHOME_*` environment variable;
+3. the field default shown below.
+
+Thus an empty runtime `password` or `noise_psk` retains the environment
+secret, and `udp_port: 0` retains `OTTO_ESPHOME_UDP_PORT`. If neither runtime
+nor environment supplies a value, port `6053`, satellite ID
+`otto_ai_assistant`, mDNS timeout `3.0`, and the other defaults below apply.
+An empty runtime host continues to leave an environment-configured bridge
+untouched.
 
 | Config field | Env var | Default | Purpose |
 |--------------|---------|---------|---------|

@@ -140,8 +140,9 @@ local-control-api, ha-integration}.md`.
   `noise_psk`, and `satellite_id` (default `"otto_ai_assistant"`).
   `main.App` shall (re)build the bridge from this section on every
   bootstrap/reload: an empty `host` leaves any env-configured
-  (`OTTO_ESPHOME_*`) bridge untouched; a non-empty `host` takes over,
-  restarting the bridge only when the effective settings change so
+  (`OTTO_ESPHOME_*`) bridge untouched; a non-empty `host` activates runtime
+  configuration, with unset fields falling back to the corresponding env
+  vars. The bridge restarts only when the effective settings change so
   unrelated reloads do not bounce the connection.
 - **CORE-R11** `RuntimeConfig` shall validate via Pydantic. Unknown
   fields are accepted (forward compat) but unknown enum values for
