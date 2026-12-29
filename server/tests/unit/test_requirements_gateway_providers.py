@@ -562,7 +562,7 @@ def test_hermes_find_session_id_by_session_key_matches_on_suffix():
          "ended_at": None, "last_active": "2026-06-14T10:00"},
         {"id": "new", "session_key": "agent:main:telegram:supergroup:-1001234567890:1",
          "ended_at": None, "last_active": "2026-06-14T12:00"},
-        {"id": "other", "session_key": "agent:main:telegram:group:-9999999999:1",
+        {"id": "other", "session_key": "agent:main:telegram:group:123456789:1",
          "ended_at": None, "last_active": "2026-06-14T13:00"},
     ]
     assert (

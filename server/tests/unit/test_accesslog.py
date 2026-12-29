@@ -22,7 +22,7 @@ class _Headers:
 def _log_once(access: DebugAccessLogger, status: int, caplog) -> logging.LogRecord:
     logger = logging.getLogger("otto_voice.test.access")
     request = SimpleNamespace(
-        remote="192.168.1.50",
+        remote="198.51.100.50",
         method="GET",
         path_qs="/state",
         version=SimpleNamespace(major=1, minor=1),

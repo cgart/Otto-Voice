@@ -339,7 +339,7 @@ async def test_bootstrap_applies_runtime_udp_port_to_bridge(monkeypatch, tmp_pat
     from otto_voice.main import App
 
     app = App()
-    cfg_dict["esphome"] = {"host": "192.168.1.5", "port": 6053, "udp_port": 6055}
+    cfg_dict["esphome"] = {"host": "192.0.2.5", "port": 6053, "udp_port": 6055}
     cfg = RuntimeConfig.model_validate(cfg_dict)
     await app._on_bootstrap(cfg)  # type: ignore[attr-defined]
     assert app._bridge is not None  # type: ignore[attr-defined]

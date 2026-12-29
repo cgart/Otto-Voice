@@ -80,11 +80,11 @@ def test_file_mode_is_0600(tmp_path: Path):
 
 def test_runtime_json_honours_esphome_udp_port(tmp_path: Path):
     store = ConfigStore(tmp_path / "runtime.json")
-    cfg = store.apply(_payload(esphome={"host": "192.168.1.5", "udp_port": 6055}))
+    cfg = store.apply(_payload(esphome={"host": "192.0.2.5", "udp_port": 6055}))
     assert cfg.esphome.udp_port == 6055
 
 
 def test_esphome_udp_port_out_of_range_rejected(tmp_path: Path):
     store = ConfigStore(tmp_path / "runtime.json")
     with pytest.raises(Exception):
-        store.apply(_payload(esphome={"host": "192.168.1.5", "udp_port": 70000}))
+        store.apply(_payload(esphome={"host": "192.0.2.5", "udp_port": 70000}))

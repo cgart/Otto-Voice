@@ -147,8 +147,8 @@ async def test_publish_different_urls_each_call(free_tcp_port):
 
 def test_advertise_address_used_verbatim():
     """@req MS-R12: MediaConfig.advertise_address overrides LAN detection."""
-    server = MediaServer(MediaConfig(advertise_address="192.168.1.99"))
-    assert server.advertise_address == "192.168.1.99"
+    server = MediaServer(MediaConfig(advertise_address="192.0.2.99"))
+    assert server.advertise_address == "192.0.2.99"
 
 
 def test_detect_lan_address_fallback():
